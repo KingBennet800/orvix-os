@@ -1,0 +1,174 @@
+/* Orvix OS - desktop internals shared between the window manager and apps */
+#ifndef _ORVIX_GUI_H
+#define _ORVIX_GUI_H
+
+#include "include/orvix.h"
+
+/* ------------------------------------------------------------------ *
+ * Theme - "Strand"
+ *
+ * Warm paper on near-black, one vermilion accent, hairline rules. The
+ * shell is typographic rather than glassy: no wallpaper, no gradients,
+ * no translucency, because panels tile the screen and nothing shows
+ * through anything else.
+ * ------------------------------------------------------------------ */
+#define C_BLACK     RGB(0x00, 0x00, 0x00)
+#define C_WHITE     RGB(0xff, 0xff, 0xff)
+
+/* Colours are looked up at draw time, not baked in, so switching theme
+ * or accent in Settings repaints in the new palette with no reload. */
+enum {
+	TH_WIN, TH_HEAD, TH_HEAD_OFF, TH_SEP, TH_FIELD, TH_CHIP,
+	TH_TEXT, TH_TEXT2, TH_TEXT3,
+	TH_RAIL, TH_TRACK, TH_TRACK_TOP,
+	TH_ACCENT, TH_ACCENT_D, TH_OK, TH_WARN,
+	TH_DWIN, TH_DHEAD, TH_DHEAD_OFF, TH_DSEP, TH_DTEXT, TH_DTEXT2,
+	TH_COUNT
+};
+
+extern u32 theme[TH_COUNT];
+
+#define C_WIN       (theme[TH_WIN])
+#define C_HEAD      (theme[TH_HEAD])
+#define C_HEAD_OFF  (theme[TH_HEAD_OFF])
+#define C_SEP       (theme[TH_SEP])
+#define C_FIELD     (theme[TH_FIELD])
+#define C_CHIP      (theme[TH_CHIP])
+#define C_TEXT      (theme[TH_TEXT])
+#define C_TEXT_2    (theme[TH_TEXT2])
+#define C_TEXT_3    (theme[TH_TEXT3])
+#define C_RAIL      (theme[TH_RAIL])
+#define C_TRACK     (theme[TH_TRACK])
+#define C_TRACK_TOP (theme[TH_TRACK_TOP])
+#define C_ACCENT    (theme[TH_ACCENT])
+#define C_ACCENT_D  (theme[TH_ACCENT_D])
+#define C_OK        (theme[TH_OK])
+#define C_WARN      (theme[TH_WARN])
+#define C_DWIN      (theme[TH_DWIN])
+#define C_DHEAD     (theme[TH_DHEAD])
+#define C_DHEAD_OFF (theme[TH_DHEAD_OFF])
+#define C_DSEP      (theme[TH_DSEP])
+#define C_DTEXT     (theme[TH_DTEXT])
+#define C_DTEXT_2   (theme[TH_DTEXT2])
+
+/* ------------------------------------------------------------------ *
+ * Shell geometry
+ *
+ * The screen is a vertical rail plus a horizontal track. Panels sit
+ * side by side in the track and never overlap, so there is no z-order,
+ * no desktop behind them and nothing to drag out of reach.
+ * ------------------------------------------------------------------ */
+#define WIN_MAX     12
+
+/* Driven by Settings; read fresh on every layout and paint. */
+#define RAIL_W      cfg(S_RAIL_W)
+#define SCREEN_PAD  cfg(S_GAP)
+#define WIN_RADIUS  cfg(S_RADIUS)
+#define HEADER_H    (cfg(S_DENSITY) ? 34 : 44)
+#define RAIL_LEFT   (cfg(S_RAIL_SIDE) == 0)
+
+/* The rail floats. It is a pill inset from the edge of the screen
+ * rather than a strip welded to it, so the desktop runs underneath and
+ * the shell reads as something laid on top of the machine instead of
+ * part of the bezel. */
+#define RAIL_PAD    12
+#define RAIL_X      (RAIL_LEFT ? RAIL_PAD : fb_width() - RAIL_W - RAIL_PAD)
+#define RAIL_Y      RAIL_PAD
+#define RAIL_H      (fb_height() - RAIL_PAD * 2)
+#define RAIL_R      (RAIL_W / 2)	/* fully round ends */
+
+#define DESK_X      (RAIL_LEFT ? (RAIL_W + RAIL_PAD * 2) : 0)
+#define DESK_W      (fb_width() - RAIL_W - RAIL_PAD * 2)
+#define GRIP        18			/* resize handle */
+#define WIN_MIN_W   240
+#define WIN_MIN_H   140
+
+struct window {
+	int  used, visible;
+	int  x, y, w, h;		/* content area                 */
+	int  rx, ry, rw, rh;		/* geometry to restore to       */
+	int  maximised;
+	/* Snapped to half the screen. Not the same as maximised -- the
+	 * maximise control would have nothing to toggle -- but it does
+	 * mean rx..rh hold somewhere to go back to, so Alt-Down and a
+	 * drag off the edge both have an answer. */
+	int  snapped;
+	int  minimised;
+	int  min_w, min_h;
+	char title[40];
+	int  dark;			/* dark chrome and content      */
+	int  scroll;
+	int  scroll_max;
+	void (*draw)(struct window *);
+	void (*click)(struct window *w, int x, int y, int down, int dbl);
+	void (*motion)(struct window *w, int x, int y);
+	void (*wheel)(struct window *w, int notches);
+	void (*key)(struct window *w, int key);
+	void (*closed)(struct window *w);
+	/* Animation. An app that needs to move on its own sets tick_ms to
+	 * its frame interval; the window manager calls tick() that often
+	 * and repaints, so nothing has to busy-wait or block the desktop. */
+	void (*tick)(struct window *w);
+	u32   tick_ms, tick_at;
+	void *data;
+};
+
+struct window *win_open(const char *title, int x, int y, int w, int h);
+void           win_close(struct window *w);
+void           win_focus(struct window *w);
+struct window *win_front(void);
+void           gui_invalidate(void);		/* request a repaint */
+void           gui_pump(void);			/* paint one frame now */
+void           gui_repaint(struct window *w);	/* same, as a tick callback */
+void           gui_damage(int x, int y, int w, int h);
+void           gui_damage_win(struct window *w);
+
+/* Shared chrome helpers, so apps look like the rest of the system. */
+/* Buttons come in three weights: primary is filled with the accent,
+ * normal is a light chip, quiet is text only. */
+enum { BTN_NORMAL, BTN_PRIMARY, BTN_QUIET };
+
+void ui_button(int x, int y, int w, int h, const char *label,
+	       int pressed, int enabled, int style);
+int  ui_hit(int px, int py, int x, int y, int w, int h);
+void ui_shadow_frame(int x, int y, int w, int h);
+void ui_scrollbar(int x, int y, int h, int pos, int range, int page);
+void ui_sunken(int x, int y, int w, int h);
+void ui_label(int x, int y, const char *s, int bold);
+void ui_text(int x, int y, const char *s, int font, u32 color);
+void ui_card(int x, int y, int w, int h);
+void ui_hairline(int x, int y, int w);
+void ui_eyebrow(int x, int y, const char *s, u32 color);
+int  ui_eyebrow_w(const char *s);
+int  term_cw(void);
+int  term_ch(void);
+
+#define SCROLLBAR_W 12
+#define UI_LINE     19		/* fb_font_line(FONT_UI) */
+
+/* Apps (apps.c, apps2.c) */
+void app_terminal(void);
+void app_terminal_command(const char *why, const char *line);
+void app_about(void);
+void app_files(void);
+void app_calc(void);
+void app_viewer(const char *name);
+void app_alert(const char *title, const char *l1, const char *l2);
+void app_puzzle(void);
+void app_clock(void);
+void app_notepad(const char *name);
+void app_paint(void);
+void app_monitor(void);
+void app_packages(void);
+void app_settings(void);
+void app_disks(void);
+void app_sectors(void);
+void app_calendar(void);
+void app_sheet(void);
+void app_snake(void);
+void app_tones(void);
+void app_doom(void);
+int  doom_app_open(void);
+int  doom_app_fps(void);
+
+#endif

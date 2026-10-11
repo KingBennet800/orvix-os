@@ -1,0 +1,1653 @@
+/* Orvix OS - interactive shell
+ *
+ * Line editing with a movable cursor, command history on the arrow keys
+ * and tab completion over the builtin table.
+ */
+#include "include/orvix.h"
+
+#define CMD_MAX   72
+#define EDIT_MAX  70
+#define HIST_MAX  16
+#define ARGV_MAX  12
+
+static char hist[HIST_MAX][CMD_MAX];
+static int  hist_count;
+
+struct cmd {
+	const char *name;
+	const char *help;
+	void (*fn)(int argc, char **argv);
+};
+
+static const struct cmd cmds[];
+
+/* ------------------------------------------------------------------ *
+ * Banner
+ * ------------------------------------------------------------------ */
+void draw_banner(void)
+{
+	static const char *const art[] = {
+		"  ___  ______     _____ __  __ ",
+		" / _ \\|  _ \\ \\   / /_ _|  \\/  |",
+		"| | | | |_) \\ \\ / / | || |\\/| |",
+		"| |_| |  _ < \\ V /  | || |  | |",
+		" \\___/|_| \\_\\ \\_/  |___|_|  |_|"
+	};
+	u8 saved = console_get_color();
+	unsigned i;
+
+	console_set_color(VGA_LCYAN, VGA_BLACK);
+	for (i = 0; i < sizeof(art) / sizeof(art[0]); i++) {
+		console_puts("   ");
+		console_puts(art[i]);
+		console_putc('\n');
+	}
+	console_set_color(VGA_DGREY, VGA_BLACK);
+	console_puts("   ");
+	kprintf("Orvix OS %s \"%s\"  -  32-bit x86, built from scratch\n\n",
+		ORVIX_VERSION, ORVIX_CODENAME);
+	console_restore_color(saved);
+}
+
+/* ------------------------------------------------------------------ *
+ * Commands
+ * ------------------------------------------------------------------ */
+static void cmd_help(int argc, char **argv)
+{
+	int i;
+	u8 saved = console_get_color();
+
+	(void)argc; (void)argv;
+	kprintf("Orvix builtins:\n");
+	for (i = 0; cmds[i].name; i++) {
+		console_set_color(VGA_LGREEN, VGA_BLACK);
+		kprintf("  %-10s", cmds[i].name);
+		console_restore_color(saved);
+		kprintf(" %s\n", cmds[i].help);
+	}
+}
+
+static void cmd_clear(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	console_clear();
+}
+
+static void cmd_echo(int argc, char **argv)
+{
+	int i;
+
+	for (i = 1; i < argc; i++)
+		kprintf("%s%s", argv[i], (i + 1 < argc) ? " " : "");
+	kprintf("\n");
+}
+
+static void cmd_ver(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	kprintf("Orvix OS %s \"%s\"\n", ORVIX_VERSION, ORVIX_CODENAME);
+	kprintf("built " __DATE__ " " __TIME__ " with gcc " __VERSION__ "\n");
+}
+
+static void cmd_uname(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	kprintf("Orvix %s i686 x86 protected-mode\n", ORVIX_VERSION);
+}
+
+static void cmd_banner(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	draw_banner();
+}
+
+static void cmd_mem(int argc, char **argv)
+{
+	u32 total = mem_total_kb();
+	u32 used  = mem_used_kb();
+	u32 freek = mem_free_kb();
+
+	(void)argc; (void)argv;
+	kprintf("Physical memory\n");
+	kprintf("  total      %u KiB (%u MiB)\n", total, total / 1024);
+	kprintf("  reserved   %u KiB\n", used);
+	kprintf("  available  %u KiB (%u MiB)\n", freek, freek / 1024);
+	kprintf("Kernel heap\n");
+	kprintf("  arena      %u KiB\n", heap_total() / 1024);
+	kprintf("  in use     %u bytes\n", heap_used());
+}
+
+static void cmd_meminfo(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	kprintf("BIOS E820 physical memory map:\n");
+	mem_dump_map();
+}
+
+static void cmd_uptime(int argc, char **argv)
+{
+	u32 ms = timer_ms();
+	u32 s  = ms / 1000;
+
+	(void)argc; (void)argv;
+	kprintf("up %u:%02u:%02u.%03u  (%u ticks at %u Hz)\n",
+		s / 3600, (s / 60) % 60, s % 60, ms % 1000,
+		(u32)timer_ticks(), TIMER_HZ);
+}
+
+static void cmd_date(int argc, char **argv)
+{
+	struct rtc_time t;
+
+	(void)argc; (void)argv;
+	rtc_read(&t);
+	kprintf("%04u-%02u-%02u %02u:%02u:%02u (RTC)\n",
+		t.year, t.month, t.day, t.hour, t.min, t.sec);
+}
+
+static void cmd_cpu(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	kprintf("CPU\n");
+	kprintf("  brand      %s\n", cpu_brand());
+	kprintf("  vendor     %s\n", cpu_vendor());
+	cpu_print_features();
+}
+
+static void cmd_ls(int argc, char **argv)
+{
+	int i, n = fs_count();
+	u32 total = 0;
+
+	(void)argc; (void)argv;
+	if (!n) {
+		kprintf("(no files)\n");
+		return;
+	}
+	kprintf("  %-24s %8s\n", "NAME", "SIZE");
+	for (i = 0; i < n; i++) {
+		struct fs_file *f = fs_at(i);
+
+		if (!f)
+			break;
+		kprintf("  %-24s %8u\n", f->name, f->size);
+		total += f->size;
+	}
+	kprintf("  %d file%s, %u bytes\n", n, n == 1 ? "" : "s", total);
+}
+
+static void cmd_cat(int argc, char **argv)
+{
+	struct fs_file *f;
+
+	if (argc < 2) {
+		kprintf("usage: cat <file>\n");
+		return;
+	}
+	f = fs_find(argv[1]);
+	if (!f) {
+		kprintf("cat: %s: no such file\n", argv[1]);
+		return;
+	}
+	if (f->size)
+		console_puts(f->data);
+	if (f->size && f->data[f->size - 1] != '\n')
+		console_putc('\n');
+}
+
+/* Rebuild the tail of the command line as a single string. */
+static void join_args(char *out, size_t cap, int argc, char **argv, int from)
+{
+	size_t n = 0;
+	int i;
+
+	out[0] = '\0';
+	for (i = from; i < argc; i++) {
+		size_t l = strlen(argv[i]);
+
+		if (n + l + 2 >= cap)
+			break;
+		if (i > from)
+			out[n++] = ' ';
+		memcpy(out + n, argv[i], l);
+		n += l;
+	}
+	out[n] = '\0';
+}
+
+static void cmd_write(int argc, char **argv)
+{
+	char text[CMD_MAX + 2];
+	int n;
+
+	if (argc < 2) {
+		kprintf("usage: write <file> [text]\n");
+		return;
+	}
+	join_args(text, sizeof(text), argc, argv, 2);
+	n = (int)strlen(text);
+	text[n++] = '\n';
+	text[n] = '\0';
+	if (fs_write(argv[1], text, (u32)n) < 0)
+		kprintf("write: %s: out of space\n", argv[1]);
+	else
+		kprintf("wrote %d bytes to %s\n", n, argv[1]);
+}
+
+static void cmd_append(int argc, char **argv)
+{
+	char text[CMD_MAX + 2];
+	int n;
+
+	if (argc < 3) {
+		kprintf("usage: append <file> <text>\n");
+		return;
+	}
+	join_args(text, sizeof(text), argc, argv, 2);
+	n = (int)strlen(text);
+	text[n++] = '\n';
+	text[n] = '\0';
+	if (fs_append(argv[1], text, (u32)n) < 0)
+		kprintf("append: %s: out of space\n", argv[1]);
+}
+
+static void cmd_rm(int argc, char **argv)
+{
+	if (argc < 2) {
+		kprintf("usage: rm <file>\n");
+		return;
+	}
+	if (fs_delete(argv[1]) < 0)
+		kprintf("rm: %s: no such file\n", argv[1]);
+}
+
+static void cmd_hexdump(int argc, char **argv)
+{
+	u32 addr, len = 64, off;
+
+	if (argc < 2) {
+		kprintf("usage: hexdump <hex-addr> [len]\n");
+		return;
+	}
+	addr = strtoul16(argv[1]);
+	if (argc >= 3)
+		len = (u32)atoi(argv[2]);
+	if (len > 512)
+		len = 512;
+
+	for (off = 0; off < len; off += 16) {
+		const u8 *p = (const u8 *)(addr + off);
+		u32 i;
+
+		kprintf("%p  ", (void *)(addr + off));
+		for (i = 0; i < 16; i++) {
+			if (off + i < len)
+				kprintf("%02x ", p[i]);
+			else
+				kprintf("   ");
+		}
+		kprintf(" ");
+		for (i = 0; i < 16 && off + i < len; i++)
+			console_putc((p[i] >= 0x20 && p[i] < 0x7f) ? (char)p[i] : '.');
+		kprintf("\n");
+	}
+}
+
+static void cmd_color(int argc, char **argv)
+{
+	static const char *const names[16] = {
+		"black", "blue", "green", "cyan", "red", "magenta", "brown",
+		"lgrey", "dgrey", "lblue", "lgreen", "lcyan", "lred",
+		"lmagenta", "yellow", "white"
+	};
+	int fg = -1, bg = 0, i;
+
+	if (argc < 2) {
+		kprintf("usage: color <fg> [bg]\nnames:");
+		for (i = 0; i < 16; i++)
+			kprintf(" %s", names[i]);
+		kprintf("\n");
+		return;
+	}
+	for (i = 0; i < 16; i++) {
+		if (strcasecmp(argv[1], names[i]) == 0)
+			fg = i;
+		if (argc >= 3 && strcasecmp(argv[2], names[i]) == 0)
+			bg = i;
+	}
+	if (fg < 0) {
+		kprintf("color: unknown colour '%s'\n", argv[1]);
+		return;
+	}
+	console_set_color((u8)fg, (u8)bg);
+	kprintf("colour set\n");
+}
+
+static void cmd_sleep(int argc, char **argv)
+{
+	int ms;
+
+	if (argc < 2) {
+		kprintf("usage: sleep <milliseconds>\n");
+		return;
+	}
+	ms = atoi(argv[1]);
+	if (ms < 0 || ms > 60000) {
+		kprintf("sleep: out of range (0-60000)\n");
+		return;
+	}
+	sleep_ms((u32)ms);
+}
+
+static void cmd_history(int argc, char **argv)
+{
+	int i;
+
+	(void)argc; (void)argv;
+	for (i = 0; i < hist_count; i++)
+		kprintf("  %3d  %s\n", i + 1, hist[i]);
+}
+
+static void cmd_reboot(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	kprintf("Rebooting...\n");
+	sleep_ms(300);
+	cpu_reboot();
+}
+
+static void cmd_halt(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	kprintf("\nIt is now safe to turn off your computer.\n");
+	cpu_halt();
+}
+
+static void cmd_crash(int argc, char **argv)
+{
+	(void)argv;
+
+	if (argc >= 2 && strcmp(argv[1], "page") == 0) {
+		volatile u32 *bad = (volatile u32 *)0xdeadb000;
+
+		kprintf("dereferencing %p ...\n", (void *)bad);
+		*bad = 1;
+		return;
+	}
+	kprintf("raising a divide-by-zero ...\n");
+	{
+		volatile int z = 0;
+
+		kprintf("%d\n", 1 / z);
+	}
+}
+
+static void cmd_pkg(int argc, char **argv)
+{
+	int i, n = pkg_count();
+	u8 saved = console_get_color();
+
+	if (argc < 2 || strcmp(argv[1], "list") == 0) {
+		kprintf("  %-14s %-8s %-9s %s\n",
+			"PACKAGE", "VERSION", "CATEGORY", "SUMMARY");
+		for (i = 0; i < n; i++) {
+			int on = pkg_is_installed(i);
+
+			console_set_color(on ? VGA_LGREEN : VGA_LGREY,
+					  VGA_BLACK);
+			kprintf("%s ", on ? "*" : " ");
+			console_restore_color(saved);
+			kprintf("%-14s %-8s %-9s %s\n",
+				pkg_name(i), pkg_version(i),
+				pkg_category(i), pkg_summary(i));
+		}
+		kprintf("\n  * = installed   (%d of %d, %u KB)\n",
+			pkg_installed_count(), n, pkg_installed_bytes() / 1024);
+		return;
+	}
+
+	if (strcmp(argv[1], "installed") == 0) {
+		for (i = 0; i < n; i++)
+			if (pkg_is_installed(i))
+				kprintf("  %-14s %-8s %s\n", pkg_name(i),
+					pkg_version(i), pkg_summary(i));
+		return;
+	}
+
+	if (strcmp(argv[1], "search") == 0) {
+		int hits = 0;
+
+		if (argc < 3) {
+			kprintf("usage: pkg search <text>\n");
+			return;
+		}
+		for (i = 0; i < n; i++) {
+			if (!strstr_ci(pkg_name(i), argv[2]) &&
+			    !strstr_ci(pkg_summary(i), argv[2]))
+				continue;
+			kprintf("  %-14s %-8s %s\n", pkg_name(i),
+				pkg_version(i), pkg_summary(i));
+			hits++;
+		}
+		if (!hits)
+			kprintf("  nothing matches '%s'\n", argv[2]);
+		return;
+	}
+
+	if (strcmp(argv[1], "info") == 0) {
+		const char *lst[3];
+		int ln, k;
+
+		if (argc < 3) {
+			kprintf("usage: pkg info <name>\n");
+			return;
+		}
+		i = pkg_find(argv[2]);
+		if (i < 0) {
+			kprintf("pkg: no such package '%s'\n", argv[2]);
+			return;
+		}
+		kprintf("  name       %s\n", pkg_name(i));
+		kprintf("  version    %s\n", pkg_version(i));
+		kprintf("  category   %s\n", pkg_category(i));
+		kprintf("  size       %u bytes\n", pkg_size(i));
+		kprintf("  state      %s\n",
+			pkg_is_installed(i) ? "installed" : "not installed");
+		kprintf("  summary    %s\n", pkg_summary(i));
+
+		pkg_deps_of(i, lst, &ln);
+		kprintf("  requires   ");
+		if (!ln) kprintf("nothing");
+		for (k = 0; k < ln; k++)
+			kprintf("%s%s", k ? " " : "", lst[k]);
+		kprintf("\n");
+
+		pkg_files_of(i, lst, &ln);
+		kprintf("  files      ");
+		if (!ln) kprintf("(none)");
+		for (k = 0; k < ln; k++)
+			kprintf("%s%s", k ? " " : "", lst[k]);
+		kprintf("\n");
+
+		if (pkg_app(i) != APP_NONE)
+			kprintf("  provides   the %s application\n",
+				apps_title(pkg_app(i)));
+		return;
+	}
+
+	if (strcmp(argv[1], "install") == 0) {
+		int r;
+
+		if (argc < 3) {
+			kprintf("usage: pkg install <name>\n");
+			return;
+		}
+		r = pkg_install(argv[2], kprintf);
+		if (r == PKG_OK)
+			kprintf("installed %s\n", argv[2]);
+		else
+			kprintf("pkg: %s: %s\n", argv[2], pkg_strerror(r));
+		return;
+	}
+
+	if (strcmp(argv[1], "remove") == 0) {
+		const char *blocker = NULL;
+		int r;
+
+		if (argc < 3) {
+			kprintf("usage: pkg remove <name>\n");
+			return;
+		}
+		r = pkg_remove(argv[2], &blocker);
+		if (r == PKG_OK)
+			kprintf("removed %s\n", argv[2]);
+		else if (r == PKG_EREQUIRED && blocker)
+			kprintf("pkg: %s is required by %s\n",
+				argv[2], blocker);
+		else
+			kprintf("pkg: %s: %s\n", argv[2], pkg_strerror(r));
+		return;
+	}
+
+	kprintf("usage: pkg [list|installed|search|info|install|remove]\n");
+}
+
+static void cmd_about(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	draw_banner();
+	kprintf("Orvix is a hobby operating system: no Linux, no BSD, no\n");
+	kprintf("libc. Everything from the 512-byte boot sector up to this\n");
+	kprintf("prompt is purpose-built.\n\n");
+	kprintf("  bootloader   two-stage BIOS, INT 13h LBA with CHS fallback\n");
+	kprintf("  cpu mode     32-bit protected mode, flat segmentation\n");
+	kprintf("  interrupts   own IDT, 8259 PIC remapped to 0x20-0x2f\n");
+	kprintf("  drivers      VGA text, PS/2 keyboard, PIT, CMOS RTC, UART\n");
+	kprintf("  memory       E820 parsing, 4 KiB frame bitmap, kmalloc\n");
+	kprintf("  storage      ramfs (volatile)\n");
+}
+
+static void cmd_usb(int argc, char **argv)
+{
+	int i, n;
+	u16 vend = 0, dev = 0;
+	int routed = 0;
+
+	(void)argc; (void)argv;
+
+	/* Every USB controller on the machine, so a report says what is
+	 * there and not merely what is driven. */
+	{
+		struct pci_dev *p;
+		int from = 0, any = 0;
+
+		while ((p = pci_find_class(0x0c, 0x03, -1, from))) {
+			const char *v = pci_vendor_name(p->vendor);
+
+			kprintf("  %02x:%02x.%d  %-24s %s%s%04x\n",
+				p->bus, p->dev, p->fn,
+				pci_class_name(p->class, p->subclass,
+					       p->prog_if),
+				v ? v : "", v ? " " : "", p->device);
+			any = 1;
+			from = (int)(p - pci_at(0)) + 1;
+		}
+		if (!any)
+			kprintf("  no USB controllers on the PCI bus\n");
+		kprintf("\n");
+	}
+
+	/* Pre-xHCI machines: USB 2.0 is all there is, and the keyboard
+	 * hangs off a rate-matching hub behind it. */
+	if (!xhci_present() && ehci_present()) {
+		u16 ev = 0, ed = 0;
+
+		ehci_controller_id(&ev, &ed);
+		kprintf("  xHCI not in use: %s\n", xhci_status());
+		kprintf("  driving USB 2.0 instead: %04x:%04x, %s\n",
+			ev, ed, ehci_status());
+		kprintf("\n  registers\n");
+		ehci_dump();
+
+		kprintf("\n  ports\n");
+		{
+			int any = 0;
+
+			for (i = 1; i <= ehci_ports(); i++) {
+				const char *r = ehci_port_report(i);
+
+				if (r) {
+					kprintf("    %-2d  %s\n", i, r);
+					any = 1;
+				}
+			}
+			if (!any)
+				kprintf("    all %d report nothing connected\n",
+					ehci_ports());
+		}
+
+		n = ehci_device_count();
+		if (n) {
+			kprintf("\n  devices\n");
+			for (i = 0; i < n; i++)
+				kprintf("    %-40s %u reports\n",
+					ehci_device_name(i),
+					ehci_device_reports(i));
+		}
+		kprintf("\n  %d keyboard%s, %d mouse/mice\n",
+			ehci_keyboards(), ehci_keyboards() == 1 ? "" : "s",
+			ehci_mice());
+		if (!ehci_keyboards())
+			kprintf("\n  ps/2      mouse %s\n",
+				mouse_present() ? "answered" : "no answer");
+		return;
+	}
+
+	if (!xhci_present()) {
+		int uefi = g_boot && g_boot->loader == BOOT_UEFI;
+
+		kprintf("  xHCI not in use: %s\n", xhci_status());
+		kprintf("  EHCI not in use: %s\n\n", ehci_status());
+		kprintf("  Nothing above is a controller Orvix can drive, so\n");
+		kprintf("  USB devices reach this machine only through the\n");
+		kprintf("  firmware's legacy emulation, as PS/2.\n");
+
+		kprintf("\n  ps/2      mouse %s\n",
+			mouse_present() ? "answered" : "no answer");
+
+		if (uefi) {
+			/* The emulation is the firmware's, and the firmware
+			 * is gone. Saying "PS/2 emulation is your keyboard"
+			 * is only true up to ExitBootServices. */
+			kprintf("\n  Booted through UEFI. Most firmware shuts\n");
+			kprintf("  that emulation down at ExitBootServices, so a\n");
+			kprintf("  USB keyboard works in the boot menu and then\n");
+			kprintf("  stops the moment Orvix takes over.\n");
+			kprintf("\n  Try booting this stick in legacy/CSM mode:\n");
+			kprintf("  the emulation stays up for a BIOS-era OS.\n");
+		}
+		return;
+	}
+
+	xhci_controller_id(&vend, &dev, &routed);
+	kprintf("  controller  %04x:%04x, %s\n", vend, dev, xhci_status());
+	if (routed)
+		kprintf("              Intel port routing claimed for xHCI\n");
+
+	kprintf("\n  ports\n");
+	{
+		int any = 0;
+
+		for (i = 1; i <= xhci_ports(); i++) {
+			const char *r = xhci_port_report(i);
+
+			if (r) {
+				kprintf("    %-2d  %s\n", i, r);
+				any = 1;
+			}
+		}
+		if (!any)
+			kprintf("    all %d report nothing connected\n",
+				xhci_ports());
+	}
+
+	n = xhci_device_count();
+	if (!n) {
+		kprintf("\n  No devices came up.\n");
+		return;
+	}
+
+	kprintf("\n  devices\n");
+	for (i = 0; i < n; i++)
+		kprintf("    %-44s %u reports%s\n", xhci_device_name(i),
+			xhci_device_reports(i),
+			xhci_device_errors(i) ? " (with errors)" : "");
+	kprintf("\n  %d keyboard%s, %d mouse/mice\n",
+		xhci_keyboards(), xhci_keyboards() == 1 ? "" : "s",
+		xhci_mice());
+}
+
+/* ------------------------------------------------------------------ *
+ * The volume, the disk and the framebuffer
+ * ------------------------------------------------------------------ */
+static void cmd_df(int argc, char **argv)
+{
+	int y, mo, d, h, mi;
+
+	(void)argc; (void)argv;
+	if (!vol_mounted()) {
+		kprintf("  no volume: files are kept in RAM and lost on reboot\n");
+		return;
+	}
+	kprintf("  label      %s\n", vol_label());
+	kprintf("  size       %u KiB in %u blocks of %u bytes\n",
+		vol_total_kb(), vol_blocks(), vol_block_size());
+	kprintf("  used       %u KiB in %u blocks (%u%%)\n",
+		vol_used_kb(), vol_blocks_used(),
+		vol_blocks() ? vol_blocks_used() * 100 / vol_blocks() : 0);
+	kprintf("  files      %d of %d slots\n", fs_count(), vol_max_files());
+	kprintf("  state      %s, %u syncs over %u mounts\n",
+		vol_status(), vol_syncs(), vol_mounts());
+	if (vol_stamp()) {
+		vol_unpack(vol_stamp(), &y, &mo, &d, &h, &mi);
+		kprintf("  last sync  %04d-%02d-%02d %02d:%02d\n",
+			y, mo, d, h, mi);
+	}
+	kprintf("  location   LBA %u onward on the boot disk\n",
+		vol_base_lba());
+}
+
+static void cmd_disk(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	if (!ata_present()) {
+		kprintf("  no ATA disk was found on either channel\n");
+		return;
+	}
+	kprintf("  model      %s\n", ata_model());
+	kprintf("  capacity   %u sectors, %u MiB\n",
+		ata_sectors(), ata_sectors() / 2048);
+	kprintf("  mode       28-bit LBA, polled PIO\n");
+	kprintf("  transfers  %u sectors read, %u written, %u errors\n",
+		ata_reads(), ata_writes(), ata_errors());
+	if (vol_mounted())
+		kprintf("  volume     %u MiB, volume starts at LBA %u\n",
+			vol_total_kb() / 1024, vol_base_lba());
+}
+
+static void cmd_sync(int argc, char **argv)
+{
+	int n;
+
+	(void)argc; (void)argv;
+	if (!vol_mounted()) {
+		kprintf("sync: no volume is mounted; nothing is being saved\n");
+		return;
+	}
+	n = vol_sync();
+	if (n < 0) {
+		kprintf("sync: write failed (%s)\n", vol_status());
+		return;
+	}
+	kprintf("wrote %d file%s to %s\n", n, n == 1 ? "" : "s", vol_label());
+}
+
+/* Destructive, and the second word is the whole safety mechanism: a
+ * mistyped `format` has to be inert, so the bare command only explains
+ * itself. */
+static void cmd_format(int argc, char **argv)
+{
+	if (!vol_mounted() && !ata_present()) {
+		kprintf("format: no disk to format\n");
+		return;
+	}
+	if (argc < 2 || strcmp(argv[1], "confirm") != 0) {
+		kprintf("This erases every saved file on %s.\n",
+			vol_mounted() ? vol_label() : ata_model());
+		kprintf("Run 'format confirm' if that is what you want.\n");
+		return;
+	}
+	if (vol_format("ORVIX") < 0) {
+		kprintf("format: failed\n");
+		return;
+	}
+	kprintf("formatted: %u KiB free\n", vol_total_kb() - vol_used_kb());
+	kprintf("the files currently in memory were written back\n");
+}
+
+static void cmd_sector(int argc, char **argv)
+{
+	static u8 sec[512];
+	u32 lba, off;
+
+	if (!ata_present()) {
+		kprintf("sector: no disk\n");
+		return;
+	}
+	if (argc < 2) {
+		kprintf("usage: sector <lba>    (volume starts at %u)\n",
+			vol_base_lba());
+		return;
+	}
+	lba = (u32)atoi(argv[1]);
+	if (lba >= ata_sectors()) {
+		kprintf("sector is past the end of the disk\n");
+		return;
+	}
+	if (ata_read(lba, 1, sec) < 0) {
+		kprintf("sector: read of LBA %u failed\n", lba);
+		return;
+	}
+
+	for (off = 0; off < 512; off += 16) {
+		u32 i;
+
+		kprintf("%04x  ", off);
+		for (i = 0; i < 16; i++)
+			kprintf("%02x ", sec[off + i]);
+		kprintf(" ");
+		for (i = 0; i < 16; i++)
+			console_putc((sec[off + i] >= 0x20 && sec[off + i] < 0x7f)
+				 ? (char)sec[off + i] : '.');
+		kprintf("\n");
+	}
+}
+
+static void cmd_fb(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+
+	if (!fb_ready()) {
+		kprintf("  text console, 80x25: no linear framebuffer\n");
+		return;
+	}
+	kprintf("  mode       %dx%d, %u bpp\n", fb_width(), fb_height(),
+		g_boot ? g_boot->fb_bpp : 32);
+	if (g_boot) {
+		kprintf("  memory     %u KiB at 0x%x, %u bytes per line\n",
+			g_boot->fb_pitch * (u32)fb_height() / 1024,
+			g_boot->fb_addr, g_boot->fb_pitch);
+		kprintf("  channels   r at %u, g at %u, b at %u\n",
+			g_boot->fb_rpos, g_boot->fb_gpos, g_boot->fb_bpos);
+		kprintf("  source     %s\n",
+			g_boot->loader == BOOT_UEFI
+			? "UEFI Graphics Output Protocol"
+			: "VESA BIOS mode set by stage 2");
+		kprintf("  font       %s\n",
+			g_boot->font_addr ? "VGA ROM 8x16, borrowed from the BIOS"
+					  : "built into the kernel");
+	}
+	kprintf("  memory     %s\n",
+		fb_wc() ? "write-combining" : "write-back (uncombined)");
+	kprintf("  since boot %u regions pushed, %u MiB total\n",
+		fb_flush_count(),
+		(u32)(fb_flush_pixels() * 4 / (1024 * 1024)));
+	if (fb_flush_count())
+		kprintf("  average    %u pixels, %u%% of the screen\n",
+			(u32)(fb_flush_pixels() / fb_flush_count()),
+			(u32)(fb_flush_pixels() / fb_flush_count() * 100
+			      / ((u32)fb_width() * (u32)fb_height())));
+
+	kprintf("  Both loaders take the largest mode the display\n");
+	kprintf("  offers, bounded by how much memory there is to\n");
+	kprintf("  back it: the compositor needs four bytes a pixel\n");
+	kprintf("  of real memory, so a bigger screen costs RAM.\n");
+	kprintf("  Shapes no monitor ever had are skipped, and the\n");
+	kprintf("  ceiling is 2560x1600.\n");
+	kprintf("  To pick a mode yourself, mount the EFI partition\n");
+	kprintf("  of the disk on another machine and put it in\n");
+	kprintf("  EFI/BOOT/display.cfg as WIDTHxHEIGHT.\n");
+	kprintf("  There is no mode switching from here: that needs a\n");
+	kprintf("  driver for the actual graphics chip, and Orvix uses\n");
+	kprintf("  the framebuffer the firmware set up.\n");
+}
+
+/* ------------------------------------------------------------------ *
+ * Measurement
+ *
+ * Two numbers decide how fast the desktop can possibly be: how long it
+ * takes to clear the back buffer, and how long it takes to push it to
+ * the display. Everything else is drawing on top of those.
+ * ------------------------------------------------------------------ */
+static void cmd_bench(int argc, char **argv)
+{
+	u32 t0, blit_us, clear_us, bytes;
+	int i, reps = 20;
+
+	(void)argc; (void)argv;
+	if (!fb_ready()) {
+		kprintf("  no framebuffer to measure\n");
+		return;
+	}
+	bytes = (u32)fb_width() * (u32)fb_height() * 4;
+
+	t0 = timer_ms();
+	for (i = 0; i < reps; i++)
+		fb_flush();
+	blit_us = (timer_ms() - t0) * 1000 / (u32)reps;
+
+	t0 = timer_ms();
+	for (i = 0; i < reps; i++)
+		fb_fill(0, 0, fb_width(), fb_height(), 0);
+	clear_us = (timer_ms() - t0) * 1000 / (u32)reps;
+
+	kprintf("  surface    %dx%d, %u KiB per frame\n",
+		fb_width(), fb_height(), bytes / 1024);
+	kprintf("  blit       %u.%02u ms per frame", blit_us / 1000,
+		blit_us % 1000 / 10);
+	if (blit_us)
+		kprintf("   (%u MiB/s)", (u32)((u64)bytes * 1000000u
+					       / blit_us / (1024 * 1024)));
+	kprintf("\n");
+	kprintf("  clear      %u.%02u ms per frame", clear_us / 1000,
+		clear_us % 1000 / 10);
+	if (clear_us)
+		kprintf("   (%u MiB/s)", (u32)((u64)bytes * 1000000u
+						/ clear_us / (1024 * 1024)));
+	kprintf("\n");
+	kprintf("  memory     %s\n",
+		fb_wc() ? "write-combining" : "write-back (uncombined)");
+	if (blit_us + clear_us) {
+		kprintf("  A frame is one composite plus one blit, so the\n");
+		kprintf("  ceiling is roughly %u frames a second before any\n",
+			1000000u / (blit_us + clear_us));
+		kprintf("  drawing is done at all.\n");
+	}
+
+	gui_invalidate();		/* we just scribbled on the screen */
+}
+
+static void cmd_redraw(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	gui_invalidate();
+	if (!fb_ready()) {
+		console_clear();
+		draw_banner();
+	}
+}
+
+static void cmd_beep(int argc, char **argv)
+{
+	u32 hz = 880, ms = 150;
+
+	if (argc >= 2)
+		hz = (u32)atoi(argv[1]);
+	if (argc >= 3)
+		ms = (u32)atoi(argv[2]);
+	if (hz < 20)   hz = 20;
+	if (hz > 20000) hz = 20000;
+	if (ms > 5000) ms = 5000;
+
+	kprintf("%u Hz for %u ms\n", hz, ms);
+	beep(hz, ms);
+}
+
+/* ------------------------------------------------------------------ *
+ * Hardware inventory
+ * ------------------------------------------------------------------ */
+static void cmd_lspci(int argc, char **argv)
+{
+	int i, n = pci_count();
+
+	(void)argc; (void)argv;
+	if (!n) {
+		kprintf("  no PCI devices (no PCI bus, or none enumerated)\n");
+		return;
+	}
+	for (i = 0; i < n; i++) {
+		struct pci_dev *d = pci_at(i);
+
+		if (!d)
+			break;
+		kprintf("  %02x:%02x.%u  %04x:%04x  %s\n",
+			d->bus, d->dev, d->fn, d->vendor, d->device,
+			pci_class_name(d->class, d->subclass, d->prog_if));
+		kprintf("             %s\n", pci_vendor_name(d->vendor));
+	}
+	kprintf("  %d device%s\n", n, n == 1 ? "" : "s");
+}
+
+/* ------------------------------------------------------------------ *
+ * Settings from the command line
+ *
+ * The Settings window is the usual way; this is here because a setting
+ * that has made the desktop unreadable has to be reachable from a place
+ * that is not the desktop.
+ * ------------------------------------------------------------------ */
+static void set_show(int id)
+{
+	char vbuf[16];
+
+	kprintf("  %-22s %-12s %s\n", cfg_key(id),
+		cfg_value_text(id, vbuf, sizeof(vbuf)), cfg_label(id));
+}
+
+static void set_values(int id)
+{
+	int i;
+
+	switch (cfg_type(id)) {
+	case ST_BOOL:
+		kprintf("  values: on off\n");
+		break;
+	case ST_ENUM:
+		kprintf("  values:");
+		for (i = cfg_min(id); i <= cfg_max(id); i++)
+			kprintf(" %s", cfg_choice(id, i));
+		kprintf("\n");
+		break;
+	default:
+		kprintf("  range: %d to %d\n", cfg_min(id), cfg_max(id));
+		break;
+	}
+}
+
+static void cmd_set(int argc, char **argv)
+{
+	char vbuf[16];
+	int id, v, c;
+
+	/* Bare `set`, or `set list`: everything, grouped the way the
+	 * Settings window groups it, because a flat list of twenty-one
+	 * keys is not readable. */
+	if (argc < 2 || strcmp(argv[1], "list") == 0) {
+		for (c = 0; c < SC_COUNT; c++) {
+			kprintf("  %s\n", cfg_cat_name(c));
+			for (id = 0; id < S_COUNT; id++)
+				if (cfg_cat(id) == c)
+					set_show(id);
+		}
+		return;
+	}
+
+	if (strcmp(argv[1], "reset") == 0) {
+		cfg_reset_all();
+		gui_invalidate();
+		kprintf("all settings reset\n");
+		if (cfg_write_file() >= 0)
+			kprintf("wrote settings.conf to %s\n",
+				vol_mounted() ? vol_label() : "the ramfs");
+		return;
+	}
+
+	id = cfg_find(argv[1]);
+	if (id < 0) {
+		kprintf("set: no setting called '%s' (run 'set' for the "
+			"list)\n", argv[1]);
+		return;
+	}
+
+	if (argc < 3) {
+		kprintf("  %s = %s\n", cfg_key(id),
+			cfg_value_text(id, vbuf, sizeof(vbuf)));
+		set_values(id);
+		return;
+	}
+
+	switch (cfg_type(id)) {
+	case ST_BOOL:
+		if (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "1") == 0)
+			v = 1;
+		else if (strcmp(argv[2], "off") == 0 ||
+			 strcmp(argv[2], "0") == 0)
+			v = 0;
+		else {
+			kprintf("set: %s takes on or off\n", cfg_key(id));
+			return;
+		}
+		break;
+	case ST_ENUM: {
+		/* By name: the numbers behind an enum mean nothing to
+		 * anyone reading or writing settings.conf. */
+		int i;
+
+		v = -1;
+		for (i = cfg_min(id); i <= cfg_max(id); i++)
+			if (strcasecmp(argv[2], cfg_choice(id, i)) == 0)
+				v = i;
+		if (v < 0) {
+			kprintf("set: %s takes one of:\n", cfg_key(id));
+			set_values(id);
+			return;
+		}
+		break;
+	}
+	default:
+		v = atoi(argv[2]);
+		if (v < cfg_min(id) || v > cfg_max(id)) {
+			kprintf("set: %s takes %d to %d\n", cfg_key(id),
+				cfg_min(id), cfg_max(id));
+			return;
+		}
+		break;
+	}
+
+	cfg_set(id, v);
+	gui_invalidate();
+	kprintf("  %s = %s\n", cfg_key(id),
+		cfg_value_text(id, vbuf, sizeof(vbuf)));
+	if (cfg_write_file() >= 0)
+		kprintf("wrote settings.conf to %s\n",
+			vol_mounted() ? vol_label() : "the ramfs");
+}
+
+/* ------------------------------------------------------------------ *
+ * Doom
+ * ------------------------------------------------------------------ */
+static void cmd_doom(int argc, char **argv)
+{
+	int info = (argc >= 2 && strcmp(argv[1], "info") == 0);
+
+	kprintf("  fpu      %s\n",
+		cpu_has_fpu() ? "x87 ready" : "absent -- Doom needs one");
+	kprintf("  wad      %s\n", wad_name());
+
+	if (!wad_present()) {
+		kprintf("  No game data on this machine. Orvix looks in two places:\n");
+		kprintf("    the disk region at LBA 104448, written by tools/mkwad.py\n");
+		kprintf("    \\EFI\\BOOT\\DOOM1.WAD on the EFI system partition\n");
+		kprintf("  Rebuild with a WAD in doom/, or `make WAD=/path/to/other.wad`.\n");
+		return;
+	}
+
+	kprintf("  size     %u bytes\n", wad_size());
+	kprintf("  crc32    %08x\n", wad_crc());
+	kprintf("  source   %s\n", wad_source());
+	kprintf("  cache    %u hits, %u misses\n", wad_hits(), wad_misses());
+
+	/* The lump directory, read straight out of the WAD rather than
+	 * taken on trust: a WAD whose header is fine and whose directory
+	 * is unreadable fails much later and much less clearly. */
+	{
+		struct { char id[4]; u32 lumps; u32 dir; } h;
+
+		if (wad_read(0, &h, sizeof(h)) < 0) {
+			kprintf("  header read failed\n");
+			return;
+		}
+		kprintf("  id %c%c%c%c  lumps %u  dir at %u\n",
+			h.id[0], h.id[1], h.id[2], h.id[3], h.lumps, h.dir);
+	}
+
+	if (doom_app_open())
+		kprintf("  running  %d frames per second\n", doom_app_fps());
+
+	if (info)
+		return;
+
+	if (!cpu_has_fpu()) {
+		kprintf("  Not starting: there is no FPU.\n");
+		return;
+	}
+	kprintf("  starting Doom...\n");
+	app_doom();
+}
+
+/* ------------------------------------------------------------------ *
+ * Keyboard reference
+ *
+ * Printed rather than drawn, because the one time you need it is when
+ * something about the desktop is not responding to the mouse.
+ * ------------------------------------------------------------------ */
+static void cmd_keys(int argc, char **argv)
+{
+	static const struct { const char *key, *what; } tbl[] = {
+		{ NULL,           "Desktop" },
+		{ "Alt-Tab",      "move to the next window (Alt-` goes back)" },
+		{ "Alt-1..9",     "the first nine tiles on the rail" },
+		{ "Alt-Space",    "open or close the system sheet" },
+		{ "Alt-M",        "maximise the front window, or put it back" },
+		{ "Alt-H",        "hide the front window" },
+		{ "Alt-W",        "close the front window" },
+		{ "Alt-T",        "restore and cascade every window" },
+		{ "Ctrl-Alt-Del", "restart" },
+
+		{ NULL,           "Arranging windows" },
+		{ "Alt-Left",     "fill the left half of the screen" },
+		{ "Alt-Right",    "fill the right half" },
+		{ "Alt-Up",       "fill the screen" },
+		{ "Alt-Down",     "put it back, or hide it if it is already back" },
+		{ "Alt-drag",     "move a window from anywhere inside it" },
+		{ "Drag an edge", "resize from any edge or corner, not only the grip" },
+		{ "Drag to an edge", "drop against the top or a side to snap it there" },
+
+		{ NULL,           "Editing" },
+		{ "Tab",          "complete a command, or a filename after it" },
+		{ "Up / Down",    "walk back through the history" },
+		{ "Ctrl-A / E",   "start of line / end of line" },
+		{ "Ctrl-B / F",   "back one character / forward one" },
+		{ "Ctrl-W",       "delete the word before the cursor" },
+		{ "Ctrl-K",       "delete to the end of the line" },
+		{ "Ctrl-U",       "delete the whole line" },
+		{ "Ctrl-C",       "abandon the line" },
+		{ "Ctrl-L",       "clear the screen" },
+
+		{ NULL,           "Terminal" },
+		{ "PgUp / PgDn",  "scroll back through the output" },
+		{ "Wheel",        "the same, with the mouse" },
+	};
+	unsigned i;
+
+	(void)argc; (void)argv;
+	for (i = 0; i < sizeof(tbl) / sizeof(tbl[0]); i++) {
+		if (!tbl[i].key) {
+			u8 saved = console_get_color();
+
+			kprintf("\n");
+			console_set_color(VGA_WHITE, VGA_BLACK);
+			kprintf("%s\n", tbl[i].what);
+			console_restore_color(saved);
+			continue;
+		}
+		kprintf("  %-14s %s\n", tbl[i].key, tbl[i].what);
+	}
+}
+
+static const struct cmd cmds[] = {
+	{ "about",   "what Orvix is and what is inside it",   cmd_about   },
+	{ "append",  "append a line to a file",               cmd_append  },
+	{ "banner",  "redraw the Orvix banner",               cmd_banner  },
+	{ "beep",    "sound the speaker: beep [hz] [ms]",     cmd_beep    },
+	{ "bench",   "time the blit and the screen clear",    cmd_bench   },
+	{ "cat",     "print a file",                          cmd_cat     },
+	{ "clear",   "clear the screen",                      cmd_clear   },
+	{ "color",   "set foreground/background colour",      cmd_color   },
+	{ "cpu",     "CPU vendor, model and feature flags",   cmd_cpu     },
+	{ "crash",   "fault on purpose: crash [page|opcode]", cmd_crash   },
+	{ "date",    "read the hardware clock",               cmd_date    },
+	{ "df",      "how full the on-disk volume is",        cmd_df      },
+	{ "disk",    "the ATA disk the volume lives on",      cmd_disk    },
+	{ "doom",    "run Doom; `doom info` just reports",    cmd_doom    },
+	{ "echo",    "print the arguments",                   cmd_echo    },
+	{ "fb",      "the framebuffer and where it came from", cmd_fb     },
+	{ "format",  "erase the volume (asks first)",         cmd_format  },
+	{ "halt",    "stop the CPU",                          cmd_halt    },
+	{ "help",    "list these commands",                   cmd_help    },
+	{ "hexdump", "dump memory at an address",             cmd_hexdump },
+	{ "history", "show the command history",              cmd_history },
+	{ "keys",    "keyboard shortcuts and editing keys",   cmd_keys    },
+	{ "ls",      "list the files on the volume",          cmd_ls      },
+	{ "lspci",   "list the devices on the PCI bus",       cmd_lspci   },
+	{ "mem",     "physical and heap memory usage",        cmd_mem     },
+	{ "meminfo", "raw BIOS E820 memory map",              cmd_meminfo },
+	{ "pkg",     "package manager: list/install/remove",  cmd_pkg     },
+	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },
+	{ "reboot",  "restart the machine",                   cmd_reboot  },
+	{ "rm",      "delete a file",                         cmd_rm      },
+	{ "sector",  "hex dump one disk sector",              cmd_sector  },
+	{ "set",     "configure look and behaviour",          cmd_set     },
+	{ "sleep",   "pause for N milliseconds",              cmd_sleep   },
+	{ "sync",    "write the volume out now",              cmd_sync    },
+	{ "uname",   "one-line system identification",        cmd_uname   },
+	{ "usb",     "USB controller and attached devices",   cmd_usb     },
+	{ "uptime",  "time since boot",                       cmd_uptime  },
+	{ "ver",     "version and build information",         cmd_ver     },
+	{ "write",   "write a line to a file (overwrites)",   cmd_write   },
+	{ NULL, NULL, NULL }
+};
+
+/* ------------------------------------------------------------------ *
+ * Line editor
+ * ------------------------------------------------------------------ */
+static void redraw(const char *buf, int len, int pos, int srow, int scol)
+{
+	/* How much was on screen last time. One trailing space is enough
+	 * to scrub a backspace, and not enough for anything that shortens
+	 * the line by more than a character: Ctrl-U on a full line left
+	 * almost all of it still showing. */
+	static int drawn;
+	int i;
+
+	vga_mirror(0);
+	vga_move(srow, scol);
+	for (i = 0; i < len; i++)
+		vga_putc(buf[i]);
+	for (i = len; i < drawn; i++)
+		vga_putc(' ');
+	drawn = len;
+	vga_move(srow, scol + pos);
+	vga_mirror(1);
+}
+
+static void complete(char *buf, int *len, int *pos)
+{
+	const char *match = NULL;
+	int n = 0, i;
+
+	if (*pos != *len)
+		return;
+	for (i = 0; cmds[i].name; i++) {
+		if (strncmp(cmds[i].name, buf, (size_t)*len) == 0) {
+			match = cmds[i].name;
+			n++;
+		}
+	}
+	if (n == 1) {
+		int l = (int)strlen(match);
+
+		if (l < EDIT_MAX) {
+			strcpy(buf, match);
+			buf[l] = ' ';
+			buf[l + 1] = '\0';
+			*len = *pos = l + 1;
+		}
+	} else if (n > 1) {
+		kprintf("\n");
+		for (i = 0; cmds[i].name; i++)
+			if (strncmp(cmds[i].name, buf, (size_t)*len) == 0)
+				kprintf("  %s", cmds[i].name);
+		kprintf("\n");
+	}
+}
+
+static void prompt(void)
+{
+	u8 saved = vga_get_color();
+
+	vga_set_color(VGA_LGREEN, VGA_BLACK);
+	vga_puts("orvix");
+	vga_set_color(VGA_DGREY, VGA_BLACK);
+	vga_puts("> ");
+	vga_restore_color(saved);
+}
+
+static void readline(char *out)
+{
+	char buf[CMD_MAX];
+	int len = 0, pos = 0;
+	int hidx = hist_count;		/* one past the end == new line */
+	int srow, scol;
+	int reprint = 0;
+
+	prompt();
+	srow = vga_row();
+	scol = vga_col();
+	buf[0] = '\0';
+
+	for (;;) {
+		int k = kbd_getkey();
+
+		switch (k) {
+		case '\n':
+			vga_move(srow, scol + len);
+			vga_putc('\n');
+			buf[len] = '\0';
+			strcpy(out, buf);
+			return;
+
+		case '\b':
+			if (pos > 0) {
+				memmove(buf + pos - 1, buf + pos,
+					(size_t)(len - pos));
+				pos--;
+				len--;
+				reprint = 1;
+				serial_puts("\b \b");
+			}
+			break;
+
+		case KEY_DELETE:
+			if (pos < len) {
+				memmove(buf + pos, buf + pos + 1,
+					(size_t)(len - pos - 1));
+				len--;
+				reprint = 1;
+			}
+			break;
+
+		case KEY_LEFT:
+			if (pos > 0) { pos--; reprint = 1; }
+			break;
+
+		case KEY_RIGHT:
+			if (pos < len) { pos++; reprint = 1; }
+			break;
+
+		case KEY_HOME:
+			pos = 0;
+			reprint = 1;
+			break;
+
+		case KEY_END:
+			pos = len;
+			reprint = 1;
+			break;
+
+		case KEY_UP:
+			if (hidx > 0) {
+				hidx--;
+				strzcpy(buf, hist[hidx], CMD_MAX);
+				len = pos = (int)strlen(buf);
+				reprint = 1;
+			}
+			break;
+
+		case KEY_DOWN:
+			if (hidx < hist_count) {
+				hidx++;
+				if (hidx == hist_count)
+					buf[0] = '\0';
+				else
+					strzcpy(buf, hist[hidx], CMD_MAX);
+				len = pos = (int)strlen(buf);
+				reprint = 1;
+			}
+			break;
+
+		case '\t':
+			complete(buf, &len, &pos);
+			prompt();
+			srow = vga_row();
+			scol = vga_col();
+			reprint = 1;
+			break;
+
+		case 21:			/* Ctrl-U: kill the line */
+			len = pos = 0;
+			buf[0] = '\0';
+			reprint = 1;
+			break;
+
+		case 3:				/* Ctrl-C: abandon the line */
+			vga_move(srow, scol + len);
+			vga_puts("^C\n");
+			out[0] = '\0';
+			return;
+
+		case 12:			/* Ctrl-L: clear and redraw */
+			vga_clear();
+			prompt();
+			srow = vga_row();
+			scol = vga_col();
+			reprint = 1;
+			break;
+
+		default:
+			if (k >= 0x20 && k < 0x7f && len < EDIT_MAX) {
+				memmove(buf + pos + 1, buf + pos,
+					(size_t)(len - pos));
+				buf[pos++] = (char)k;
+				len++;
+				reprint = 1;
+				serial_putc((char)k);
+			}
+			break;
+		}
+
+		if (reprint) {
+			buf[len] = '\0';
+			redraw(buf, len, pos, srow, scol);
+			reprint = 0;
+		}
+	}
+}
+
+/* ------------------------------------------------------------------ *
+ * Dispatch
+ * ------------------------------------------------------------------ */
+static int tokenize(char *line, char **argv)
+{
+	int argc = 0;
+
+	while (*line && argc < ARGV_MAX) {
+		while (*line == ' ' || *line == '\t')
+			*line++ = '\0';
+		if (!*line)
+			break;
+		argv[argc++] = line;
+		while (*line && *line != ' ' && *line != '\t')
+			line++;
+	}
+	return argc;
+}
+
+static void remember(const char *line)
+{
+	int i;
+
+	if (!line[0])
+		return;
+	if (hist_count && strcmp(hist[hist_count - 1], line) == 0)
+		return;
+	if (hist_count == HIST_MAX) {
+		for (i = 1; i < HIST_MAX; i++)
+			strcpy(hist[i - 1], hist[i]);
+		hist_count--;
+	}
+	strzcpy(hist[hist_count++], line, CMD_MAX);
+}
+
+/* ------------------------------------------------------------------ *
+ * The same shell, from somewhere else
+ *
+ * The windowed Terminal does its own line editing -- it has a proportional
+ * font, a caret it draws itself and no VGA cursor to move -- but it must
+ * not have its own idea of what the commands, the history or completion
+ * are. So the parts that are not about the screen are exported, and the
+ * two front ends share one command table and one history.
+ * ------------------------------------------------------------------ */
+void shell_remember(const char *line) { remember(line); }
+
+int         shell_history_count(void) { return hist_count; }
+
+const char *shell_history(int i)
+{
+	return (i >= 0 && i < hist_count) ? hist[i] : "";
+}
+
+void shell_execute(char *line)
+{
+	char *argv[ARGV_MAX];
+	int argc, i;
+
+	argc = tokenize(line, argv);
+	if (!argc)
+		return;
+
+	for (i = 0; cmds[i].name; i++) {
+		if (strcmp(argv[0], cmds[i].name) == 0) {
+			cmds[i].fn(argc, argv);
+			return;
+		}
+	}
+	if (strcmp(argv[0], "cls") == 0)      { cmd_clear(argc, argv); return; }
+	if (strcmp(argv[0], "version") == 0)  { cmd_ver(argc, argv);   return; }
+	if (strcmp(argv[0], "shutdown") == 0) { cmd_halt(argc, argv);  return; }
+
+	kprintf("%s: command not found (try 'help')\n", argv[0]);
+}
+
+void shell_list_commands(void)
+{
+	int i;
+
+	for (i = 0; cmds[i].name; i++)
+		kprintf("  %-9s %s\n", cmds[i].name, cmds[i].help);
+}
+
+/* ---- completion ----
+ *
+ * The first word completes against the command table; anything after it
+ * completes against the filenames on the volume, because every command
+ * that takes an argument at all takes a filename. The candidates are
+ * left in a table the caller can list, rather than printed here: the
+ * windowed terminal has nowhere for a kprintf to go at this point.
+ */
+#define CAND_MAX 48
+static const char *cands[CAND_MAX];
+static int         ncands;
+
+int         shell_candidate_count(void) { return ncands; }
+
+const char *shell_candidate(int i)
+{
+	return (i >= 0 && i < ncands) ? cands[i] : "";
+}
+
+/* Where the word under the cursor starts. */
+static int word_start(const char *buf, int pos)
+{
+	int i = pos;
+
+	while (i > 0 && buf[i - 1] != ' ' && buf[i - 1] != '\t')
+		i--;
+	return i;
+}
+
+/* The longest prefix every candidate shares, so that a partial match
+ * still makes progress instead of doing nothing at all. */
+static int common_prefix(int from)
+{
+	int n = (int)strlen(cands[0]), i;
+
+	for (i = 1; i < ncands; i++) {
+		int k = from;
+
+		while (k < n && cands[i][k] && cands[i][k] == cands[0][k])
+			k++;
+		n = k;
+	}
+	return n;
+}
+
+int shell_complete(char *buf, int cap, int *len, int *pos)
+{
+	int ws = word_start(buf, *pos);
+	int wl = *pos - ws;
+	int first = (ws == 0);
+	int i, n;
+
+	ncands = 0;
+	if (*pos != *len)
+		return 0;		/* only at the end of the line */
+
+	if (first) {
+		for (i = 0; cmds[i].name && ncands < CAND_MAX; i++)
+			if (strncmp(cmds[i].name, buf + ws, (size_t)wl) == 0)
+				cands[ncands++] = cmds[i].name;
+	} else {
+		int fn = fs_count();
+
+		for (i = 0; i < fn && ncands < CAND_MAX; i++) {
+			struct fs_file *f = fs_at(i);
+
+			if (f && strncmp(f->name, buf + ws, (size_t)wl) == 0)
+				cands[ncands++] = f->name;
+		}
+	}
+
+	if (!ncands)
+		return 0;
+
+	n = (ncands == 1) ? (int)strlen(cands[0]) : common_prefix(wl);
+	if (n > wl && ws + n < cap - 2) {
+		memcpy(buf + ws, cands[0], (size_t)n);
+		*len = *pos = ws + n;
+		/* A single match is finished, so leave the separator the
+		 * next word needs; a shared prefix is not. */
+		if (ncands == 1)
+			buf[(*len)++] = ' ';
+		*pos = *len;
+		buf[*len] = '\0';
+	}
+	return ncands;
+}
+
+/* Where Ctrl-W should delete back to: over any run of spaces first, then
+ * over the word itself, so a trailing space does not make it a no-op. */
+int shell_word_back(const char *buf, int pos)
+{
+	int i = pos;
+
+	while (i > 0 && (buf[i - 1] == ' ' || buf[i - 1] == '\t'))
+		i--;
+	while (i > 0 && buf[i - 1] != ' ' && buf[i - 1] != '\t')
+		i--;
+	return i;
+}
+
+void shell_run(void)
+{
+	char line[CMD_MAX];
+	char *argv[ARGV_MAX];
+
+	for (;;) {
+		int argc, i, found = 0;
+
+		readline(line);
+		remember(line);
+		argc = tokenize(line, argv);
+		if (!argc)
+			continue;
+
+		for (i = 0; cmds[i].name; i++) {
+			if (strcmp(argv[0], cmds[i].name) == 0) {
+				cmds[i].fn(argc, argv);
+				found = 1;
+				break;
+			}
+		}
+		/* a couple of friendly aliases */
+		if (!found && (strcmp(argv[0], "cls") == 0)) {
+			cmd_clear(argc, argv);
+			found = 1;
+		}
+		if (!found && (strcmp(argv[0], "version") == 0)) {
+			cmd_ver(argc, argv);
+			found = 1;
+		}
+		if (!found && (strcmp(argv[0], "shutdown") == 0)) {
+			cmd_halt(argc, argv);
+			found = 1;
+		}
+		if (!found) {
+			u8 saved = vga_get_color();
+
+			vga_set_color(VGA_LRED, VGA_BLACK);
+			kprintf("%s: command not found", argv[0]);
+			vga_restore_color(saved);
+			kprintf(" (try 'help')\n");
+		}
+	}
+}

@@ -1,0 +1,436 @@
+/* Orvix OS - live configuration
+ *
+ * One table describes every knob: its key, its label, its type and its
+ * range. The shell and the applications read values through cfg() at
+ * draw time rather than caching them, so changing a setting takes
+ * effect on the very next frame with no reload and no restart.
+ *
+ * Settings live in RAM. Orvix has nothing writable to persist them to,
+ * so a reboot restores the defaults; `set save` writes them into the
+ * ramfs so at least you can read back what you chose.
+ */
+#include "gui.h"
+
+struct setting {
+	const char *key;
+	const char *label;
+	const char *help;
+	u8   cat;
+	u8   type;
+	s16  def, min, max;
+	const char *const *choices;
+	u8   nchoices;
+	s16  value;
+};
+
+static const char *const ch_theme[]   = { "Paper", "Ink", "Slate", "Mono" };
+static const char *const ch_accent[]  = { "Vermilion", "Indigo", "Moss",
+					  "Amber", "Plum", "Teal" };
+static const char *const ch_density[] = { "Comfortable", "Compact" };
+static const char *const ch_side[]    = { "Left", "Right" };
+static const char *const ch_width[]   = { "Small", "Medium", "Large" };
+static const char *const ch_dbl[]     = { "Maximise", "Minimise" };
+static const char *const ch_open[]    = { "Cascade", "Centred" };
+
+#define BOOL(k, l, h, c, d) \
+	{ k, l, h, c, ST_BOOL, d, 0, 1, NULL, 0, d }
+#define INTV(k, l, h, c, d, lo, hi) \
+	{ k, l, h, c, ST_INT, d, lo, hi, NULL, 0, d }
+#define ENUMV(k, l, h, c, d, arr) \
+	{ k, l, h, c, ST_ENUM, d, 0, \
+	  (s16)(sizeof(arr) / sizeof(arr[0]) - 1), arr, \
+	  (u8)(sizeof(arr) / sizeof(arr[0])), d }
+
+static struct setting tbl[S_COUNT] = {
+	[S_THEME] = ENUMV("look.theme", "Theme",
+			  "Palette for windows, rail and desktop",
+			  SC_LOOK, 0, ch_theme),
+	[S_ACCENT] = ENUMV("look.accent", "Accent",
+			   "Selection, focus rule and primary buttons",
+			   SC_LOOK, 0, ch_accent),
+	[S_RADIUS] = INTV("look.radius", "Corner radius",
+			  "Rounding on panels and controls",
+			  SC_LOOK, 6, 0, 14),
+	[S_RULERS] = BOOL("look.desktopgrid", "Desktop grid",
+			  "Faint dots across the desktop",
+			  SC_LOOK, 1),
+	[S_FOCUS_RULE] = BOOL("look.focusrule", "Focus rule",
+			      "Accent bar across the focused window",
+			      SC_LOOK, 1),
+	[S_SHADOWS] = BOOL("look.shadows", "Window shadows",
+			   "Soft shadow behind every window",
+			   SC_LOOK, 0),
+
+	[S_GAP] = INTV("layout.margin", "Screen margin",
+		       "Gap a maximised window leaves at the edges",
+		       SC_LAYOUT, 10, 0, 40),
+	[S_RAIL_SIDE] = ENUMV("layout.railside", "Rail side",
+			      "Which edge the rail lives on",
+			      SC_LAYOUT, 0, ch_side),
+	[S_RAIL_W] = INTV("layout.railwidth", "Rail width",
+			  "Width of the launcher strip",
+			  SC_LAYOUT, 64, 48, 104),
+	[S_DENSITY] = ENUMV("layout.density", "Density",
+			    "Title bar height and row spacing",
+			    SC_LAYOUT, 0, ch_density),
+	[S_DEF_WIDTH] = ENUMV("layout.newsize", "New window size",
+			      "Scales the size an application asks for",
+			      SC_LAYOUT, 1, ch_width),
+	[S_OPEN_SIDE] = ENUMV("layout.openwhere", "New window position",
+			      "Where a newly opened window is placed",
+			      SC_LAYOUT, 0, ch_open),
+
+	[S_CLOCK24] = BOOL("clock.24hour", "24-hour clock",
+			   "Off shows a 12-hour clock",
+			   SC_LOOK, 1),
+	[S_SECONDS] = BOOL("clock.seconds", "Show seconds",
+			   "In the Clock's digital readout",
+			   SC_LOOK, 1),
+	[S_CAPS] = BOOL("clock.caps", "Caps lock warning",
+			"Flag the rail when caps lock is engaged",
+			SC_LOOK, 1),
+
+	[S_FOCUS_FOLLOW] = BOOL("input.focusfollows", "Focus follows pointer",
+				"Hovering a window gives it the keyboard",
+				SC_BEHAVIOUR, 0),
+	[S_DBLCLICK] = ENUMV("input.doubleclick", "Double-click header",
+			     "What a double-click on a header does",
+			     SC_BEHAVIOUR, 0, ch_dbl),
+	[S_WHEEL] = INTV("input.wheelstep", "Wheel step",
+			 "Rows a list scrolls per wheel notch",
+			 SC_BEHAVIOUR, 3, 1, 10),
+	[S_PTR_SPEED] = INTV("input.pointerspeed", "Pointer speed",
+			     "Multiplier on mouse movement, 2 is 1:1",
+			     SC_BEHAVIOUR, 2, 1, 6),
+	[S_SOLO] = BOOL("input.solo", "Solo mode",
+			"Minimise every other window when one takes focus",
+			SC_BEHAVIOUR, 0),
+
+	[S_SERIAL] = BOOL("system.serial", "Mirror to serial",
+			  "Copy console output to COM1",
+			  SC_SYSTEM, 1),
+};
+
+/* ------------------------------------------------------------------ *
+ * Palettes
+ * ------------------------------------------------------------------ */
+u32 theme[TH_COUNT];
+
+struct palette {
+	u32 win, head, head_off, sep, field, chip;
+	u32 text, text2, text3;
+	u32 rail, track;
+	u32 dwin, dhead, dhead_off, dsep, dtext, dtext2;
+};
+
+static const struct palette palettes[4] = {
+	/* Paper: warm off-white panels on near-black */
+	{ 0xf7f5f0, 0xece9e2, 0xf2f0ea, 0xdcd8cf, 0xfffdf8, 0xe6e2d9,
+	  0x16161a, 0x5c5c66, 0x9a9aa4,
+	  0x151518, 0x0c0c0f,
+	  0x121216, 0x1c1c22, 0x18181d, 0x2e2e38, 0xe8e4dc, 0x8a8a95 },
+
+	/* Ink: dark panels throughout */
+	{ 0x1b1b20, 0x24242b, 0x1f1f25, 0x33333d, 0x15151a, 0x2c2c35,
+	  0xe9e9f0, 0xa0a0ad, 0x6a6a76,
+	  0x0e0e12, 0x08080a,
+	  0x121216, 0x1c1c22, 0x18181d, 0x2e2e38, 0xe8e4dc, 0x8a8a95 },
+
+	/* Slate: cool grey, cooler paper */
+	{ 0xeef1f5, 0xdfe4ea, 0xe7ebf0, 0xc9d0da, 0xffffff, 0xdde3ea,
+	  0x1a1f27, 0x56606e, 0x929bab,
+	  0x1a1f27, 0x0f1218,
+	  0x151a21, 0x1f2630, 0x1a2029, 0x323b48, 0xe6ebf2, 0x8b95a4 },
+
+	/* Mono: maximum contrast, no mid tones */
+	{ 0xffffff, 0xf0f0f0, 0xf6f6f6, 0x000000, 0xffffff, 0xe4e4e4,
+	  0x000000, 0x333333, 0x666666,
+	  0x000000, 0x1a1a1a,
+	  0x000000, 0x111111, 0x0a0a0a, 0x444444, 0xffffff, 0xbbbbbb },
+};
+
+static const u32 accents[6][2] = {
+	{ 0xe4572e, 0xc2431f },		/* vermilion */
+	{ 0x4a5dd8, 0x3747b4 },		/* indigo    */
+	{ 0x3f8f55, 0x2f7042 },		/* moss      */
+	{ 0xd9930f, 0xb4780a },		/* amber     */
+	{ 0x8b4bb8, 0x713a98 },		/* plum      */
+	{ 0x1f8c8c, 0x156e6e },		/* teal      */
+};
+
+static void theme_apply(void)
+{
+	const struct palette *p = &palettes[tbl[S_THEME].value];
+	int a = tbl[S_ACCENT].value;
+
+	theme[TH_WIN]       = p->win;
+	theme[TH_HEAD]      = p->head;
+	theme[TH_HEAD_OFF]  = p->head_off;
+	theme[TH_SEP]       = p->sep;
+	theme[TH_FIELD]     = p->field;
+	theme[TH_CHIP]      = p->chip;
+	theme[TH_TEXT]      = p->text;
+	theme[TH_TEXT2]     = p->text2;
+	theme[TH_TEXT3]     = p->text3;
+	theme[TH_RAIL]      = p->rail;
+	theme[TH_TRACK]     = p->track;
+	/* The desktop is a gradient now, and a palette only names one
+	 * colour for it. Lift the top end by a few points of each
+	 * channel rather than inventing a second entry per theme: the
+	 * step has to stay small enough not to band on 8 bits. */
+	{
+		u32 t = p->track;
+		u32 r = (t >> 16) & 0xff, g = (t >> 8) & 0xff, b = t & 0xff;
+
+		r = r + 10 > 255 ? 255 : r + 10;
+		g = g + 10 > 255 ? 255 : g + 10;
+		b = b + 12 > 255 ? 255 : b + 12;
+		theme[TH_TRACK_TOP] = (r << 16) | (g << 8) | b;
+	}
+	theme[TH_DWIN]      = p->dwin;
+	theme[TH_DHEAD]     = p->dhead;
+	theme[TH_DHEAD_OFF] = p->dhead_off;
+	theme[TH_DSEP]      = p->dsep;
+	theme[TH_DTEXT]     = p->dtext;
+	theme[TH_DTEXT2]    = p->dtext2;
+	theme[TH_ACCENT]    = accents[a][0];
+	theme[TH_ACCENT_D]  = accents[a][1];
+	theme[TH_OK]        = 0x2f8f6f;
+	theme[TH_WARN]      = 0xd99a2b;
+}
+
+/* ------------------------------------------------------------------ *
+ * Access
+ * ------------------------------------------------------------------ */
+int  cfg(int id)            { return (id >= 0 && id < S_COUNT) ? tbl[id].value : 0; }
+int  cfg_type(int id)       { return tbl[id].type; }
+int  cfg_cat(int id)        { return tbl[id].cat; }
+int  cfg_min(int id)        { return tbl[id].min; }
+int  cfg_max(int id)        { return tbl[id].max; }
+int  cfg_default(int id)    { return tbl[id].def; }
+int  cfg_nchoices(int id)   { return tbl[id].nchoices; }
+const char *cfg_key(int id)   { return tbl[id].key; }
+const char *cfg_label(int id) { return tbl[id].label; }
+const char *cfg_help(int id)  { return tbl[id].help; }
+
+const char *cfg_choice(int id, int i)
+{
+	if (!tbl[id].choices || i < 0 || i >= tbl[id].nchoices)
+		return "?";
+	return tbl[id].choices[i];
+}
+
+const char *cfg_cat_name(int c)
+{
+	static const char *const names[SC_COUNT] = {
+		"Appearance", "Layout", "Behaviour", "System"
+	};
+
+	return (c >= 0 && c < SC_COUNT) ? names[c] : "?";
+}
+
+void cfg_set(int id, int v)
+{
+	if (id < 0 || id >= S_COUNT)
+		return;
+	if (v < tbl[id].min) v = tbl[id].min;
+	if (v > tbl[id].max) v = tbl[id].max;
+	if (tbl[id].value == v)
+		return;
+	tbl[id].value = (s16)v;
+
+	if (id == S_THEME || id == S_ACCENT)
+		theme_apply();
+	gui_invalidate();
+}
+
+/* Step a value: enums and bools wrap, integers saturate. */
+void cfg_bump(int id, int dir)
+{
+	int v = tbl[id].value;
+
+	if (tbl[id].type == ST_INT) {
+		int step = (tbl[id].max - tbl[id].min) > 40 ? 10 : 1;
+
+		cfg_set(id, v + dir * step);
+		return;
+	}
+	v += dir;
+	if (v > tbl[id].max) v = tbl[id].min;
+	if (v < tbl[id].min) v = tbl[id].max;
+	cfg_set(id, v);
+}
+
+int cfg_find(const char *key)
+{
+	int i;
+
+	for (i = 0; i < S_COUNT; i++)
+		if (tbl[i].key && strcmp(tbl[i].key, key) == 0)
+			return i;
+	return -1;
+}
+
+const char *cfg_value_text(int id, char *buf, int n)
+{
+	switch (tbl[id].type) {
+	case ST_BOOL:
+		return tbl[id].value ? "on" : "off";
+	case ST_ENUM:
+		return cfg_choice(id, tbl[id].value);
+	default:
+		snprintf(buf, (size_t)n, "%d", tbl[id].value);
+		return buf;
+	}
+}
+
+void cfg_reset_all(void)
+{
+	int i;
+
+	for (i = 0; i < S_COUNT; i++)
+		tbl[i].value = tbl[i].def;
+	theme_apply();
+	gui_invalidate();
+}
+
+/* Write the current configuration into the ramfs. It cannot survive a
+ * reboot -- there is nothing writable to survive onto -- but it makes
+ * the whole set readable with `cat`. */
+int cfg_write_file(void)
+{
+	char out[1600];
+	char vbuf[16];
+	int i, n = 0;
+
+	n += snprintf(out + n, sizeof(out) - n,
+		      "# Orvix settings\n"
+		      "# read back at boot; edit by hand if you like\n\n");
+	for (i = 0; i < S_COUNT && n < (int)sizeof(out) - 80; i++) {
+		if (!tbl[i].key)
+			continue;
+		n += snprintf(out + n, sizeof(out) - n, "%-22s %s\n",
+			      tbl[i].key, cfg_value_text(i, vbuf,
+							 sizeof(vbuf)));
+	}
+	return fs_write("settings.conf", out, (u32)n);
+}
+
+/* The palette, before anything has been loaded.
+ *
+ * The loading screen paints long before settings_init() can run -- it
+ * has to, since most of what it is reporting happens first -- and it
+ * draws with the same theme[] everything else does. Without this the
+ * array is all zeros for the first half of the boot, which is black
+ * text on a black background: the screen looked like a hang. */
+void settings_theme_defaults(void)
+{
+	int i;
+
+	for (i = 0; i < S_COUNT; i++)
+		tbl[i].value = tbl[i].def;
+	theme_apply();
+}
+
+/* ------------------------------------------------------------------ *
+ * settings.conf
+ *
+ * One "key value" per line, the same spelling cfg_write_file() emits,
+ * so the file really is editable by hand. Unknown keys are skipped
+ * rather than rejected: a settings file written by a newer build should
+ * cost an older one the settings it does not know about, and nothing
+ * else.
+ * ------------------------------------------------------------------ */
+static int cfg_parse_value(int id, const char *v)
+{
+	int i;
+
+	switch (cfg_type(id)) {
+	case ST_BOOL:
+		if (strcmp(v, "on") == 0 || strcmp(v, "1") == 0)
+			return 1;
+		if (strcmp(v, "off") == 0 || strcmp(v, "0") == 0)
+			return 0;
+		return -1;
+	case ST_ENUM:
+		/* By name, because that is what was written. */
+		for (i = tbl[id].min; i <= tbl[id].max; i++)
+			if (strcasecmp(v, cfg_choice(id, i)) == 0)
+				return i;
+		return -1;
+	default: {
+		int n = atoi(v);
+
+		if (n < tbl[id].min || n > tbl[id].max)
+			return -1;
+		return n;
+	}
+	}
+}
+
+static int cfg_read_file(void)
+{
+	struct fs_file *f = fs_find("settings.conf");
+	const char *p, *end;
+	int applied = 0;
+
+	if (!f || !f->size)
+		return 0;
+
+	p = f->data;
+	end = f->data + f->size;
+
+	while (p < end) {
+		char key[32], val[32];
+		int k = 0, v = 0, id, parsed;
+
+		while (p < end && (*p == ' ' || *p == '\t'))
+			p++;
+		if (p < end && *p == '#') {		/* a comment line */
+			while (p < end && *p != '\n')
+				p++;
+			p++;
+			continue;
+		}
+		while (p < end && *p != ' ' && *p != '\t' && *p != '\n' &&
+		       k < (int)sizeof(key) - 1)
+			key[k++] = *p++;
+		key[k] = '\0';
+
+		while (p < end && (*p == ' ' || *p == '\t'))
+			p++;
+		while (p < end && *p != '\n' && *p != '\r' &&
+		       v < (int)sizeof(val) - 1)
+			val[v++] = *p++;
+		while (v > 0 && (val[v - 1] == ' ' || val[v - 1] == '\t'))
+			v--;			/* trailing space */
+		val[v] = '\0';
+
+		while (p < end && *p != '\n')
+			p++;
+		p++;
+
+		if (!k || !v)
+			continue;
+		id = cfg_find(key);
+		if (id < 0)
+			continue;
+		parsed = cfg_parse_value(id, val);
+		if (parsed < 0)
+			continue;
+		tbl[id].value = (s16)parsed;
+		applied++;
+	}
+	return applied;
+}
+
+void settings_init(void)
+{
+	settings_theme_defaults();
+
+	/* Defaults first, then whatever the volume remembered on top:
+	 * that way a file naming half the settings leaves the rest at
+	 * their defaults rather than at zero. */
+	if (cfg_read_file())
+		theme_apply();
+}
