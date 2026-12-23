@@ -407,6 +407,24 @@ void kmain(u32 magic, u32 info)
 		}
 	}
 
+	/* Last, because the USB 2 driver has to have let go of what is too
+	 * slow for it before these can see it. */
+	if (uhci_init()) {
+		static char ul[112];
+		static char ud[4][96];
+		int n = uhci_device_count();
+
+		snprintf(ul, sizeof(ul), "USB (UHCI): %s, %d device%s",
+			 uhci_status(), n, n == 1 ? "" : "s");
+		note(ul);
+		for (n = 0; n < uhci_device_count() && n < 4; n++) {
+			snprintf(ud[n], sizeof(ud[n]), "  usb: %s",
+				 uhci_device_name(n));
+			note(ud[n]);
+		}
+		usb_devices += uhci_device_count();
+	}
+
 	/* Is the full report worth the screen, or is the loading screen the
 	 * better thing to be looking at?
 	 *
@@ -422,11 +440,13 @@ void kmain(u32 magic, u32 info)
 	 * else, which is how the report below is kept off a screen that
 	 * is busy showing something better. */
 	no_pointer = graphical && !mouse_present() && !xhci_mice() &&
-		     !ehci_mice();
-	usb_kbd_failed = (xhci_present() && !xhci_keyboards() &&
-			  usb_ports_connected()) ||
-			 (ehci_present() && !ehci_keyboards() &&
-			  ehci_ports_connected());
+		     !ehci_mice() && !uhci_mice();
+	usb_kbd_failed = !uhci_device_count() &&
+			 (uhci_unusable() ||
+			  (xhci_present() && !xhci_keyboards() &&
+			   usb_ports_connected()) ||
+			  (ehci_present() && !ehci_keyboards() &&
+			   ehci_ports_connected()));
 	hold_report = !graphical || no_pointer || usb_kbd_failed;
 
 	if (hold_report)

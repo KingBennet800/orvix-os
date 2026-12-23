@@ -1704,8 +1704,14 @@ static int usb_input_missing(void)
 {
 	if (!pci_find_class(0x0c, 0x03, -1, 0))
 		return 0;		/* no USB hardware on this machine */
-	if (xhci_keyboards() || ehci_keyboards())
+	if (xhci_keyboards() || ehci_keyboards() || uhci_keyboards())
 		return 0;		/* a USB keyboard is working */
+	if (uhci_device_count())
+		return 0;		/* a tablet, beside a PS/2 keyboard */
+	if (uhci_unusable())
+		return 1;
+	if (!xhci_present() && !ehci_present() && uhci_present())
+		return 0;		/* an old machine using PS/2 */
 	if (!xhci_present() && !ehci_present())
 		return 1;		/* hardware here, driver did not take it */
 	if (xhci_ports_connected() > 0 || ehci_ports_connected() > 0)

@@ -25,11 +25,12 @@ jobs:
       - name: Build
         run: make
 
-      - name: Cryptography, and reading pages, pictures and packages
+      - name: Cryptography, and reading pages, pictures, packages and USB devices
         run: |
           python3 tools/crypto-test.py
           python3 tools/page-test.py
           python3 tools/picture-test.py
+          python3 tools/hid-test.py
 
       - name: Saving, and losing power while saving
         run: python3 tools/volume-test.py

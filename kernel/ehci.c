@@ -27,8 +27,8 @@
  *
  *   EHCI only speaks high speed. A low- or full-speed device plugged
  *   into a root port is not this controller's problem at all -- the port
- *   is handed to a companion UHCI or OHCI controller, which Orvix does
- *   not drive. But a low- or full-speed device behind a high-speed hub
+ *   is handed to a companion controller. If that is a UHCI one, uhci.c
+ *   takes it from there; Orvix does not drive the OHCI kind. But a low- or full-speed device behind a high-speed hub
  *   IS this controller's problem, and reaching it needs split
  *   transactions: the transfer is addressed to the hub, with the start
  *   and complete phases scheduled into particular microframes.
@@ -202,6 +202,7 @@ struct device {
 	int speed;
 	int ep0_max;
 	int proto;			/* 1 keyboard, 2 mouse, 0 unknown */
+	int boot;			/* and has the boot protocol */
 	int ep_in;
 	int ep_max;
 	int interval_ms;
@@ -588,7 +589,8 @@ static int parse_config(struct device *d, const u8 *cfg, int len)
 			iface  = cfg[i + 2];
 			/* Boot protocol: 1 keyboard, 2 mouse. Subclass 1
 			 * is what says the fixed report layout applies. */
-			if (in_hid && cfg[i + 6] == 1)
+			d->boot = cfg[i + 6] == 1;
+			if (in_hid && d->boot)
 				d->proto = cfg[i + 7];
 			else if (in_hid)
 				d->proto = 0;
@@ -699,6 +701,18 @@ static int setup_device(struct device *d, const char *where)
 			d->hub_port, 0x21, REQ_SET_PROTOCOL, 0, (u16)iface,
 			NULL, 0);
 
+	/* A tablet has none, and has to say what its reports look like. */
+	if (iface >= 0 && !d->boot) {
+		u8 rd[128];
+
+		memset(rd, 0, sizeof(rd));
+		if (control(d->addr, d->speed, d->ep0_max, d->hub_addr,
+			    d->hub_port, 0x81, REQ_GET_DESCRIPTOR, 0x22 << 8,
+			    (u16)iface, rd, sizeof(rd)) >= 0)
+			d->proto = usbhid_describe((int)(d - devs), rd,
+						   sizeof(rd));
+	}
+
 	if (interrupt_open(d) < 0) {
 		say("out of memory for the interrupt endpoint");
 		return -1;
@@ -710,7 +724,7 @@ static int setup_device(struct device *d, const char *where)
 		 d->speed == SPEED_HIGH ? "high-speed"
 		 : d->speed == SPEED_LOW ? "low-speed" : "full-speed",
 		 d->proto == 1 ? "keyboard" : d->proto == 2 ? "mouse"
-							    : "HID device");
+		 : d->proto == HID_TABLET ? "tablet" : "HID device");
 	kprintf("    %s on %s\n", d->name, where);
 	return 0;
 }
@@ -1218,7 +1232,8 @@ int ehci_mice(void)
 	int i, n = 0;
 
 	for (i = 0; i < MAX_DEV; i++)
-		if (devs[i].used && devs[i].proto == 2)
+		if (devs[i].used && (devs[i].proto == 2 ||
+				     devs[i].proto == HID_TABLET))
 			n++;
 	return n;
 }

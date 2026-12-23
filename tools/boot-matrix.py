@@ -133,6 +133,36 @@ case("EHCI keyboard+mouse", lambda i: [
     "-device", "usb-mouse,bus=ehci.0"], "ehci.img", img("orvix.img"))
 
 
+# And the oldest kind, with nothing but USB 1.
+case("UHCI keyboard+mouse", lambda i: [
+    "-drive", f"file={i},format=raw,if=ide,index=0,media=disk",
+    "-m", "256M", "-boot", "c", "-usb",
+    "-device", "usb-kbd,bus=usb-bus.0",
+    "-device", "usb-mouse,bus=usb-bus.0"], "uhci.img", img("orvix.img"))
+
+
+# The machine that UTM makes on an iPad, down to the PS/2 ports it takes
+# away. Three devices in two sockets, so there is a hub as well.
+UTM = ["-machine", "pc,vmport=off,i8042=off,hpet=off", "-m", "256M",
+       "-nodefaults", "-device", "cirrus-vga", "-usb",
+       "-device", "usb-tablet,bus=usb-bus.0",
+       "-device", "usb-mouse,bus=usb-bus.0",
+       "-device", "usb-kbd,bus=usb-bus.0",
+       "-device", "ich9-usb-ehci1,id=usb-controller-0",
+       "-device", "ich9-usb-uhci1,masterbus=usb-controller-0.0,firstport=0,"
+                  "multifunction=on",
+       "-device", "e1000,netdev=net0", "-netdev", "user,id=net0"]
+
+
+def utm_disk(i):
+    return ["-device", "ide-hd,bus=ide.0,drive=d0,bootindex=0",
+            "-drive", f"if=none,media=disk,id=d0,file={i},format=raw"]
+
+
+case("UTM, USB HID", lambda i: UTM + utm_disk(i), "utm.img",
+     img("orvix.img"))
+
+
 # ---- UEFI ------------------------------------------------------------
 # Each run gets its own copy of the variable store: share one and the
 # second run inherits the boot entry the first wrote.
@@ -233,7 +263,7 @@ def run(c):
     else:
         args = c["args"](path)
 
-    hid = any(k in c["name"] for k in ("xHCI", "EHCI", "HID"))
+    hid = any(k in c["name"] for k in ("xHCI", "EHCI", "UHCI", "HID"))
     p = subprocess.Popen([c["qemu"]] + args +
                          ["-display", "none", "-no-reboot",
                           "-serial", f"file:{log}"],
@@ -331,7 +361,7 @@ def report(ok, name, got, rest):
 KEYS = {" ": "spc", ".": "dot", "-": "minus", "\n": "ret"}
 
 
-def drive(path, tag, lines, timeout=TIMEOUT):
+def drive(path, tag, lines, machine=None, timeout=TIMEOUT):
     """Boot, type each line into the Terminal, wait for the VM to exit."""
     log = os.path.join(WORK, tag + ".log")
     sock = os.path.join(WORK, tag + ".sock")
@@ -340,8 +370,9 @@ def drive(path, tag, lines, timeout=TIMEOUT):
             os.remove(f)
     p = subprocess.Popen(
         ["qemu-system-i386",
-         "-drive", f"file={path},format=raw,if=ide,index=0,media=disk",
-         "-m", "64M", "-boot", "c", "-display", "none", "-no-reboot",
+         *(machine or ["-m", "64M", "-boot", "c", "-drive",
+                       f"file={path},format=raw,if=ide,index=0,media=disk"]),
+         "-display", "none", "-no-reboot",
          "-serial", f"file:{log}",
          "-monitor", f"unix:{sock},server=on,wait=off"],
         cwd=WORK, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -395,6 +426,19 @@ def saved_files():
                   "kept by reboot, boot and rebuild")
 
 
+def typed_in_utm():
+    """No PS/2 there, so this went through the USB 1 driver or not at all."""
+    path = copy("typed.img", img("orvix.img"))
+    txt, exited = drive(path, "typed", ["write usb.txt the quick brown fox",
+                                        "reboot"], UTM + utm_disk(path))
+    got = orvixvol.read(path) or {}
+    ok = (exited and not broke(txt) and
+          got.get("usb.txt", b"").strip() == b"the quick brown fox")
+    return report(ok, "typing in UTM", reached(txt),
+                  "saved what was typed" if ok
+                  else f"*** {got.get('usb.txt')} ***")
+
+
 def main():
     want = sys.argv[1].lower() if len(sys.argv) > 1 else ""
     jobs = int(os.environ.get("ORVIX_JOBS",
@@ -419,6 +463,8 @@ def main():
         todo.append(lambda c=c: run(c))
     if want in "saved files":
         todo.append(saved_files)
+    if want in "typing in utm":
+        todo.append(typed_in_utm)
 
     with ThreadPoolExecutor(jobs) as pool:
         fails += sum(not f.result() for f in [pool.submit(t) for t in todo])

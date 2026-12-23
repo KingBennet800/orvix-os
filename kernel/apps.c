@@ -630,12 +630,13 @@ static void about_draw(struct window *w)
 		n++;
 
 		rows[n].k = "Pointer";
-		if (xhci_keyboards() || ehci_keyboards())
+		if (xhci_keyboards() || ehci_keyboards() || uhci_keyboards())
 			snprintf(rows[n].v, sizeof(rows[n].v),
 				 "USB, and a USB keyboard");
 		else
 			snprintf(rows[n].v, sizeof(rows[n].v), "%s",
-				 mouse_present()
+				 uhci_mice() || xhci_mice() || ehci_mice()
+				 ? "USB" : mouse_present()
 				 ? (mouse_has_wheel()
 				    ? "PS/2 mouse with wheel" : "PS/2 mouse")
 				 : "none detected");

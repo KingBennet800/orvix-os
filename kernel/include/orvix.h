@@ -13,7 +13,7 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.3.0"
+#define ORVIX_VERSION "1.4.0"
 #define ORVIX_CODENAME "Flint"
 
 /* ------------------------------------------------------------------ *
@@ -244,6 +244,8 @@ int  mouse_take_wheel(void);
 void mouse_warp(int x, int y);
 void mouse_bounds(int w, int h);	/* the screen changed size */
 void mouse_inject(int dx, int dy, u8 buttons, int wheel);
+/* The same from something that knows where it is: 0 to 65535 each way. */
+void mouse_place(int x, int y, u8 buttons, int wheel);
 
 /* ------------------------------------------------------------------ *
  * xhci.c - USB on every machine built since about 2012
@@ -715,6 +717,22 @@ void        ehci_dump(void);
  * usbhid.c - the HID boot protocol, shared by every controller driver
  * ------------------------------------------------------------------ */
 int         usbhid_report(int slot, int proto, const u8 *buf, int len);
+/* For a device with no boot protocol: its report descriptor. What it is,
+ * as usbhid_report() would say, or 0 for nothing Orvix has a use for. */
+#define HID_TABLET 3
+int         usbhid_describe(int slot, const u8 *desc, int len);
+
+/* uhci.c - USB 1.1 */
+int         uhci_init(void);			/* and find the devices */
+int         uhci_present(void);
+void        uhci_poll(void);
+int         uhci_device_count(void);
+int         uhci_unusable(void);		/* there, but no use */
+const char *uhci_status(void);
+const char *uhci_device_name(int i);
+u32         uhci_device_reports(int i);
+int         uhci_keyboards(void);
+int         uhci_mice(void);
 void        usb_poll(void);	/* drain whichever controller is here */
 
 /* ------------------------------------------------------------------ *

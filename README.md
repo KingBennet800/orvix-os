@@ -44,7 +44,7 @@ anything](#building-without-losing-anything).
 | Paging | Identity-mapped, 4 MiB PSE pages (4 KiB fallback), `CR0.PG` enabled |
 | Interrupts | Own IDT, all 32 exceptions, 8259 PIC remapped to `0x20`–`0x2f` |
 | Drivers | VGA text 80×25, PS/2 keyboard and mouse, ATA disk, PIT timer, CMOS RTC, 16550 UART |
-| USB | PCI enumeration, xHCI and EHCI host controllers, HID boot keyboard and mouse |
+| USB | PCI enumeration, xHCI, EHCI and UHCI host controllers, keyboards, mice and touch tablets |
 | Graphics | Linear framebuffer from VESA or UEFI GOP, up to 2560×1600, double-buffered |
 | Input | PS/2 keyboard and mouse (IRQ12, IntelliMouse wheel), and USB |
 | Desktop | Window manager with resizing and snapping, anti-aliased text, themes, display scaling to 200% |
@@ -404,6 +404,10 @@ out is to drive the controller.
 `kernel/ehci.c` drives USB 2.0 controllers, for machines from before about
 2012 and for the many Intel chipsets that put a hub behind one.
 
+`kernel/uhci.c` drives USB 1 controllers: PCs from before about 2008, the
+companions that Intel's USB 2 controllers hand slow devices to, and UTM. It
+starts last, after the USB 2 driver has let go of what is too slow for it.
+
 `kernel/xhci.c` drives the controller every machine built since about
 2012 has, including for the ports labelled USB 2.0. xHCI is ring-based
 rather than register-poked: the driver and the controller pass each
@@ -472,11 +476,14 @@ record the transitions while the software is elsewhere.
 
 ### What is not here
 
-Only the HID boot protocol, so: keyboards and mice. Not USB mass storage,
-which is why a stick has no persistence. Not hubs on xHCI: a device behind
-an external hub is only found on an EHCI controller. And not UHCI or OHCI,
-the USB 1 controllers; on a machine old enough to have only those, firmware
-PS/2 emulation is reliable anyway.
+Only keyboards and things that point. Keyboards have to speak the HID boot
+protocol. A tablet or a touch screen has none, so its report descriptor is
+read, but only to find the position, the buttons and the wheel. Not USB mass
+storage, which is why a stick has no persistence. Not hubs on xHCI: a device
+behind an external hub is only found on the older controllers. Nothing is
+found that is plugged in after a USB 1 controller has started. And not OHCI,
+the USB 1 controller of machines without an Intel or VIA chipset; firmware
+PS/2 emulation is reliable on those anyway.
 
 ## The display
 
@@ -685,6 +692,7 @@ UEFI
 make                      # build/orvix.img (64 MiB), orvix.flp (1.44 MB), orvix.iso
 make fresh                # the same, with an empty volume
 make test                 # everything under Tests
+make utm                  # build/Orvix.utm.zip, for UTM on a Mac, iPad or iPhone
 make packages             # the example packages, in build/packages
 make run                  # boot the hard-disk image, console mirrored to stdio
 make run-tty              # boot with the console on your terminal only
@@ -711,6 +719,7 @@ make test                          # everything below
 python3 tools/crypto-test.py       # the cryptography, against known answers
 python3 tools/page-test.py         # reading pages and packages, damaged ones too
 python3 tools/picture-test.py      # PNG, JPEG, GIF and gzip, against Pillow and zlib
+python3 tools/hid-test.py          # USB tablets and mice that describe themselves
 python3 tools/net-test.py          # network, browser and packages, in QEMU
 python3 tools/volume-test.py       # saving, and losing power while saving
 python3 tools/boot-matrix.py       # every way of booting, in QEMU
@@ -718,8 +727,8 @@ python3 tools/boot-matrix.py uefi  # only the cases whose name matches
 ```
 
 The boot tests cover hard disk, floppy, CD and USB stick under BIOS, UEFI,
-Multiboot, 64 MB of memory, 24-bit video, a slow disk, and USB keyboards and mice on both
-kinds of controller. One checks that somebody else's disk is left alone, and
+Multiboot, 64 MB of memory, 24-bit video, a slow disk, USB keyboards and mice on all
+three kinds of controller, and the machine that UTM makes. One checks that somebody else's disk is left alone, and
 one that a file written just before a restart survives the restart, the next
 boot and a rebuild. GitHub runs all of it on every push.
 
@@ -741,6 +750,36 @@ own](#it-will-not-write-to-a-disk-that-is-not-its-own).
 
 If graphics fail on a BIOS machine, `make TEXTMODE=1` builds an image that
 skips them entirely.
+
+## Running on an iPad or iPhone
+
+Orvix runs in [UTM SE](https://getutm.app), which emulates a PC without the
+need to unlock anything. Tapping and typing both work.
+
+The short way: `make utm`, copy `build/Orvix.utm.zip` to the device, tap it
+in Files to unpack it, and open `Orvix.utm`. Every setting is made.
+
+By hand, with `build/orvix.img` on the device, press + and choose:
+
+| Page | Setting |
+|---|---|
+| Start | New Machine |
+| Operating system | Other |
+| Hardware | Intel i440FX based PC (1996, i386), 256 MiB of memory or more |
+| Other | Boot Device: Drive Image, then pick `orvix.img` |
+| Shared directory | nothing |
+
+After saving, two things need changing in its settings:
+
+| Section | Setting | Why |
+|---|---|---|
+| Network | Emulated Network Card: Intel Gigabit Ethernet (e1000) | Orvix has no driver for the one UTM picks |
+| QEMU | Use local time for base clock: on | or the clock shows UTC |
+
+Leave the rest as it is, and in particular the display card `cirrus-vga`. It
+holds the picture to 1024x768, where `VGA` would get 2560x1600, about five
+times the work for a processor that is being interpreted. The other machine
+in the list, Q35, does not work: its disks are SATA.
 
 ## Source map
 
@@ -795,7 +834,8 @@ kernel/ramfs.c     the working copy of its files, in memory
 kernel/pci.c       PCI enumeration
 kernel/xhci.c      USB 3 host controller
 kernel/ehci.c      USB 2 host controller
-kernel/usbhid.c    USB keyboards and mice
+kernel/uhci.c      USB 1 host controller
+kernel/usbhid.c    USB keyboards, mice and tablets
 kernel/keyboard.c  PS/2 scancode set 1
 kernel/mouse.c     PS/2 mouse on IRQ12, IntelliMouse wheel
 kernel/speaker.c   PC speaker
@@ -807,7 +847,8 @@ kernel/divmod64.c  64-bit division helpers, so no 32-bit libgcc is needed
 
 tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
 tools/boot-matrix.py   boot tests
-tools/crypto-test.py, page-test.py, picture-test.py, net-test.py   the rest
+tools/crypto-test.py, page-test.py, picture-test.py, hid-test.py, net-test.py   the rest
+tools/make-utm.py      packs the disk as a machine for UTM
                        of the tests
 tools/mkpkg.py         builds a package; sdk/ is what programs build against
 tools/mkroots.py       bakes the root certificates
@@ -835,7 +876,7 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
 - **No SMP, no ACPI.** PCI is enumerated, but only to find the USB
   controllers and the network card.
 - **Wired network only**, IPv4 only, and only Intel cards of one family.
-- **USB is keyboards and mice only**, using the HID boot protocol.
+- **USB is keyboards, mice and tablets only.**
 - **No graphics driver.** The framebuffer comes from firmware and its
   size is fixed at boot.
 - **Identity mapping only.** Paging is enabled for protection, not for

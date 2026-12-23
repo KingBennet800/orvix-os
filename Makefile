@@ -122,7 +122,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/apps2.c kernel/pkg.c kernel/fonts.c kernel/settings.c \
         kernel/ata.c kernel/vol.c kernel/speaker.c \
         kernel/apps3.c kernel/apps4.c kernel/pci.c kernel/xhci.c \
-        kernel/wadsrc.c kernel/doomapp.c kernel/usbhid.c kernel/ehci.c \
+        kernel/wadsrc.c kernel/doomapp.c kernel/usbhid.c kernel/ehci.c kernel/uhci.c \
         kernel/splash.c kernel/romfont.c \
         kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
         kernel/roots.c kernel/tls.c kernel/http.c \
@@ -151,7 +151,7 @@ ESP     := $(BUILD)/esp.img
 KOBJ := $(patsubst kernel/%.c,$(BUILD)/%.o,$(KSRC)) \
         $(patsubst kernel/%.S,$(BUILD)/%.o,$(KASM))
 
-.PHONY: all fresh test packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
+.PHONY: all fresh test utm packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
 .SUFFIXES:
 
 all: $(IMG) $(FLP) $(ISO)
@@ -426,10 +426,15 @@ fresh:
 	rm -f $(IMG)
 	$(MAKE) all
 
+# A machine for UTM and UTM SE, with a copy of the disk as it is now.
+utm: $(IMG)
+	@python3 tools/make-utm.py $(IMG) $(BUILD)/Orvix.utm.zip
+
 test: all
 	python3 tools/crypto-test.py
 	python3 tools/page-test.py
 	python3 tools/picture-test.py
+	python3 tools/hid-test.py
 	python3 tools/volume-test.py
 	python3 tools/boot-matrix.py
 	python3 tools/net-test.py

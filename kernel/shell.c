@@ -798,7 +798,7 @@ static void cmd_about(int argc, char **argv)
 	kprintf("  bootloader   two-stage BIOS, and its own UEFI loader\n");
 	kprintf("  cpu mode     32-bit protected mode, flat segmentation\n");
 	kprintf("  interrupts   own IDT, 8259 PIC remapped to 0x20-0x2f\n");
-	kprintf("  drivers      PS/2, xHCI and EHCI USB, ATA, PIT, RTC, UART\n");
+	kprintf("  drivers      PS/2, USB 1 to 3, ATA, PIT, RTC, UART\n");
 	kprintf("  memory       E820 parsing, 4 KiB frame bitmap, kmalloc\n");
 	kprintf("  storage      ATA PIO, and a filesystem of its own\n");
 }
