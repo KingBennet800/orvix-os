@@ -32,6 +32,7 @@ static const char *const ch_side[]    = { "Left", "Right" };
 static const char *const ch_width[]   = { "Small", "Medium", "Large" };
 static const char *const ch_dbl[]     = { "Maximise", "Minimise" };
 static const char *const ch_open[]    = { "Cascade", "Centred" };
+static const char *const ch_update[]  = { "Automatic", "Ask", "Off" };
 static const char *const ch_speed[]   = { "Auto", "Full", "Light" };
 static const char *const ch_scale[]   = { "Auto", "100%", "150%", "200%" };
 
@@ -115,6 +116,9 @@ static struct setting tbl[S_COUNT] = {
 			"Minimise every other window when one takes focus",
 			SC_BEHAVIOUR, 0),
 
+	[S_UPDATE] = ENUMV("system.updates", "Updates",
+			   "Fetch new versions, and start them next time",
+			   SC_SYSTEM, 0, ch_update),
 	[S_SPEED] = ENUMV("system.effects", "Effects",
 			  "Light is for slow machines, UTM SE among them",
 			  SC_SYSTEM, 0, ch_speed),

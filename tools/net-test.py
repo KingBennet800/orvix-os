@@ -34,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 
+import mkupdate
 import orvixvol
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -480,6 +481,8 @@ class Machine:
             busy = "http" in line and not re.search(
                 r"^fetch: |^  \d+, .* bytes in |^pkg: |^installed |yes$", t,
                 re.M)
+            if line.startswith("update"):
+                busy = False
             if line == "sync":
                 busy = not re.search(r"^wrote \d+ file|^sync: ", t, re.M)
             elif line.startswith("pkg ") and not busy:
@@ -888,6 +891,210 @@ def group_badcable():
     lost = m.cable.lost
     ok &= report(lost > 5, "bad cable", f"{lost} frames lost, seed {seed}")
     return ok & report(m.close(), "bad cable", "still running")
+
+
+# ---- updating itself --------------------------------------------------
+def edition(version, spoil=lambda k: k):
+    """This build, going by another version."""
+    s1, s2, k = mkupdate.parts(WORK)
+    mine = mkupdate.version()
+    assert len(mine) == len(version)
+    return mkupdate.pack(s1, s2, spoil(k.replace(mine.encode(),
+                                                 version.encode())))
+
+
+def publish(place, version, data, text=None):
+    FILES[f"{place}/{version}.bin"] = data
+    FILES[f"{place}/latest.txt"] = text if text is not None else \
+        mkupdate.describe(version, version + ".bin", data, "A test").encode()
+    return f"https://a.test:{PORT['ec']}/{place}/latest.txt"
+
+
+SAID = re.compile(r"^\[orvix\] update: (.*)", re.M)
+
+
+def updates(m, url=None, wait=60, line="update"):
+    """Type `update`; return how it ended."""
+    if url:
+        m.cmd(f"update from {url}")
+    at = len(m.log())
+    m.type(line + "\n")
+    end = time.time() + wait
+    while time.time() < end:
+        said = SAID.findall(m.log()[at:])
+        if said:
+            time.sleep(.6)
+            return said[-1].strip()
+        time.sleep(.1)
+    return "*** nothing said ***"
+
+
+def runs(m):
+    t = re.findall(r"Orvix\D*(\d+\.\d+\.\d+)", m.cmd("ver"))
+    return t[-1] if t else None
+
+
+def sector0(m):
+    with open(m.path(".img"), "rb") as f:
+        return f.read(512)
+
+
+def group_update_works():
+    mine = mkupdate.version()
+    url = publish("good", "9.9.1", edition("9.9.1"))
+    m = Machine("upd-works")
+    m.cmd("set system.updates off")
+    old = sector0(m)
+    m.cmd("write mine.txt still here")
+    t = updates(m, url)
+    ok = report(t == "Version 9.9.1 is installed, and starts next time",
+                "update", "fetched and installed", t)
+    ok &= report(runs(m) == mine, "update", "this one goes on running")
+    m.restart()
+    ok &= report(runs(m) == "9.9.1", "update", "the next start is the new one",
+                 m.log()[-600:])
+    now = sector0(m)
+    ok &= report(now == old, "update", "on trial at first",
+                 str([(i, old[i], now[i]) for i in range(512)
+                      if old[i] != now[i]]))
+    time.sleep(9)
+    new = sector0(m)
+    ok &= report("this version works" in m.log() and new != old and
+                 new[430:] == old[430:], "update", "then for good")
+    m.restart()
+    mine_ok = lambda: (m.file("mine.txt") or b"").strip() == b"still here"
+    ok &= report(runs(m) == "9.9.1" and mine_ok(), "update",
+                 "and your files are still there")
+    t = updates(m)
+    ok &= report(t == "Orvix is up to date", "update", "nothing newer", t)
+    # From the second slot into the first.
+    t = updates(m, publish("good2", "9.9.2", edition("9.9.2")))
+    m.restart()
+    time.sleep(9)
+    m.restart()
+    ok &= report(runs(m) == "9.9.2", "update", "a second one, the other way",
+                 t)
+    t = m.cmd("update back")
+    m.restart()
+    ok &= report(runs(m) == "9.9.1", "update", "back to the one before", t)
+    ok &= report(mine_ok(), "update", "with your files")
+    return ok & report(m.close(), "update", "still running")
+
+
+def group_update_broken():
+    mine = mkupdate.version()
+    dead = lambda k: b"\xfa\xf4\xeb\xfd" + k[4:]
+    m = Machine("upd-broken")
+    m.cmd("set system.updates off")
+    t = updates(m, publish("dead", "9.9.1", edition("9.9.1", dead)))
+    ok = report("is installed" in t, "update", "one that cannot start", t)
+    at = len(m.log())
+    m.m.sendall(b"system_reset\n")
+    time.sleep(6)
+    ok &= report("desktop" not in m.log()[at:], "update", "does not start")
+    m.restart()
+    ok &= report(runs(m) == mine and
+                 "Version 9.9.1 did not start properly" in m.log()[at:],
+                 "update", "and the old one is back, saying so",
+                 m.log()[at:][-800:])
+    t = updates(m, publish("fixed", "9.9.2", edition("9.9.2")))
+    m.restart()
+    # Switched off before it has shown that it works.
+    ok &= report(runs(m) == "9.9.2", "update", "a better one starts", t)
+    m.restart()
+    ok &= report(runs(m) == mine, "update", "cut short, it is not kept")
+    return ok & report(m.close(), "update", "still running")
+
+
+def group_update_refused():
+    mine = mkupdate.version()
+    m = Machine("upd-refused")
+    m.cmd("set system.updates off")
+    before = open(m.path(".img"), "rb").read(2048 * 512)
+    good = edition("9.9.1")
+    flip = bytearray(good)
+    flip[300000] ^= 1
+    text = mkupdate.describe("9.9.1", "9.9.1.bin", good).encode()
+    broken = "arrived damaged"
+    ok = True
+    for i, (what, data, txt, want) in enumerate([
+            ("one bit wrong", bytes(flip), text, broken),
+            ("cut short", good[:-512], text, broken),
+            ("longer than it says", good + bytes(512), text, broken),
+            ("not an update at all", WORDS[:len(good)], None, broken),
+            ("sizes that do not fit", good[:8] + struct.pack(
+                "<II", 0xFFFFFE00, 0x1000) + good[16:], None, broken),
+            ("for another disk", good[:512 + 404] + b"XXXX" +
+             good[512 + 408:], None, broken),
+            ("a size too large", good, re.sub(rb"size \d+", b"size 9999999",
+                                              text), "not an update"),
+            ("no sum", good, text[:text.index(b"sha256")], "not an update"),
+            ("nonsense", good, bytes(range(256)) * 6, "not an update"),
+            ("nothing", good, b"", "not an update"),
+            ("an older one", good, text.replace(b"9.9.1\nfile",
+                                                b"1.0.9\nfile"),
+             "up to date"),
+            ("this very one", good, text.replace(
+                b"9.9.1\nfile", mine.encode() + b"\nfile"), "up to date"),
+            ("a missing file", good, text.replace(b"9.9.1.bin", b"no.bin"),
+             "published there yet")]):
+        t = updates(m, publish(f"bad{i}", "9.9.1", data, txt))
+        ok &= report(want in t, "update", what, t)
+    t = m.cmd(f"update from http://a.test:{PORT['http']}/good/latest.txt")
+    ok &= report("not an https" in t, "update", "an open address", t)
+    t = updates(m, f"https://a.test:{PORT['expired']}/good/latest.txt")
+    ok &= report("ertificate" in t, "update", "a site that is not itself", t)
+    ok &= report(open(m.path(".img"), "rb").read(2048 * 512) == before,
+                 "update", "the disk was left alone")
+    m.restart()
+    ok &= report(runs(m) == mine, "update", "and still starts")
+    return ok & report(m.close(), "update", "still running")
+
+
+def group_update_cut():
+    """The power goes, at every stage of it."""
+    mine = mkupdate.version()
+    url = publish("cut", "9.9.1", edition("9.9.1"))
+    m = Machine("upd-cut")
+    m.cmd("set system.updates off")
+    m.cmd("write mine.txt still here")
+    m.cmd("sync")
+    m.cmd(f"update from {url}")
+    m.cmd("sync")
+    ok, came = True, []
+    for stage in ("Getting", "50%", "Installing", "Installing", "Installing"):
+        at = len(m.log())
+        m.type("update\n")
+        end = time.time() + 30
+        while stage not in m.log()[at:] and time.time() < end:
+            time.sleep(.002)
+        time.sleep(len(came) * .01)
+        m.restart()
+        came.append(runs(m))
+        ok &= report(came[-1] in (mine, "9.9.1"), "update",
+                     f"the power goes at {stage}", m.log()[at:][-600:])
+        if came[-1] != mine:            # it had just finished
+            m.restart()
+    ok &= report((m.file("mine.txt") or b"").strip() == b"still here",
+                 "update", "and nothing of yours is lost")
+    t = updates(m)
+    m.restart()
+    ok &= report(runs(m) == "9.9.1", "update", "then it gets there", t)
+    return ok & report(m.close(), "update", "still running")
+
+
+def group_update_alone():
+    """Nobody asks for it."""
+    m = Machine("upd-alone")
+    m.cmd(f"update from {publish('alone', '9.9.1', edition('9.9.1'))}")
+    end = time.time() + 60
+    while "is installed" not in m.log() and time.time() < end:
+        time.sleep(.5)
+    ok = report("Version 9.9.1 is installed" in m.log(), "update",
+                "by itself, within a minute", m.log()[-500:])
+    m.restart()
+    ok &= report(runs(m) == "9.9.1", "update", "and starts next time")
+    return ok & report(m.close(), "update", "still running")
 
 
 def main():

@@ -320,8 +320,14 @@ static void sc_draw(struct window *w)
 		what = "boot sector";
 	else if (s->lba < 32)
 		what = "stage 2 loader";
+	else if (s->lba < 2048)
+		what = "system, first slot";
+	else if (s->lba < 67584)
+		what = "EFI partition";
+	else if (s->lba == 67584)
+		what = "the boot sector before";
 	else if (s->lba < vol_base_lba())
-		what = "kernel image";
+		what = "system, second slot";
 	else if (s->lba == vol_base_lba())
 		what = "volume superblock";
 	else if (s->lba < vol_base_lba() + 17)

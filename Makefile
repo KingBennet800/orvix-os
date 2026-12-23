@@ -126,7 +126,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/splash.c kernel/romfont.c \
         kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
         kernel/roots.c kernel/tls.c kernel/http.c \
-        kernel/html.c kernel/browser.c kernel/opk.c \
+        kernel/html.c kernel/browser.c kernel/opk.c kernel/update.c \
         kernel/inflate.c kernel/picture.c
 KASM := kernel/entry.S kernel/isr.S
 
@@ -151,7 +151,7 @@ ESP     := $(BUILD)/esp.img
 KOBJ := $(patsubst kernel/%.c,$(BUILD)/%.o,$(KSRC)) \
         $(patsubst kernel/%.S,$(BUILD)/%.o,$(KASM))
 
-.PHONY: all fresh test utm packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
+.PHONY: all fresh test utm update packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
 .SUFFIXES:
 
 all: $(IMG) $(FLP) $(ISO)
@@ -429,6 +429,10 @@ fresh:
 # A machine for UTM and UTM SE, with a copy of the disk as it is now.
 utm: $(IMG)
 	@python3 tools/make-utm.py $(IMG) $(BUILD)/Orvix-for-UTM.zip
+
+# What a running Orvix fetches to update itself: see tools/mkupdate.py.
+update: all
+	@python3 tools/mkupdate.py $(BUILD) $(BUILD)/update
 
 test: all
 	python3 tools/crypto-test.py

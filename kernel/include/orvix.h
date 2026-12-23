@@ -13,8 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.4.0"
+#define ORVIX_VERSION "1.5.0"
 #define ORVIX_CODENAME "Flint"
+/* What the Updates window of the version before says about this one. */
+#define ORVIX_NEWS "Several times faster in UTM, and it keeps itself up to date"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -45,6 +47,10 @@ struct boot_info {
 	 * ExitBootServices and leaves it here. Both zero otherwise. */
 	u32 wad_addr;		/* 48 */
 	u32 wad_size;		/* 52 */
+	/* From stage 2 only, so look at `loader` first: where on the disk
+	 * it was, and whether this start is a trial (update.c). */
+	u32 slot_lba;		/* 56 */
+	u32 trial;		/* 60 */
 } __attribute__((packed));
 
 enum { BOOT_BIOS = 0, BOOT_UEFI = 1 };
@@ -512,7 +518,7 @@ enum {					/* setting ids */
 	S_DENSITY, S_SHADOWS, S_FOCUS_RULE, S_RULERS,
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
-	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED,
+	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE,
 	S_COUNT
 };
 

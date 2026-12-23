@@ -245,6 +245,41 @@ Whether a certificate has been revoked is not checked, and a site that only
 has TLS 1.2 will not open. The cryptography was written for this project and
 nobody has audited it, so do not type a password you care about into it.
 
+## Updates
+
+Twenty seconds after it starts, and every six hours, Orvix looks for a newer
+version of itself. If there is one it is fetched, checked, and written to the
+part of the disk that is not in use, and it starts the next time the machine
+does. A dot on the rail says so. Your files are elsewhere on the disk and are
+not touched. Settings, System, Updates turns this off or makes it ask first.
+
+```
+update                fetch and install the latest now
+update status         what is going on, and where updates come from
+update back           start the version before this one again
+update from <url>     get them from somewhere else, or "default"
+```
+
+There is room on the disk for two systems, so the one that works stays whole
+while the other is written. Which one starts is a field in the boot sector,
+and a disk writes one sector entirely or not at all.
+
+A new version is on trial at first. Its loader puts the old boot sector back
+before it does anything else, and only when the new system has run for ten
+seconds does it make itself the one that starts. If it hangs or crashes
+before that, switch the machine off and on, and the old one is back.
+
+An update is a pair of files at an https address: `latest.txt` with the
+version, the size and the SHA-256, and the system itself. By default that is
+the branch `updates` of this repository. The workflow in `.github` publishes
+there when `ORVIX_VERSION` on `master` has changed and every test has passed.
+Two things follow. The branch has to be public to be of any use. And whoever
+can push to it decides what runs on every machine that updates itself:
+updates are protected by HTTPS, and are not signed separately.
+
+It works on machines that start Orvix from an ATA disk by way of the BIOS,
+which includes UTM. Not from a USB stick or a CD, and not yet by way of UEFI.
+
 ## Storage
 
 Files, settings and the installed package set are kept on the disk the
@@ -522,10 +557,9 @@ of them composited by the CPU. Four things made that workable.
 
 **The string primitives were moving bytes.** `memcpy` was a
 byte-at-a-time loop, and it is what copies the back buffer to the
-display. Four times the instructions is the smaller half of the
-problem: a partial write to a cache line the CPU does not own makes it
-read that line back first, and on a framebuffer that read crosses the
-bus. `rep movsl` instead.
+display. Now they move four bytes at a time, eight times over. Filling and
+blending go by whole pixels in the same way, and a 24-bit display gets four
+pixels in three writes instead of twelve.
 
 **The framebuffer was mapped write-back.** The memory type decides what
 a long run of sequential stores into a display aperture costs, and
@@ -544,14 +578,15 @@ is. So callers say what changed, and the compositor confines itself to
 that rectangle:
 
 ```c
-fb_bounds_set(damage.x, damage.y, damage.w, damage.h);
-compose();                 /* unchanged: every primitive clips */
-fb_flush_rect(damage.x, damage.y, damage.w, damage.h);
+compose(damage[i]);        /* every primitive clips to it */
+fb_flush_rect(damage[i].x, damage[i].y, damage[i].w, damage[i].h);
 ```
 
 The trick is that `bounds` is an outer clip which `fb_clip_reset()`
 resets *to*, so the existing drawing code confines itself with no
-changes. `gui_invalidate()` still means "I do not know what changed"
+changes. There can be up to six such rectangles at a time, since the clock
+and a line of text are at opposite ends of the screen. Within one, nothing
+is painted that a window covers. `gui_invalidate()` still means "I do not know what changed"
 and still costs a full frame, which is the honest answer for anything
 structural — and anything that merely sets the old `dirty` flag keeps
 its full repaint, so nothing had to be audited to stay correct.
@@ -560,6 +595,14 @@ its full repaint, so nothing had to be audited to stay correct.
 rectangle except for four small corners, so only those are worked out a
 pixel at a time. A shadow is painted only where the window will not cover
 it.
+
+**A slow machine is spared the trimmings.** UTM SE has no processor to run
+on: it reads each instruction and does what it says. Orvix measures how fast
+it is going when it starts, and if that is slow it moves windows without
+their shadow and leaves out the logo's animation. `cpu` shows the figure, and
+Settings, System, Effects overrules it. In an emulator of that kind, a
+letter typed in the Terminal costs a tenth of what it did before all this,
+and starting takes 3 seconds instead of 8.
 
 What that adds up to, measured on a 1440p desktop after idling,
 typing and dragging:
@@ -629,6 +672,7 @@ set       configure look and behaviour
 sleep     pause for N milliseconds
 sync      write the volume out now
 uname     one-line system identification
+update    get the latest version: update [status|back]
 usb       USB controller and attached devices
 uptime    time since boot
 ver       version and build information
@@ -677,10 +721,12 @@ UEFI
 
 | LBA | Contents |
 |---|---|
-| 0 | Stage 1 boot sector, `0x55AA` signature, MBR partition table at 446 |
+| 0 | Stage 1 boot sector, `0x55AA` signature, MBR partition table at 446, and at 404 which slot to start |
 | 1–31 | Stage 2 loader (reserved region; the build fails if it overflows) |
 | 32–2047 | Kernel, flat binary, loaded to 1 MiB (the build fails if it overflows) |
 | 2048–67583 | EFI System Partition, 32 MiB, FAT16 |
+| 67584 | The boot sector to go back to |
+| 67585–69631 | The second slot: a stage 2 and a kernel, laid out like 1–2047 |
 | 69632–104447 | The Orvix Volume |
 | 104448+ | Doom's game data, when there is any |
 
@@ -693,6 +739,7 @@ make                      # build/orvix.img (64 MiB), orvix.flp (1.44 MB), orvix
 make fresh                # the same, with an empty volume
 make test                 # everything under Tests
 make utm                  # build/Orvix-for-UTM.zip, for UTM on a Mac, iPad or iPhone
+make update               # build/update: what a running Orvix updates itself from
 make packages             # the example packages, in build/packages
 make run                  # boot the hard-disk image, console mirrored to stdio
 make run-tty              # boot with the console on your terminal only
@@ -725,6 +772,9 @@ python3 tools/volume-test.py       # saving, and losing power while saving
 python3 tools/boot-matrix.py       # every way of booting, in QEMU
 python3 tools/boot-matrix.py uefi  # only the cases whose name matches
 ```
+
+The network tests include updating: versions that arrive damaged, that do not
+start, and that lose power half way.
 
 The boot tests cover hard disk, floppy, CD and USB stick under BIOS, UEFI,
 Multiboot, 64 MB of memory, 24-bit video, a slow disk, USB keyboards and mice on all
@@ -781,6 +831,9 @@ Leave the rest as it is, and in particular the display card `cirrus-vga`. It
 holds the picture to 1024x768, where `VGA` would get 2560x1600, about five
 times the work for a processor that is being interpreted. The other machine
 in the list, Q35, does not work: its disks are SATA.
+
+From then on Orvix [updates itself](#updates), and the files you save in it
+stay. Importing a new zip makes a second machine, with a disk of its own.
 
 ## Source map
 
@@ -849,6 +902,7 @@ kernel/divmod64.c  64-bit division helpers, so no 32-bit libgcc is needed
 tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
 tools/boot-matrix.py   boot tests
 tools/crypto-test.py, page-test.py, picture-test.py, hid-test.py, net-test.py   the rest
+tools/mkupdate.py      packs a build for a running Orvix to update to
 tools/make-utm.py      packs the disk as a machine for UTM
                        of the tests
 tools/mkpkg.py         builds a package; sdk/ is what programs build against

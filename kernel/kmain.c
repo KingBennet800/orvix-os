@@ -1,6 +1,7 @@
 /* Orvix OS - kernel bring-up */
 #include "include/orvix.h"
 #include "net.h"
+#include "update.h"
 
 #define MULTIBOOT_MAGIC 0x2badb002
 
@@ -276,6 +277,7 @@ void kmain(u32 magic, u32 info)
 	}
 
 	settings_init();
+	update_init();
 	note("settings loaded");
 
 	pkg_init();

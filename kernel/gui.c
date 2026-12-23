@@ -18,6 +18,7 @@
 #include "gui.h"
 #include "net.h"
 #include "opk.h"
+#include "update.h"
 
 /* ------------------------------------------------------------------ *
  * Pointer
@@ -1317,6 +1318,8 @@ static void draw_rail(void)
 		fb_circle(rx + rw / 2 - 6, sy + RAIL_TILE / 2, 2, ink, 255);
 		fb_circle(rx + rw / 2,     sy + RAIL_TILE / 2, 2, ink, 255);
 		fb_circle(rx + rw / 2 + 6, sy + RAIL_TILE / 2, 2, ink, 255);
+		if (update_pending())	/* something new in there */
+			fb_circle(rx + rw / 2 + 14, sy + 9, 3, C_ACCENT, 255);
 	}
 
 	rtc_read(&t);
@@ -1575,6 +1578,7 @@ struct sheet_item {
 };
 
 static void sh_pkg(void)   { sheet_open = 0; app_packages(); }
+static void sh_updates(void) { sheet_open = 0; app_updates(); }
 static void sh_about(void) { sheet_open = 0; app_about(); }
 static void sh_set(void)   { sheet_open = 0; app_settings(); }
 
@@ -1670,6 +1674,7 @@ static void off_screen(void)
 static const struct sheet_item sheet[] = {
 	{ "Settings",     "appearance, layout, behaviour", sh_set   },
 	{ "Packages",     "install and remove software", sh_pkg     },
+	{ "Updates",      NULL,				 sh_updates },
 	{ "About Orvix",  "version and hardware",        sh_about   },
 	{ "Tidy up",      "restore and cascade every window", sh_tidy },
 	{ "Restart",      "saves first",                 sys_restart },
@@ -1714,9 +1719,13 @@ static void draw_sheet(void)
 			ink = C_ACCENT_T;
 		}
 		fb_text_f(x + 18, ry + 6, sheet[i].label, FONT_UI_BOLD, ink);
-		if (sheet[i].note)
-			fb_text_f(x + 18, ry + 24, sheet[i].note, FONT_UI,
-				  C_TEXT_3);
+		ui_text_fit(x + 18, ry + 24, w - 36,
+			    sheet[i].note ? sheet[i].note : update_line(),
+			    FONT_UI, C_TEXT_3);
+		if (!sheet[i].note && update_pending())
+			fb_circle(x + 18 + fb_text_wf(sheet[i].label,
+						      FONT_UI_BOLD) + 12,
+				  ry + 15, 3, C_ACCENT, 255);
 	}
 }
 
@@ -2542,6 +2551,7 @@ void gui_run(void)
 		usb_poll();
 		net_poll();
 		http_tidy();
+		update_poll();
 
 		while ((key = kbd_poll()) != 0) {
 			struct window *w = win_front();

@@ -22,7 +22,13 @@
 #define KERNEL_SECTORS 64
 #endif
 
-#define KERNEL_LBA	32		/* fixed: stage2 owns LBA 1..31  */
+#define KERNEL_OFF	31		/* from stage 2 to the kernel    */
+#define SECTOR0		0x7c00		/* stage 1, still where it was   */
+#define SLOT_SIG	(SECTOR0 + 404)	/* see the end of stage1.S       */
+#define SLOT_TRIAL	(SECTOR0 + 408)
+#define SLOT_LBA	(SECTOR0 + 420)
+#define SLT1		0x31544c53	/* "SLT1" */
+#define PREV_LBA	67584		/* the previous sector 0         */
 #define LOAD_SEG	0x1000		/* kernel staging area = 0x10000 */
 #define KERNEL_BASE	0x100000	/* final home: 1 MiB            */
 #define BOOTINFO	0x0500
@@ -46,6 +52,8 @@
 #define BI_FB_BPOS	(BOOTINFO + 37)
 #define BI_FB_BSZ	(BOOTINFO + 38)
 #define BI_FONT		(BOOTINFO + 40)
+#define BI_SLOT		(BOOTINFO + 56)
+#define BI_TRIAL	(BOOTINFO + 60)
 
 _stage2:
 	cli
@@ -92,6 +100,47 @@ _stage2:
 	xorw	%ax, %ax
 	movw	%ax, %es
 geom_done:
+
+/* ------------------------------------------------------------------ *
+ * Which slot this is, and whether it is on trial
+ *
+ * On trial, sector 0 and the one it replaced change places here. If this
+ * system does not come up, the next start is the one that did.
+ * ------------------------------------------------------------------ */
+	cmpl	$SLT1, SLOT_SIG
+	jne	slot_done
+	movl	SLOT_LBA, %eax
+	movl	%eax, slot_lba
+	cmpb	$0, SLOT_TRIAL
+	je	slot_done
+	cmpb	$0, have_ext
+	je	slot_done
+
+	movl	$PREV_LBA, cur_lba
+	movw	$LOAD_SEG, cur_seg
+	movb	$1, chunk_cnt
+	call	read_chunk
+	jc	slot_done
+	movw	$LOAD_SEG, %ax		/* is it really one? */
+	movw	%ax, %es
+	cmpl	$SLT1, %es:404
+	jne	1f
+	cmpw	$0xaa55, %es:510
+	jne	1f
+	cmpb	$0, %es:408
+1:	movw	$0, %ax			/* leaves the flags alone */
+	movw	%ax, %es
+	jne	slot_done
+
+	movl	$0, cur_lba		/* cur_seg still has it */
+	call	write_sector
+	jc	slot_done
+	movl	$PREV_LBA, cur_lba
+	movw	$(SECTOR0 >> 4), cur_seg
+	call	write_sector
+	jc	slot_done
+	movb	$1, swapped
+slot_done:
 
 /* ------------------------------------------------------------------ *
  * E820 memory map
@@ -143,10 +192,14 @@ e820_done:
 	stosl
 	movzbl	boot_drive, %eax
 	stosl
-	xorl	%eax, %eax		/* fb_addr .. loader = 0, and
+	xorl	%eax, %eax		/* fb_addr .. wad_size = 0, and
 					 * zero is BOOT_BIOS */
-	movw	$7, %cx
+	movw	$9, %cx
 	rep	stosl
+	movl	slot_lba, %eax
+	stosl
+	movzbl	swapped, %eax
+	stosl
 
 /* ------------------------------------------------------------------ *
  * A20, then unreal mode.
@@ -176,7 +229,9 @@ e820_done:
  * One chunk never crosses a 64 KiB boundary, which keeps every BIOS
  * happy.
  * ------------------------------------------------------------------ */
-	movl	$KERNEL_LBA, cur_lba
+	movl	slot_lba, %eax
+	addl	$KERNEL_OFF, %eax
+	movl	%eax, cur_lba
 	movw	$LOAD_SEG, cur_seg	/* fixed: the staging buffer */
 	movl	$KERNEL_BASE, kernel_dst
 	movw	$KERNEL_SECTORS, %cx
@@ -351,6 +406,25 @@ rc_fail:
 	jnz	rc_try
 	popaw
 	stc
+	ret
+
+/* write_sector: one sector from cur_seg:0000 to cur_lba. CF on failure. */
+write_sector:
+	pushaw
+	movb	$0x10, dap_size
+	movb	$0, dap_zero
+	movw	$1, dap_count
+	movw	$0, dap_off
+	movw	cur_seg, %ax
+	movw	%ax, dap_seg
+	movl	cur_lba, %eax
+	movl	%eax, dap_lba
+	movl	$0, dap_lba+4
+	movw	$dap_size, %si
+	movw	$0x4300, %ax
+	movb	boot_drive, %dl
+	int	$0x13
+	popaw
 	ret
 
 /* ------------------------------------------------------------------ *
@@ -864,6 +938,9 @@ mmap_count:	.word 0
 kernel_dst:	.long 0		/* where the next chunk goes, at 1 MiB up */
 chunk_cnt:	.byte 0
 have_ext:	.byte 0
+swapped:	.byte 0
+	.align 4
+slot_lba:	.long 1
 boot_drive:	.byte 0x80
 spt:		.byte 18
 heads:		.byte 2
