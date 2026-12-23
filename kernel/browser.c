@@ -312,7 +312,7 @@ static void pic_got(struct pic *p, const u8 *d, u32 n)
 	if (doc_pic_box(p->node, column(), &w2, &h2) != had ||
 	    (had && (w != w2 || h != h2)))
 		B->relay = 1;
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 }
 
 static const char *base(void);
@@ -420,7 +420,7 @@ static void pics_tick(void)
 	if (B->relay && (!busy || timer_ms() - B->laid_at > 300)) {
 		B->laid_w = B->laid_w ? -1 : 0;
 		lay_out();
-		gui_damage_win(BW);
+		gui_damage_body(BW);
 	}
 	if (busy != was)
 		gui_damage(BW->x, BW->y + BW->h - FOOT_H, BW->w, FOOT_H);
@@ -476,7 +476,7 @@ static void show(const char *src, u32 n, int plain, const char *charset,
 	if (B->doc.full)
 		strcpy(B->note, "This page is too big. The end is missing.");
 	BW->tick_ms = B->npic ? 10 : 0;
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 }
 
 /* Text into a page of our own, made harmless. */
@@ -769,7 +769,7 @@ static void stop(void)
 	http_stop(&B->h);
 	B->loading = 0;
 	BW->tick_ms = B->npic ? 10 : 0;
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 }
 
 static void tick(struct window *w)
@@ -846,7 +846,7 @@ static void go(const char *url, const char *post, int how)
 		if (!B->editing)
 			strcpy(B->addr, u);
 		to_fragment(u);
-		gui_damage_win(BW);
+		gui_damage_body(BW);
 		return;
 	}
 	if (!strncmp(u, "about:", 6)) {
@@ -876,7 +876,7 @@ static void go(const char *url, const char *post, int how)
 		strcpy(B->addr, u);
 	BW->tick_ms = 10;
 	BW->tick_at = timer_ms();
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 }
 
 static void go_hist(int by)
@@ -1019,7 +1019,7 @@ static void submit(struct field *by)
 
 	if (is_reset(by)) {
 		doc_reset(&B->doc, by);
-		gui_damage_win(BW);
+		gui_damage_body(BW);
 		return;
 	}
 	if (by->kind == FLD_OTHER) {
@@ -1089,7 +1089,7 @@ static void activate(int foc, int by)
 		default:
 			B->typing = 1;
 		}
-		gui_damage_win(BW);
+		gui_damage_body(BW);
 		return;
 	}
 	link_of(foc, u);
@@ -1101,7 +1101,7 @@ static void activate(int foc, int by)
 	} else {
 		go(u, NULL, GO_NEW);
 	}
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 }
 
 /* ------------------------------------------------------------------ *
@@ -1267,7 +1267,7 @@ static void scroll_by(int n)
 	B->aim = 0;
 	B->scroll += n;
 	clamp_scroll();
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 }
 
 static void edit_addr(void)
@@ -1276,14 +1276,14 @@ static void edit_addr(void)
 	if (!strcmp(B->addr, "about:start"))
 		B->addr[0] = '\0';
 	B->caret = (int)strlen(B->addr);
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 }
 
 static void unedit(void)
 {
 	B->editing = B->all = 0;
 	strcpy(B->addr, B->loading ? B->want : B->url);
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 }
 
 static void drag_bar(int y)
@@ -1319,7 +1319,7 @@ static void click(struct window *w, int x, int y, int down, int dbl)
 			edit_addr();
 		} else if (x >= ax) {
 			B->all = 0;
-			gui_damage_win(w);
+			gui_damage_body(w);
 		}
 		return;
 	}
@@ -1338,7 +1338,7 @@ static void click(struct window *w, int x, int y, int down, int dbl)
 		activate(foc, 1);
 	} else {
 		B->at = B->typing = 0;
-		gui_damage_win(w);
+		gui_damage_body(w);
 	}
 }
 
@@ -1359,7 +1359,7 @@ static void hover(struct window *w, int x, int y)
 	if (foc == B->hover)
 		return;
 	B->hover = foc;
-	gui_damage_win(w);
+	gui_damage_body(w);
 }
 
 static void wheel(struct window *w, int notches)
@@ -1440,7 +1440,7 @@ static int key_field(int key)
 	} else {
 		return 0;
 	}
-	gui_damage_win(BW);
+	gui_damage_body(BW);
 	return 1;
 }
 
@@ -1493,7 +1493,7 @@ static void key(struct window *w, int k)
 	if (n && n->field && n->field->kind == FLD_SELECT &&
 	    (k == KEY_LEFT || k == KEY_RIGHT)) {
 		doc_pick(&B->doc, n->field, k == KEY_LEFT ? -1 : 1);
-		gui_damage_win(w);
+		gui_damage_body(w);
 		return;
 	}
 	switch (k) {
@@ -1514,7 +1514,7 @@ static void key(struct window *w, int k)
 		if (B->loading)
 			stop();
 		B->at = 0;
-		gui_damage_win(w);
+		gui_damage_body(w);
 		break;
 	case '\n':
 		if (B->at)

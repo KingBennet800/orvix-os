@@ -10,6 +10,9 @@
  */
 #include "net.h"
 
+/* The part in brackets is for whoever has to find out why. */
+#define NO_SENSE(what) "The site's answer made no sense (" what ")."
+
 #define REC_MAX (16384 + 256)
 #define HS_MAX  49152			/* the longest certificate chain */
 
@@ -278,7 +281,7 @@ static int on_hello(struct tls *t, const u8 *p, u32 n)
 	int v13 = 0, ok = 0;
 
 	if (n < 38 || p[34] > 32 || 35u + p[34] + 3 > n)
-		return fail(t, "The site's answer made no sense.");
+		return fail(t, NO_SENSE("its hello"));
 	if (!memcmp(p + 2, retry, 8))
 		return fail(t, "The site wants a key exchange Orvix does "
 			       "not have.");
@@ -289,14 +292,13 @@ static int on_hello(struct tls *t, const u8 *p, u32 n)
 		end = i + 2 + get16(p + i);
 		i += 2;
 		if (end != n)
-			return fail(t, "The site's answer made no sense.");
+			return fail(t, NO_SENSE("its hello's end"));
 		while (i + 4 <= end) {
 			u32 type = get16(p + i), len = get16(p + i + 2);
 
 			i += 4;
 			if (i + len > end)
-				return fail(t, "The site's answer made no "
-					       "sense.");
+				return fail(t, NO_SENSE("its hello's parts"));
 			if (type == 43 && len == 2)
 				v13 = get16(p + i) == 0x0304;
 			if (type == 51 && len >= 4) {
@@ -313,7 +315,7 @@ static int on_hello(struct tls *t, const u8 *p, u32 n)
 		return fail(t, "The site only has older encryption than "
 			       "Orvix supports (TLS 1.3).");
 	if (p[34] != 32 || memcmp(p + 35, t->session, 32))
-		return fail(t, "The site's answer made no sense.");
+		return fail(t, NO_SENSE("its session"));
 	if (suite != 0x1303 && suite != 0x1301)
 		return fail(t, "The site chose a cipher that was not "
 			       "offered.");
@@ -472,7 +474,7 @@ static int on_message(struct tls *t, const u8 *m, u32 n)
 		send_finished(t);
 		return 1;
 	}
-	return fail(t, "The site's answer made no sense.");
+	return fail(t, NO_SENSE("a message out of order"));
 }
 
 static int on_handshake(struct tls *t, const u8 *p, u32 n)
@@ -496,7 +498,7 @@ static int on_handshake(struct tls *t, const u8 *p, u32 n)
 		/* The keys change here, so nothing sent under the old
 		 * ones may run on past it. */
 		if (t->hs_n && (was == W_HELLO || was == W_FINISHED))
-			return fail(t, "The site's answer made no sense.");
+			return fail(t, NO_SENSE("a message run on"));
 	}
 	return 1;
 }
@@ -506,7 +508,7 @@ static int on_alert(struct tls *t, const u8 *p, u32 n)
 	char b[96];
 
 	if (n != 2)
-		return fail(t, "The site's answer made no sense.");
+		return fail(t, NO_SENSE("an alert"));
 	if (p[1] == 0) {			/* close_notify */
 		t->goodbye = 1;
 		return 1;
@@ -535,7 +537,7 @@ static int step(struct tls *t)
 		return 0;			/* the last is still being read */
 	need = t->rec_n < 5 ? 5 : 5 + get16(r + 3);
 	if (need > sizeof(t->rec))
-		return fail(t, "The site's answer made no sense.");
+		return fail(t, NO_SENSE("a record's length"));
 	n = tcp_recv(t->tcp, r + t->rec_n, need - t->rec_n);
 	t->rec_n += (u32)n;
 	if (t->rec_n < need)
@@ -552,10 +554,10 @@ static int step(struct tls *t)
 
 	if (type == 20)				/* a leftover from TLS 1.2 */
 		return t->step == W_DONE ?
-			fail(t, "The site's answer made no sense.") : 1;
+			fail(t, NO_SENSE("a late change of cipher")) : 1;
 	if (t->rd.on) {
 		if (type != 23 || len < 17)
-			return fail(t, "The site's answer made no sense.");
+			return fail(t, NO_SENSE("an open record"));
 		len -= 16;
 		half_nonce(&t->rd, nonce);
 		if (!aead_open(t->alg, t->rd.key, nonce, r, 5, r + 5, len))
@@ -565,10 +567,10 @@ static int step(struct tls *t)
 		while (len && !r[5 + len - 1])	/* padding */
 			len--;
 		if (!len)
-			return fail(t, "The site's answer made no sense.");
+			return fail(t, NO_SENSE("an empty record"));
 		type = r[5 + --len];
 	} else if (type == 23) {
-		return fail(t, "The site's answer made no sense.");
+		return fail(t, NO_SENSE("an early record"));
 	}
 	if (type == 21)
 		return on_alert(t, r + 5, len);
@@ -579,7 +581,7 @@ static int step(struct tls *t)
 		t->app_n = len;
 		return 1;
 	}
-	return fail(t, "The site's answer made no sense.");
+	return fail(t, NO_SENSE("a kind of record"));
 }
 
 /* ------------------------------------------------------------------ *

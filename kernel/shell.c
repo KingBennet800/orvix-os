@@ -153,6 +153,9 @@ static void cmd_cpu(int argc, char **argv)
 	kprintf("CPU\n");
 	kprintf("  brand      %s\n", cpu_brand());
 	kprintf("  vendor     %s\n", cpu_vendor());
+	kprintf("  speed      %u million steps a second%s\n", cpu_speed(),
+		cpu_is_qemu() ? ", in QEMU or UTM" : "");
+	kprintf("  effects    %s\n", cpu_light() ? "light" : "full");
 	cpu_print_features();
 }
 

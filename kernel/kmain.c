@@ -301,6 +301,15 @@ void kmain(u32 magic, u32 info)
 
 	sti();
 	note("interrupts enabled");
+	{
+		static char sp[72];
+
+		cpu_measure();
+		snprintf(sp, sizeof(sp), "speed: %u million steps a second%s%s",
+			 cpu_speed(), cpu_is_qemu() ? ", in QEMU or UTM" : "",
+			 cpu_light() ? "; light effects" : "");
+		note(sp);
+	}
 
 	/* USB comes up last, and only now: every timeout in the driver is
 	 * measured against the timer tick, so none of it can run with

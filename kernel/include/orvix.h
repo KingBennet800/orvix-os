@@ -114,6 +114,8 @@ static inline void hlt(void) { __asm__ volatile("hlt"); }
 void  *memset(void *d, int c, size_t n);
 void  *memcpy(void *d, const void *s, size_t n);
 void  *memmove(void *d, const void *s, size_t n);
+void   fill32(u32 *d, u32 v, u32 n);
+void   copy32(u32 *d, const u32 *s, u32 n);	/* must not overlap */
 int    memcmp(const void *a, const void *b, size_t n);
 size_t strlen(const char *s);
 int    strcmp(const char *a, const char *b);
@@ -303,6 +305,10 @@ int         cpu_has_msr(void);
 int         cpu_has_tsc(void);
 int         cpu_has_rdrand(void);
 int         cpu_has_fpu(void);	/* x87; Doom will not run without it */
+int         cpu_is_qemu(void);		/* UTM is QEMU too */
+void        cpu_measure(void);		/* interrupts on; takes 30 ms */
+u32         cpu_speed(void);		/* million instructions a second */
+int         cpu_light(void);		/* slow: spare it the trimmings */
 int         cpu_fpu_init(void);	/* clear CR0.EM, FNINIT; 0 if absent */
 __attribute__((noreturn)) void cpu_reboot(void);
 __attribute__((noreturn)) void cpu_halt(void);
@@ -450,6 +456,7 @@ void fb_round_rect_aa(int x, int y, int w, int h, int r, u32 color, u8 alpha);
 void fb_round_frame_aa(int x, int y, int w, int h, int r, u32 color,
 		       u8 alpha, int thickness);
 void fb_shadow(int x, int y, int w, int h, int r, int spread, int dy);
+void fb_backdrop(const u32 *src);			/* likewise, in colour */
 void fb_indexed(const u8 *src, const u32 *lut);	/* the whole display */
 void fb_circle(int cx, int cy, int r, u32 color, u8 alpha);
 void fb_line(int x0, int y0, int x1, int y1, int thick, u32 color, u8 alpha);
@@ -505,7 +512,7 @@ enum {					/* setting ids */
 	S_DENSITY, S_SHADOWS, S_FOCUS_RULE, S_RULERS,
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
-	S_SOLO, S_OPEN_SIDE, S_SERIAL,
+	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED,
 	S_COUNT
 };
 
@@ -647,6 +654,7 @@ int         vol_flush(void);		/* now, if anything is unsaved */
 int         vol_tick(void);		/* flush after a lull; 1 if wrote */
 void        vol_touch(void);		/* something changed */
 int         vol_dirty(void);
+u32         vol_changes(void);		/* goes up with every change */
 int         vol_mounted(void);
 int         vol_disk_is_ours(void);
 u32         vol_blocks(void);

@@ -13,6 +13,7 @@
 
 enum { H_WAIT_NET, H_NAME, H_CONNECT, H_SECURE, H_SEND, H_HEAD, H_BODY };
 #define HOPS 8
+#define HEAD_MOST (256 * 1024)		/* of headers, all told */
 
 static char low(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 
@@ -192,7 +193,7 @@ static int fail(struct http *h, const char *why)
 	/* A kept line that the other end had given up on. Ask again on a
 	 * new one, once. */
 	if (h->reused && (h->step == H_SEND || h->step == H_HEAD) &&
-	    !h->headlen && !h->status) {
+	    !h->headall) {
 		hang_up(h);
 		h->reused = 0;
 		h->fresh = 1;
@@ -318,7 +319,7 @@ static void begin(struct http *h)
 	h->step = H_WAIT_NET;
 	h->status = 0;
 	h->secure = 0;
-	h->len = h->headlen = 0;
+	h->len = h->headlen = h->headall = 0;
 	h->outlen = h->outpos = 0;
 	h->expect = -1;
 	h->chunked = h->chunk_state = 0;
@@ -488,38 +489,34 @@ static int header(struct http *h, char *line)
 	return 1;
 }
 
-/* Whole headers are in h->head, with a zero after them. */
-static int headers(struct http *h)
+/* One line of the headers is in h->head. The empty one is the last, and
+ * brings 1; nonsense brings -1. */
+static int head_line(struct http *h)
 {
-	char *p = h->head, *line;
-	int first = 1;
+	char *l = h->head;
+	u32 n = h->headlen;
 
-	while (*p) {
-		line = p;
-		while (*p && *p != '\n')
-			p++;
-		if (*p)
-			*p++ = '\0';
-		{
-			int n = (int)strlen(line);
-
-			if (n && line[n - 1] == '\r')
-				line[n - 1] = '\0';
-		}
-		if (first) {
-			if (!starts(line, "http/1."))
-				return 0;
-			h->status = atoi(line + 9);
-			h->keep = line[7] == '1';
-			first = 0;
-		} else if (!header(h, line)) {
-			return 0;
-		}
+	while (n && (l[n - 1] == '\n' || l[n - 1] == '\r'))
+		n--;
+	l[n] = '\0';
+	h->headlen = 0;
+	if (!h->status) {
+		if (!starts(l, "http/1."))
+			return -1;
+		h->status = atoi(l + 9);
+		h->keep = l[7] == '1';
+		return h->status >= 100 ? 0 : -1;
+	}
+	if (n)
+		return header(h, l) ? 0 : -1;
+	if (h->status < 200) {		/* "carry on": there is more */
+		h->status = 0;
+		return 0;
 	}
 	if (h->chunked)
 		h->expect = -1;
 	h->bodiless = h->status == 204 || h->status == 304;
-	return h->status >= 100;
+	return 1;
 }
 
 /* Take the chunk sizes out of what just arrived at body + from, in place.
@@ -654,31 +651,34 @@ static int stream_recv(struct http *h, void *p, u32 n)
 static int read_some(struct http *h)
 {
 	int n;
+	char c;
 
 	if (h->step == H_HEAD) {
 		/* A byte at a time, so that not one of the body is taken
-		 * with the headers. They are all in memory already. */
-		while ((n = stream_recv(h, h->head + h->headlen, 1)) == 1) {
-			char *e = h->head + ++h->headlen;
-
-			if (h->headlen >= sizeof(h->head) - 1) {
-				fail(h, "The site's answer made no sense.");
+		 * with the headers. They are all in memory already. What
+		 * does not fit of a line is dropped: some sites say more
+		 * about what their page may do than there is page, in lines
+		 * of many thousands of letters that Orvix has no use for. */
+		while ((n = stream_recv(h, &c, 1)) == 1) {
+			if (++h->headall > HEAD_MOST) {
+				fail(h, "The site's answer began with more "
+					"than Orvix will read.");
 				return 0;
 			}
-			if (e[-1] != '\n' || h->headlen < 3 ||
-			    !(e[-2] == '\n' || (e[-2] == '\r' &&
-						e[-3] == '\n')))
+			if (h->headlen < sizeof(h->head) - 1)
+				h->head[h->headlen++] = c;
+			if (c != '\n')
 				continue;
-			*e = '\0';
-			if (!headers(h)) {
-				fail(h, "The site's answer made no sense.");
+			n = head_line(h);
+			if (n < 0) {
+				fail(h, "The site's answer made no sense "
+					"(its headers).");
 				return 0;
 			}
-			h->headlen = 0;
-			if (h->status < 200)	/* "carry on": there is more */
-				continue;
-			h->step = H_BODY;
-			break;
+			if (n) {
+				h->step = H_BODY;
+				break;
+			}
 		}
 		if (h->step == H_HEAD)
 			return 0;
@@ -696,7 +696,8 @@ static int read_some(struct http *h)
 		n = stream_recv(h, h->body + at, room);
 		h->len += (u32)n;
 		if (n && h->chunked && !dechunk(h, at, (u32)n)) {
-			fail(h, "The site's answer made no sense.");
+			fail(h, "The site's answer made no sense (its "
+				"pieces).");
 			return 0;
 		}
 		return n > 0;

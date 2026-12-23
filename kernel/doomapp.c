@@ -122,7 +122,7 @@ static void doom_tick(struct window *w)
 			strzcpy(s->why,
 				"The engine stopped during startup; see the "
 				"serial log.", sizeof(s->why));
-			gui_damage_win(w);
+			gui_damage_body(w);
 			return;
 		}
 		s->started = 1;
@@ -140,7 +140,7 @@ static void doom_tick(struct window *w)
 		s->dead = 1;
 		strzcpy(s->why, "The engine cannot be restarted in place; "
 			"restart Orvix to play again.", sizeof(s->why));
-		gui_damage_win(w);
+		gui_damage_body(w);
 		return;
 	}
 
@@ -153,7 +153,7 @@ static void doom_tick(struct window *w)
 
 	/* The frame is new every tick, so this is always a real repaint
 	 * -- but only of the window, never the whole desktop. */
-	gui_damage_win(w);
+	gui_damage_body(w);
 #else
 	(void)s;
 #endif

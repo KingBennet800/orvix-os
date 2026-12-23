@@ -193,7 +193,14 @@ class Web(http.server.BaseHTTPRequestHandler):
         elif p == "/garbage":
             self.raw(bytes(range(256)) * 200)
         elif p == "/headers":
-            self.raw(b"HTTP/1.1 200 OK\r\n" + b"X: " + b"y" * 20000)
+            self.raw(b"HTTP/1.1 200 OK\r\n" + b"X: " + b"y" * 400000)
+        elif p == "/wordy":             # as Wikipedia is, and more so
+            self.raw(b"HTTP/1.1 200 OK\r\nContent-Security-Policy: "
+                     + b"default-src 'self'; " * 1500 + b"\r\n"
+                     + b"".join(b"X-%d: %s\r\n" % (i, b"z" * i)
+                                for i in range(200))
+                     + b"Content-Type: text/html\r\nContent-Length: 5"
+                     b"\r\n\r\nhello")
         elif p == "/104":
             self.raw(b"HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\n"
                      b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
@@ -562,7 +569,9 @@ def group_web():
         ("compressed badly", "http", "/zip", "damaged on the way", None),
         ("hangs up", "http", "/silent", "hung up without", None),
         ("not HTTP at all", "http", "/garbage", "no sense", None),
-        ("endless headers", "http", "/headers", "no sense", None),
+        ("endless headers", "http", "/headers", "more than Orvix", None),
+        ("50 KB of headers", "http", "/wordy", "200, text/html, 5 bytes",
+         b"hello"),
         ("nobody there", None, "http://a.test:1/", "refused", None),
         ("no such name", None, "http://nowhere.example/", "no site with",
          None),

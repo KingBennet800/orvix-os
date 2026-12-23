@@ -24,13 +24,14 @@ static int  sc2 = 2;		/* scale in halves: 2, 3 or 4 */
 static u32  pitch;		/* hardware bytes per scanline */
 static int  bpp;
 static int  rpos, gpos, bpos, rsz, gsz, bsz;
-static int  direct;
+static int  direct;		/* hardware layout == back buffer layout */
+static int  direct24;		/* the same, without the empty byte */
 
 /* What the compositor has actually pushed, for `bench` and the Monitor,
  * and whether the mapping it pushes through is write-combining. */
 static u32  flush_count;
 static u64  flush_pixels;
-static int  wc_enabled;		/* hardware layout == back buffer layout */
+static int  wc_enabled;
 static const u8 *font;
 static int  ready;
 
@@ -143,7 +144,7 @@ void fb_clip_reset(void) { clip = bounds; }
  * ------------------------------------------------------------------ */
 static void fill_phys(int x, int y, int w, int h, u32 c)
 {
-	int yy, xx;
+	int yy;
 
 	if (!ready)
 		return;
@@ -154,12 +155,8 @@ static void fill_phys(int x, int y, int w, int h, u32 c)
 	if (w <= 0 || h <= 0)
 		return;
 
-	for (yy = y; yy < y + h; yy++) {
-		u32 *row = back + (u32)yy * width;
-
-		for (xx = x; xx < x + w; xx++)
-			row[xx] = c;
-	}
+	for (yy = y; yy < y + h; yy++)
+		fill32(back + yy * width + x, c, (u32)w);
 }
 
 /* One layout pixel, whole, so that art drawn a pixel at a time has no
@@ -470,6 +467,27 @@ static void flush_phys(int x, int y, int w, int h)
 
 			for (xx = 0; xx < w; xx++)
 				d[xx] = pack(src[xx]);
+		} else if (direct24) {		/* four pixels in three words */
+			u32 *d;
+			u8 *o = dst + (u32)x * 3;
+
+			for (xx = 0; xx < w && ((u32)o & 3); xx++, o += 3) {
+				o[0] = (u8)src[xx];
+				o[1] = (u8)(src[xx] >> 8);
+				o[2] = (u8)(src[xx] >> 16);
+			}
+			for (d = (u32 *)o; xx + 4 <= w; xx += 4, d += 3) {
+				u32 b = src[xx + 1], c = src[xx + 2];
+
+				d[0] = (src[xx] & 0xffffff) | b << 24;
+				d[1] = (b >> 8 & 0xffff) | c << 16;
+				d[2] = (c >> 16 & 0xff) | src[xx + 3] << 8;
+			}
+			for (o = (u8 *)d; xx < w; xx++, o += 3) {
+				o[0] = (u8)src[xx];
+				o[1] = (u8)(src[xx] >> 8);
+				o[2] = (u8)(src[xx] >> 16);
+			}
 		} else {			/* 24 bits per pixel */
 			u8 *d = dst + (u32)x * 3;
 
@@ -531,8 +549,10 @@ int fb_init(struct boot_info *bi)
 	 * such thing, so fall back to the one baked into the kernel. */
 	font = bi->font_addr ? (const u8 *)bi->font_addr : rom8x16;
 
-	direct = (bpp == 32 && rpos == 16 && gpos == 8 && bpos == 0 &&
-		  rsz == 8 && gsz == 8 && bsz == 8);
+	direct = rpos == 16 && gpos == 8 && bpos == 0 &&
+		 rsz == 8 && gsz == 8 && bsz == 8;
+	direct24 = direct && bpp == 24;
+	direct = direct && bpp == 32;
 
 	/* Ask for write-combining before the first pixel is drawn. */
 	wc_enabled = paging_write_combine(bi->fb_addr,
@@ -560,10 +580,24 @@ int fb_init(struct boot_info *bi)
  * chrome is built out of: translucent panels, soft shadows and
  * anti-aliased edges are all just coverage values fed through here.
  * ================================================================== */
+
+/* Two channels to a multiplication. `a` is 0 to 256. */
+static inline u32 over(u32 dst, u32 color, u32 a)
+{
+	u32 k = 256 - a;
+
+	return (((dst & 0xff00ff) * k + (color & 0xff00ff) * a + 0x800080)
+		>> 8 & 0xff00ff) |
+	       (((dst & 0x00ff00) * k + (color & 0x00ff00) * a + 0x008000)
+		>> 8 & 0x00ff00);
+}
+
+/* 0 to 255 made 0 to 256, so that all of it is all of it. */
+static inline u32 full(u32 alpha) { return alpha + (alpha >> 7); }
+
 static void blend(int x, int y, u32 color, u8 alpha)
 {
-	u32 *p, dst;
-	u32 sr, sg, sb, dr, dg, db, ia;
+	u32 *p;
 
 	if (!ready || !alpha)
 		return;
@@ -572,21 +606,7 @@ static void blend(int x, int y, u32 color, u8 alpha)
 		return;
 
 	p = &back[(u32)y * width + x];
-	if (alpha == 255) {
-		*p = color;
-		return;
-	}
-	dst = *p;
-	ia = 255u - alpha;
-
-	sr = (color >> 16) & 0xff; sg = (color >> 8) & 0xff; sb = color & 0xff;
-	dr = (dst >> 16) & 0xff;   dg = (dst >> 8) & 0xff;   db = dst & 0xff;
-
-	dr = (sr * alpha + dr * ia) / 255;
-	dg = (sg * alpha + dg * ia) / 255;
-	db = (sb * alpha + db * ia) / 255;
-
-	*p = (dr << 16) | (dg << 8) | db;
+	*p = alpha == 255 ? color : over(*p, color, full(alpha));
 }
 
 /* The part of a shape worth visiting: a window is a few million pixels
@@ -609,9 +629,14 @@ static void fill_alpha_phys(int x, int y, int w, int h, u32 color, u8 alpha)
 		return;
 	}
 	visible(x, y, w, h, &x0, &y0, &x1, &y1);
-	for (yy = y0; yy < y1; yy++)
+	if (!ready || !alpha)
+		return;
+	for (yy = y0; yy < y1; yy++) {
+		u32 *d = back + yy * width;
+
 		for (xx = x0; xx < x1; xx++)
-			blend(xx, yy, color, alpha);
+			d[xx] = over(d[xx], color, full(alpha));
+	}
 }
 
 void fb_fill_alpha(int x, int y, int w, int h, u32 color, u8 alpha)
@@ -813,15 +838,20 @@ void fb_shadow(int lx, int ly, int lw, int lh, int lr, int lspread, int dy)
 	int r = P(lr), s = P(lspread), off = P(dy);
 	int peak = 56 + lspread * 2;
 	int xx, yy, x0, y0, x1, y1;
+	static u16 left[256];		/* of what is there, by distance */
 
-	if (s < 1)
+	if (s < 1 || s > 255 || !ready)
 		return;
 	if (r * 2 > w) r = w / 2;
 	if (r * 2 > h) r = h / 2;
+	for (xx = 0; xx <= s; xx++)
+		left[xx] = (u16)(256 - full((u32)(peak * (s - xx) / s *
+						  (s - xx) / s)));
 
 	visible(x - s, y - s + off, w + s * 2, h + s * 2, &x0, &y0, &x1, &y1);
 	for (yy = y0; yy < y1; yy++) {
 		int hide0 = 0, hide1 = 0, ey = 0;
+		u32 *row = back + yy * width;
 
 		if (yy >= y + r && yy < y + h - r) {
 			hide0 = x;
@@ -850,10 +880,23 @@ void fb_shadow(int lx, int ly, int lw, int lh, int lr, int lspread, int dy)
 			d = (ex && ey ? isqrt(ex * ex + ey * ey) : ex + ey) - r;
 			if (d >= s)
 				continue;
-			d = d < 0 ? s : s - d;
-			blend(xx, yy, 0x000000, (u8)(peak * d / s * d / s));
+			d = left[d < 0 ? 0 : d];
+			row[xx] = ((row[xx] & 0xff00ff) * (u32)d >> 8
+				   & 0xff00ff) |
+				  ((row[xx] & 0x00ff00) * (u32)d >> 8
+				   & 0x00ff00);
 		}
 	}
+}
+
+/* A picture the size of the display, ready to use. */
+void fb_backdrop(const u32 *src)
+{
+	int yy;
+
+	for (yy = clip.y; yy < clip.y + clip.h; yy++)
+		copy32(back + yy * width + clip.x,
+		       src + yy * width + clip.x, (u32)clip.w);
 }
 
 /* A picture the size of the display, a byte a pixel, coloured by `lut`. */
@@ -994,7 +1037,7 @@ void fb_text_fa(int x, int y, const char *s, int f, u32 color, u8 alpha)
 	int want = 0, have = 0;
 	const char *c;
 
-	if (py >= clip.y + clip.h || P(y + LAYOUT[f].line + 4) <= clip.y)
+	if (!ready || py >= clip.y + clip.h || P(y + LAYOUT[f].line + 4) <= clip.y)
 		return;
 
 	/* The line has to be as wide as the layout thinks it is, but the
@@ -1014,15 +1057,22 @@ void fb_text_fa(int x, int y, const char *s, int f, u32 color, u8 alpha)
 		const struct glyph *g = glyph_of(fn, *s);
 		const u8 *src = fn->bits + g->off;
 		int px = x0 + pen * want / have + g->left;
-		int row, col;
+		int gy = py + g->top, row, col, x0c, y0c, x1c, y1c;
 
-		for (row = 0; row < g->h; row++) {
-			for (col = 0; col < g->w; col++) {
-				u8 cov = src[row * g->w + col];
+		visible(px, gy, g->w, g->h, &x0c, &y0c, &x1c, &y1c);
+		for (row = y0c; row < y1c; row++) {
+			const u8 *in = src + (row - gy) * g->w - px;
+			u32 *d = back + row * width;
 
-				if (cov)
-					blend(px + col, py + g->top + row,
-					      color, (u8)(cov * alpha / 255));
+			for (col = x0c; col < x1c; col++) {
+				u32 cov = in[col];
+
+				if (!cov)
+					continue;
+				if (alpha != 255)
+					cov = cov * alpha / 255;
+				d[col] = cov == 255 ? color :
+					 over(d[col], color, full(cov));
 			}
 		}
 		pen += g->advance;

@@ -353,7 +353,7 @@ static void cal_click(struct window *w, int mx, int my, int down, int dbl)
 			c->editing = 1;
 	}
 out:
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 /* Keep a note that was being typed when the window closed. */
@@ -424,7 +424,7 @@ static void cal_key(struct window *w, int key)
 		}
 		break;
 	}
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_calendar(void)
@@ -962,7 +962,7 @@ static void sh_click(struct window *w, int mx, int my, int down, int dbl)
 		strzcpy(s->edit, s->cell[r][c], sizeof(s->edit));
 		snprintf(s->status, sizeof(s->status), "Enter saves");
 	}
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void sh_key(struct window *w, int key)
@@ -1036,7 +1036,7 @@ static void sh_key(struct window *w, int key)
 		break;
 	}
 	sh_scroll_to_cursor(w, s);
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void sh_wheel(struct window *w, int notches)
@@ -1049,7 +1049,7 @@ static void sh_wheel(struct window *w, int notches)
 		s->top = SH_ROWS - vis;
 	if (s->top < 0)
 		s->top = 0;
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_sheet(void)
@@ -1202,7 +1202,7 @@ static void sn_step(struct window *w)
 			sn_write_best(s);
 		}
 		beep(180, 120);
-		gui_invalidate();
+		gui_damage_body(w);
 		return;
 	}
 
@@ -1225,7 +1225,7 @@ static void sn_step(struct window *w)
 		if (w->tick_ms < 55)
 			w->tick_ms = 55;
 	}
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void sn_draw(struct window *w)
@@ -1315,7 +1315,7 @@ static void sn_key(struct window *w, int key)
 		s->pending = want + 1;
 		s->paused = 0;
 	}
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void sn_click(struct window *w, int mx, int my, int down, int dbl)
@@ -1325,7 +1325,7 @@ static void sn_click(struct window *w, int mx, int my, int down, int dbl)
 	if (down && s->dead) {
 		sn_reset(w, s);
 		w->tick_ms = 130;
-		gui_invalidate();
+		gui_damage_body(w);
 	}
 }
 
@@ -1467,7 +1467,7 @@ static void tn_tick(struct window *w)
 	}
 	t->step = (t->step + 1) % TN_STEPS;
 	tn_voice(t);
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void tn_geom(struct window *w, int *cw, int *rh, int *ox, int *oy)
@@ -1574,7 +1574,7 @@ static void tn_click(struct window *w, int mx, int my, int down, int dbl)
 			w->tick_ms = tn_interval(t);
 			tn_save(t);
 		}
-		gui_invalidate();
+		gui_damage_body(w);
 		return;
 	}
 
@@ -1587,7 +1587,7 @@ static void tn_click(struct window *w, int mx, int my, int down, int dbl)
 			beep(tn_hz[r], 70);	/* audition the note */
 		tn_save(t);
 	}
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void tn_key(struct window *w, int key)
@@ -1603,7 +1603,7 @@ static void tn_key(struct window *w, int key)
 		} else {
 			beep_off();
 		}
-		gui_invalidate();
+		gui_damage_body(w);
 	}
 }
 
