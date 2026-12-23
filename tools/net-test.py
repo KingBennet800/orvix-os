@@ -13,10 +13,11 @@ certificate authority made up here.
   tools/net-test.py            everything
   tools/net-test.py secure     only the groups whose name matches
 
-Needs what crypto-test.py needs, and QEMU 7.2 or later.
+Needs what crypto-test.py needs, python3-pil, and QEMU 7.2 or later.
 """
 import http.server
 import importlib.util
+import io
 import os
 import random
 import re
@@ -28,7 +29,10 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
+
+from PIL import Image
 
 import orvixvol
 
@@ -48,6 +52,26 @@ BIG = random.Random(1).randbytes(300000)
 TEXT = b"<h1>It works</h1>\n"
 SEEN = []                               # what the servers were asked for
 FILES = {}                              # and packages they have
+CALLS = []                              # one for every connection
+WORDS = b"".join(b"<p>line %d of many\n" % i for i in range(20000))
+
+
+def solid(kind, colour, size=(120, 90)):
+    b = io.BytesIO()
+    Image.new("RGB", size, colour).save(b, kind, quality=95)
+    return b.getvalue()
+
+
+# Each one a colour that is nowhere else on the screen.
+RED_PNG, GREEN_JPG, BLUE_GIF, FAR_PNG = \
+    (250, 10, 90), (20, 200, 60), (0, 85, 255), (200, 0, 250)
+PICS = {"/red.png": solid("PNG", RED_PNG), "/green.jpg":
+        solid("JPEG", GREEN_JPG, (2400, 1800)), "/blue.gif":
+        solid("GIF", BLUE_GIF), "/far.png": solid("PNG", FAR_PNG)}
+GALLERY = b"""<title>Pictures</title><p>Above<p><img src=red.png>
+<img src=/green.jpg width=200><a href=/ok?blue><img src=blue.gif alt=x></a>
+<img src=/nothing.png alt="not here"><img src=/ok alt="not a picture">""" + \
+    b"<p>down" * 300 + b"<p><img src=far.png>"
 PAGE = b"""<title>Links</title><h1>Links</h1><p><a href="deep/../ok?one">1</a>
 <form action="/find?old=1"><input name=q value="a&amp;b"><button>Go</button></form>
 <form action="/post" method=post><input name=p><select name=s><option>x
@@ -78,6 +102,11 @@ class Web(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def setup(self):
+        CALLS.append(self.server.server_address[1])
+        self.trap = False
+        super().setup()
+
     def raw(self, b):
         self.wfile.write(b)
         self.close_connection = True
@@ -98,6 +127,12 @@ class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path
         SEEN.append("GET " + p)
+        if self.trap:                   # hang up just as it is used again
+            self.close_connection = True
+            return
+        if p == "/trap":
+            self.trap = True
+            p = "/ok"
         if p == "/ok":
             self.reply(TEXT, Content_Type="text/html; charset=utf-8")
         elif p == "/big":
@@ -135,6 +170,24 @@ class Web(http.server.BaseHTTPRequestHandler):
             self.reply(b"", 301, Location="ftp://a.test/")
         elif p == "/zip":
             self.reply(b"xxxx", Content_Encoding="gzip")
+        elif p == "/gz":
+            z = zlib.compressobj(9, zlib.DEFLATED, 31)
+            self.reply(z.compress(WORDS) + z.flush(), Content_Encoding="gzip",
+                       Content_Type="text/html")
+        elif p == "/gzhuge":
+            z = zlib.compressobj(9, zlib.DEFLATED, 31)
+            self.reply(z.compress(WORDS * 60) + z.flush(),
+                       Content_Encoding="gzip")
+        elif p == "/gzchunks":
+            z = zlib.compress(BIG)
+            self.raw(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n"
+                     b"Content-Encoding: deflate\r\n\r\n%x\r\n%s\r\n0\r\n\r\n"
+                     % (len(z), z))
+        elif p in PICS:
+            time.sleep(.2)              # so that they overlap
+            self.reply(PICS[p], Content_Type="image/x")
+        elif p == "/pics":
+            self.reply(GALLERY, Content_Type="text/html")
         elif p == "/silent":
             self.close_connection = True
         elif p == "/garbage":
@@ -208,6 +261,7 @@ def secure_servers(A, procs):
         return c
 
     serve("ec", ctx("ec", k, leaf(), inter))
+    serve("kept", ctx("kept", k, leaf(), inter))
     serve("rsa", ctx("rsa", kr, leaf(kr), inter))
     serve("ec384", ctx("ec384", k4, leaf(k4), inter))
     serve("expired", ctx("expired", k, leaf(frm=-60, to=-1), inter))
@@ -502,7 +556,10 @@ def group_web():
         ("cut short", "http", "/short", "CUT SHORT", None),
         ("cut short in a chunk", "http", "/shortchunk", "CUT SHORT", None),
         ("nonsense for a chunk", "http", "/badchunk", "no sense", None),
-        ("compressed anyway", "http", "/zip", "no sense", None),
+        ("compressed", "http", "/gz", f"{len(WORDS)} bytes", WORDS),
+        ("compressed, in chunks", "http", "/gzchunks", "300000 bytes", BIG),
+        ("compressed, and too big", "http", "/gzhuge", "CUT SHORT", None),
+        ("compressed badly", "http", "/zip", "damaged on the way", None),
         ("hangs up", "http", "/silent", "hung up without", None),
         ("not HTTP at all", "http", "/garbage", "no sense", None),
         ("endless headers", "http", "/headers", "no sense", None),
@@ -512,6 +569,20 @@ def group_web():
         ("not an address", None, "http://a.test:99999/", "not an address",
          None),
     ])
+    # One after another they share a connection, and it does no harm when
+    # the server has hung up in between.
+    def calls():
+        return CALLS.count(PORT["kept"])
+
+    m.cmd(f"fetch https://a.test:{PORT['kept']}/ok f")
+    m.cmd(f"fetch https://a.test:{PORT['kept']}/hop f")
+    ok &= report(calls() == 1, "web", "three requests, one connection",
+                 str(calls()))
+    m.cmd(f"fetch https://a.test:{PORT['kept']}/trap f")
+    ok &= report(calls() == 1, "web", "four", str(calls()))
+    t = m.cmd(f"fetch https://a.test:{PORT['kept']}/ok f")
+    ok &= report("18 bytes" in t and calls() == 2, "web",
+                 "asks again when that one has died", f"{calls()}: {t}")
     return ok & report(m.close(), "web", "still running")
 
 
@@ -547,6 +618,72 @@ def seen(what, since, seconds=8):
             return True
         time.sleep(.2)
     return False
+
+
+def group_pictures():
+    m = Machine("pictures")
+    ok = True
+
+    def on_screen(name, *colours, there=True):
+        nonlocal ok
+        path, end = m.path(".ppm"), time.time() + 12
+        while True:
+            m.m.sendall(f"screendump {path}\n".encode())
+            time.sleep(.7)
+            with Image.open(path) as im:
+                have = {c: 0 for c in colours}
+                for n, c in im.convert("RGB").getcolors(1 << 24):
+                    for w in colours:   # JPEG is a shade out
+                        if max(abs(a - b) for a, b in zip(c, w)) < 4:
+                            have[w] += n
+            good = all((n > 9000) == there for n in have.values())
+            if good or time.time() > end:
+                break
+        ok &= report(good, "pictures", name, str(have))
+
+    # The first request is on its own, so that it is the only one with
+    # nothing to share.
+    m.key("alt-3")
+    time.sleep(1)
+    at, calls = len(SEEN), len(CALLS)
+    m.type(f"http://a.test:{PORT['pics']}/pics\n")
+    on_screen("PNG, JPEG and GIF", RED_PNG, GREEN_JPG, BLUE_GIF)
+    got = [s for s in SEEN[at:] if s.startswith("GET /")]
+    ok &= report("GET /nothing.png" in got, "pictures", "all asked for",
+                 str(got))
+    ok &= report(got.count("GET /red.png") == 1, "pictures", "and only once",
+                 str(got))
+    ok &= report("GET /far.png" not in got, "pictures", "but not one that is "
+                 "far away", str(got))
+    n = CALLS[calls:].count(PORT["pics"])
+    ok &= report(n <= 4, "pictures", "over a few shared connections", str(n))
+    m.key("end")
+    ok &= report(seen("GET /far.png", at), "pictures", "until it is wanted")
+    on_screen("which then appears", FAR_PNG)
+    m.key("home")
+    on_screen("and the first are still there", RED_PNG, GREEN_JPG, BLUE_GIF)
+    at = len(SEEN)
+    m.key("tab", "ret")
+    ok &= report(seen("GET /ok?blue", at), "pictures", "one that is a link")
+    time.sleep(1)
+    on_screen("gone with the page", RED_PNG, BLUE_GIF, there=False)
+    m.key("ctrl-l")
+    m.type(f"http://a.test:{PORT['pics']}/red.png\n")
+    on_screen("one on its own", RED_PNG)
+    m.key("tab", "ret")                 # Save
+    end = time.time() + 30
+    while time.time() < end and "red.png" not in \
+            orvixvol.read(m.path(".img")):
+        time.sleep(.5)
+    ok &= report(orvixvol.read(m.path(".img")).get("red.png") ==
+                 PICS["/red.png"], "pictures", "saved")
+    m.key("ctrl-l")
+    m.type("about:start\n")
+    on_screen("put away", RED_PNG, there=False)
+    m.key("ctrl-l")
+    m.type("file:red.png\n")
+    on_screen("and opened from the volume", RED_PNG)
+    return ok & report(m.close(), "pictures", "still running")
 
 
 def group_browser():
@@ -768,6 +905,7 @@ def main():
     procs = []
     make_packages()
     serve("http")
+    serve("pics")
     secure_servers(A, procs)
     groups = [f for n, f in globals().items()
               if n.startswith("group_") and want in n]

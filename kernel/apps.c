@@ -4,6 +4,7 @@
  * and key. The window manager handles chrome, focus, dragging and closing.
  */
 #include "gui.h"
+#include "picture.h"
 
 #define T_PAD 14
 
@@ -823,13 +824,14 @@ static void files_wheel(struct window *w, int notches)
 /* Whatever shows this kind of file best. */
 void app_open_file(const char *name)
 {
-	int n = (int)strlen(name);
+	int n = (int)strlen(name), w, h;
 	char url[FS_NAME_MAX + 8];
 	struct fs_file *f = fs_find(name);
 
 	if (f && n > 4 && !strcasecmp(name + n - 4, ".opk")) {
 		app_install(f->data, f->size, "this volume");
-	} else if (f && n > 5 && !strcasecmp(name + n - 5, ".html")) {
+	} else if (f && ((n > 5 && !strcasecmp(name + n - 5, ".html")) ||
+			 pic_size((const u8 *)f->data, f->size, &w, &h))) {
 		snprintf(url, sizeof(url), "file:%s", name);
 		app_browser(url);
 	} else {

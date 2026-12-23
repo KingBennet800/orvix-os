@@ -12,11 +12,15 @@
 #include "net.h"
 #include "html.h"
 #include "opk.h"
+#include "picture.h"
 
 #define BAR_H   48
 #define FOOT_H  28
 #define PAD     22
 #define HIST    24
+#define BODY_MAX (2 * 1024 * 1024)	/* a page, unpacked */
+#define PICS    96			/* on one page */
+#define FETCHES 3			/* at one time */
 #define SEARCH  "https://html.duckduckgo.com/html/"
 
 enum { FROM_US, FROM_FILE, FROM_WEB };		/* whose page it is */
@@ -25,6 +29,12 @@ enum { GO_NEW, GO_HIST };
 struct page_mem {
 	u8 *p;
 	u32 n;
+};
+
+struct fetch {
+	struct http h;
+	struct page_mem mem;
+	struct pic *pic;		/* NULL when there is nothing on */
 };
 
 struct browser {
@@ -50,6 +60,16 @@ struct browser {
 		int scroll;
 	} hist[HIST];
 	int nhist, hat;
+	int tell;			/* it came from a site, whoever wrote
+					 * the page that says so */
+	struct pic pic[PICS];
+	int npic;
+	u32 pic_used, pic_max;		/* bytes of pixels */
+	int relay;			/* a size turned out different */
+	int aim;			/* where going back wants to be, once
+					 * the page is long enough */
+	u32 laid_at;
+	struct fetch fetch[FETCHES];
 };
 
 static struct browser *B;		/* there is one */
@@ -97,15 +117,34 @@ static void clamp_scroll(void)
 		B->scroll = 0;
 }
 
-static void lay_out(void)
+static int column(void)
 {
 	int w = BW->w - PAD * 2 - SCROLLBAR_W;
 
+	/* Lines longer than this are hard to find the start of again. */
+	return w > 860 ? 860 : w;
+}
+
+static void lay_out(void)
+{
+	int w = column(), off = 0, y;
+	const char *mark = NULL;
+
 	if (w == B->laid_w)
 		return;
-	/* Lines longer than this are hard to find the start of again. */
-	doc_layout(&B->doc, w > 860 ? 860 : w);
+	/* Whatever is being read stays where it is, whatever happens to
+	 * the page above it. */
+	if (B->laid_w && B->scroll > 0)
+		mark = doc_mark(&B->doc, B->scroll, &off);
+	doc_layout(&B->doc, w);
 	B->laid_w = w;
+	B->laid_at = timer_ms();
+	B->relay = 0;
+	y = mark ? doc_find(&B->doc, mark) : -1;
+	if (B->aim)
+		B->scroll = B->aim;
+	else if (y >= 0)
+		B->scroll = y - off;
 	clamp_scroll();
 }
 
@@ -142,11 +181,261 @@ static void remember(const char *url)
 	B->hist[B->hat].scroll = 0;
 }
 
+/* ------------------------------------------------------------------ *
+ * Pictures
+ *
+ * They come after the page, the ones nearest to what is being looked at
+ * first, and only from a little way beyond it. When there are more than
+ * there is memory for, the farthest are let go and fetched again if they
+ * are wanted.
+ * ------------------------------------------------------------------ */
+static void pic_free(struct pic *p)
+{
+	if (p->px) {
+		big_free(p->px, (u32)p->pw * (u32)p->ph * 4);
+		B->pic_used -= (u32)p->pw * (u32)p->ph * 4;
+	}
+	p->px = NULL;
+}
+
+/* Hang up, and leave the ones that were on their way for later. */
+static void pics_pause(void)
+{
+	int i;
+
+	for (i = 0; i < FETCHES; i++) {
+		struct fetch *f = &B->fetch[i];
+
+		http_stop(&f->h);
+		if (f->pic)
+			f->pic->state = PIC_WAIT;
+		f->pic = NULL;
+		mem_drop(&f->mem);
+	}
+}
+
+static void pics_drop(void)
+{
+	int i;
+
+	pics_pause();
+	for (i = 0; i < B->npic; i++)
+		pic_free(&B->pic[i]);
+	B->npic = 0;
+	B->relay = 0;
+}
+
+static void pics_add(struct node *n)
+{
+	struct pic *p = &B->pic[B->npic];
+	char src[URL_MAX];
+
+	if (B->npic >= PICS || !doc_pic_src(n, src, sizeof(src)))
+		return;
+	memset(p, 0, sizeof(*p));
+	p->node = n;
+	n->pic = p;
+	B->npic++;
+}
+
+/* How far a picture is from being seen. */
+static int pic_away(const struct pic *p)
+{
+	int top = B->scroll, end = top + view_h(), w, h;
+
+	if (!doc_pic_box(p->node, column(), &w, &h))
+		h = 0;
+	return p->y > end ? p->y - end : p->y + h < top ? top - p->y - h : 0;
+}
+
+/* Make room for some pixels. */
+static int pics_room(u32 bytes)
+{
+	int i, far;
+
+	while (B->pic_used + bytes > B->pic_max) {
+		struct pic *out = NULL;
+
+		for (far = view_h() * 2, i = 0; i < B->npic; i++) {
+			struct pic *p = &B->pic[i];
+
+			if (p->px && pic_away(p) > far) {
+				far = pic_away(p);
+				out = p;
+			}
+		}
+		if (!out)
+			return 0;
+		pic_free(out);
+		out->state = PIC_WAIT;
+	}
+	return 1;
+}
+
+/* A length on the page in the display's own pixels. */
+static int real(int n) { return n * fb_scale() / 100; }
+
+static void pic_got(struct pic *p, const u8 *d, u32 n)
+{
+	int w = 0, h = 0, w2, h2, had, tw, th, alpha;
+	u32 *px = NULL, size = 0;
+
+	had = doc_pic_box(p->node, column(), &w, &h);
+	p->state = PIC_BAD;
+	if (pic_size(d, n, &p->nw, &p->nh)) {
+		p->state = PIC_READY;
+		doc_pic_box(p->node, column(), &w2, &h2);
+		/* As many pixels as will be seen, and no more than it has. */
+		tw = real(w2) < p->nw ? real(w2) : p->nw;
+		th = tw * p->nh / p->nw;
+		if (real(h2) < th) {
+			th = real(h2);
+			tw = th * p->nw / p->nh;
+		}
+		tw = tw < 1 ? 1 : tw;
+		th = th < 1 ? 1 : th;
+		size = (u32)tw * (u32)th * 4;
+		if (pics_room(size))
+			px = big_alloc(size);
+		if (px && pic_decode(d, n, px, tw, th, &alpha)) {
+			p->px = px;
+			p->pw = tw;
+			p->ph = th;
+			p->alpha = (u8)alpha;
+			B->pic_used += size;
+		} else {
+			if (px)
+				big_free(px, size);
+			p->state = PIC_BAD;
+		}
+	}
+	if (doc_pic_box(p->node, column(), &w2, &h2) != had ||
+	    (had && (w != w2 || h != h2)))
+		B->relay = 1;
+	gui_damage_win(BW);
+}
+
+static const char *base(void);
+static void resolve(const char *ref, char *out);
+static int allowed(const char *url);
+
+static void pic_start(struct pic *p)
+{
+	static char src[URL_MAX], url[URL_MAX];
+	struct fetch *f = NULL;
+	struct fs_file *file;
+	int i;
+
+	doc_pic_src(p->node, src, sizeof(src));
+	if (!strcmp(src, "orvix:body") && B->from == FROM_US) {
+		pic_got(p, B->body.p, B->body_n);
+		return;
+	}
+	resolve(src, url);
+	if (!allowed(url)) {
+		p->state = PIC_BAD;
+		B->relay = 1;
+		return;
+	}
+	if (!strncmp(url, "file:", 5)) {
+		file = fs_find(url + 5);
+		if (file) {
+			pic_got(p, (const u8 *)file->data, file->size);
+		} else {
+			p->state = PIC_BAD;
+			B->relay = 1;
+		}
+		return;
+	}
+	/* A page that was private should not ask for its pictures out loud. */
+	if (B->secure && !strncmp(url, "http://", 7) &&
+	    strlen(url) < URL_MAX - 1) {
+		memmove(url + 5, url + 4, strlen(url + 4) + 1);
+		url[4] = 's';
+	}
+	for (i = 0; i < FETCHES; i++)
+		if (!B->fetch[i].pic)
+			f = &B->fetch[i];
+	if (!f || !mem_get(&f->mem, 4 * 1024 * 1024, 128 * 1024))
+		return;
+	f->pic = p;
+	p->state = PIC_BUSY;
+	http_start_as(&f->h, url, NULL, "image/png, image/jpeg, image/gif",
+		      f->mem.p, f->mem.n);
+}
+
+/* What to fetch next, if anything is near enough. */
+static struct pic *pics_next(void)
+{
+	struct pic *best = NULL;
+	int i, far = view_h() * 2;
+
+	for (i = 0; i < B->npic; i++) {
+		struct pic *p = &B->pic[i];
+
+		if (p->state == PIC_WAIT && p->laid && pic_away(p) < far) {
+			best = p;
+			far = pic_away(p);
+		}
+	}
+	return best;
+}
+
+static int pics_busy(void)
+{
+	int i, n = 0;
+
+	for (i = 0; i < FETCHES; i++)
+		n += B->fetch[i].pic != NULL;
+	return n;
+}
+
+static void pics_tick(void)
+{
+	struct pic *p;
+	int i, busy, was = pics_busy();
+
+	for (i = 0; i < FETCHES; i++) {
+		struct fetch *f = &B->fetch[i];
+
+		if (!f->pic || http_poll(&f->h) == HTTP_BUSY)
+			continue;
+		p = f->pic;
+		f->pic = NULL;
+		if (f->h.state == HTTP_DONE && f->h.status < 400) {
+			pic_got(p, f->h.body, f->h.len);
+		} else {
+			p->state = PIC_BAD;
+			B->relay = 1;
+		}
+		break;			/* one at a time: decoding is work */
+	}
+	if (pics_busy() < FETCHES) {
+		p = pics_next();
+		if (p)
+			pic_start(p);
+	}
+	busy = pics_busy();
+	/* Not for every one of them, or the page would never sit still. */
+	if (B->relay && (!busy || timer_ms() - B->laid_at > 300)) {
+		B->laid_w = B->laid_w ? -1 : 0;
+		lay_out();
+		gui_damage_win(BW);
+	}
+	if (busy != was)
+		gui_damage(BW->x, BW->y + BW->h - FOOT_H, BW->w, FOOT_H);
+	if (!busy && !pics_next())
+		for (i = 0; i < FETCHES; i++)
+			mem_drop(&B->fetch[i].mem);
+	BW->tick_ms = busy || pics_next() || B->relay ? 10 : B->npic ? 150 : 0;
+}
+
 static void show(const char *src, u32 n, int plain, const char *charset,
 		 const char *url, int from, int secure)
 {
 	int back = B->scroll;
 
+	pics_drop();
 	doc_parse(&B->doc, B->tree.p, B->tree.n, src, n, plain, charset);
 	if (B->how == GO_NEW) {
 		remember(url);
@@ -159,15 +448,22 @@ static void show(const char *src, u32 n, int plain, const char *charset,
 		strzcpy(B->url, url, URL_MAX);
 	B->from = from;
 	B->secure = secure;
+	B->tell = from == FROM_WEB;
 	B->laid_w = 0;
+	if (!plain)
+		doc_pics(&B->doc, pics_add);
+	/* A share of what is free now, so that other windows still open. */
+	B->pic_max = mem_free_kb() / 3 * 1024;
+	if (B->pic_max > 64u * 1024 * 1024)
+		B->pic_max = 64u * 1024 * 1024;
 	B->at = B->hover = B->typing = 0;
-	B->scroll = 0;
+	B->scroll = B->aim = 0;
 	B->loading = 0;
 	if (!B->editing)
 		strzcpy(B->addr, B->url, URL_MAX);
 	lay_out();
 	if (B->how == GO_HIST) {
-		B->scroll = B->hist[B->hat].scroll;
+		B->scroll = B->aim = B->hist[B->hat].scroll;
 		clamp_scroll();
 	} else {
 		to_fragment(B->url);
@@ -179,7 +475,7 @@ static void show(const char *src, u32 n, int plain, const char *charset,
 			 B->doc.odd);
 	if (B->doc.full)
 		strcpy(B->note, "This page is too big. The end is missing.");
-	BW->tick_ms = 0;
+	BW->tick_ms = B->npic ? 10 : 0;
 	gui_damage_win(BW);
 }
 
@@ -254,9 +550,10 @@ static void page_start(void)
 	if (k)
 		n = put(n, "</ul>");
 	n = put(n, "<h3>What to expect</h3><p>Pages are set in the desktop's "
-		"own type from their HTML. There is no CSS, no JavaScript and "
-		"no pictures, so sites that are really programs will come out "
-		"empty. Links, tables, lists and forms work.<p>Keys: "
+		"own type from their HTML, with their pictures (PNG, JPEG and "
+		"GIF). There is no CSS and no JavaScript, so sites that are "
+		"really programs will come out empty. Links, tables, lists "
+		"and forms work.<p>Keys: "
 		"<b>Tab</b> moves through links, <b>Enter</b> opens one, "
 		"<b>Backspace</b> goes back, <b>Ctrl-L</b> is the address, "
 		"<b>Ctrl-R</b> loads again.");
@@ -362,6 +659,26 @@ static void page_download(const char *url)
 	show_own(n, url);
 }
 
+/* A picture on its own. */
+static void page_picture(const char *url, const char *name, int keep)
+{
+	char b[96];
+	int w, h, n;
+
+	pic_size(B->body.p, B->body_n, &w, &h);
+	n = put(0, "<title>");
+	n = esc(B->gen, sizeof(B->gen), n, name);
+	n = put(n, "</title><p><img src='orvix:body' alt='This picture is "
+		   "damaged, or too big to show.'><p><b>");
+	n = esc(B->gen, sizeof(B->gen), n, name);
+	snprintf(b, sizeof(b), "</b><br><small>%d by %d, %u KB</small>", w, h,
+		 (B->body_n + 1023) / 1024);
+	n = put(n, b);
+	if (keep)
+		n = put(n, "<p><a href='orvix:save'>Save to the volume</a>");
+	show_own(n, url);
+}
+
 static int is_page(const struct http *h)
 {
 	const char *t = h->type;
@@ -382,7 +699,7 @@ static void arrived(void)
 	struct http *h = &B->h;
 	struct page_mem m = B->body;
 	char why[96];
-	int page, words;
+	int page, words, w, hh;
 
 	if (h->status >= 400 && !h->len) {
 		snprintf(why, sizeof(why), "The site answered with error %d "
@@ -413,18 +730,28 @@ static void arrived(void)
 	if (strchr(B->want, '#') && !strchr(h->url, '#') &&
 	    strlen(h->url) + strlen(strchr(B->want, '#')) < URL_MAX)
 		strcpy(h->url + strlen(h->url), strchr(B->want, '#'));
-	if (page || words) {
+	if (!page && !h->filename[0] &&
+	    pic_size(B->body.p, B->body_n, &w, &hh)) {
+		int sec = h->secure;
+
+		pick_name(h);
+		page_picture(h->url, B->save_as, !h->cut);
+		B->secure = sec;
+		B->tell = 1;
+	} else if (page || words) {
 		show((char *)B->body.p, B->body_n, !page, h->charset, h->url,
 		     FROM_WEB, h->secure);
 		if (h->cut)
-			strcpy(B->note, "The end of this page did not "
-					"arrive.");
+			strcpy(B->note, h->cut == 2 ? "This page is too big. "
+						      "The end is missing." :
+			       "The end of this page did not arrive.");
 	} else {
 		int sec = h->secure;
 
 		pick_name(h);
 		page_download(h->url);
 		B->secure = sec;
+		B->tell = 1;
 	}
 }
 
@@ -441,7 +768,7 @@ static void stop(void)
 {
 	http_stop(&B->h);
 	B->loading = 0;
-	BW->tick_ms = 0;
+	BW->tick_ms = B->npic ? 10 : 0;
 	gui_damage_win(BW);
 }
 
@@ -449,8 +776,10 @@ static void tick(struct window *w)
 {
 	int r, kb;
 
-	if (!B->loading)
+	if (!B->loading) {
+		pics_tick();
 		return;
+	}
 	r = http_poll(&B->h);
 	kb = (int)(B->h.len / 16384);
 	if (r == HTTP_BUSY) {
@@ -473,7 +802,7 @@ static void go_file(const char *url)
 {
 	char name[FS_NAME_MAX];
 	struct fs_file *f;
-	int i;
+	int i, w, h;
 
 	for (i = 0; url[5 + i] && url[5 + i] != '#' && i < FS_NAME_MAX - 1;
 	     i++)
@@ -486,6 +815,10 @@ static void go_file(const char *url)
 	}
 	B->body_n = f->size < B->body.n ? f->size : B->body.n;
 	memcpy(B->body.p, f->data, B->body_n);
+	if (pic_size(B->body.p, B->body_n, &w, &h)) {
+		page_picture(url, name, 0);
+		return;
+	}
 	show((char *)B->body.p, B->body_n,
 	     !ends(name, ".html") && !ends(name, ".htm"), "", url, FROM_FILE,
 	     0);
@@ -528,10 +861,11 @@ static void go(const char *url, const char *post, int how)
 		say("Orvix has nothing that opens that kind of address.");
 		return;
 	}
-	if (!mem_get(&B->spare, 1024 * 1024, 128 * 1024)) {
+	if (!mem_get(&B->spare, BODY_MAX, 128 * 1024)) {
 		page_error(u, "There is not enough memory left.");
 		return;
 	}
+	pics_pause();
 	strcpy(B->want, u);
 	http_start(&B->h, u, post, B->spare.p, B->spare.n);
 	B->loading = 1;
@@ -827,7 +1161,7 @@ static void draw_bar(struct window *w)
 		fb_round_rect_aa(x + 11, y + 14, 11, 8, 2, C_OK, 255);
 		fb_round_frame_aa(x + 13, y + 8, 7, 10, 3, C_OK, 255, 2);
 		tx = x + 30;
-	} else if (!B->editing && !B->loading && B->from == FROM_WEB) {
+	} else if (!B->editing && !B->loading && B->tell) {
 		fb_text_f(tx, y + 6, "Not secure", FONT_UI_BOLD, C_TEXT_2);
 		tx += fb_text_wf("Not secure", FONT_UI_BOLD) + 10;
 	}
@@ -900,6 +1234,10 @@ static void draw_foot(struct window *w)
 		s = !strcmp(u, "orvix:save") ? "Save" :
 		    !strcmp(u, "orvix:install") ? "Install" : u;
 	}
+	if (!*s && pics_busy()) {
+		strcpy(b, "Loading pictures");
+		s = b;
+	}
 	if (!*s)
 		s = B->doc.title;
 	ui_text_fit(w->x + 14, y + 5, w->w - 28 - GRIP, s, FONT_UI, C_TEXT_2);
@@ -926,6 +1264,7 @@ static void draw(struct window *w)
  * ------------------------------------------------------------------ */
 static void scroll_by(int n)
 {
+	B->aim = 0;
 	B->scroll += n;
 	clamp_scroll();
 	gui_damage_win(BW);
@@ -1164,7 +1503,10 @@ static void key(struct window *w, int k)
 	case KEY_PGUP:  scroll_by(-view_h() + 40); break;
 	case KEY_PGDN:  scroll_by(view_h() - 40); break;
 	case KEY_HOME:  scroll_by(-B->scroll); break;
-	case KEY_END:   scroll_by(B->doc.height); break;
+	case KEY_END:
+		scroll_by(B->doc.height);
+		B->aim = 1 << 28;	/* and the end it stays */
+		break;
 	case KEY_LEFT:
 	case '\b':      go_hist(-1); break;
 	case KEY_RIGHT: go_hist(1); break;
@@ -1189,6 +1531,7 @@ static void key(struct window *w, int k)
 
 static void closed(struct window *w)
 {
+	pics_drop();
 	http_stop(&B->h);
 	mem_drop(&B->body);
 	mem_drop(&B->spare);
@@ -1202,6 +1545,7 @@ static void closed(struct window *w)
 void app_browser(const char *url)
 {
 	struct window *w;
+	int i;
 
 	if (BW) {
 		win_focus(BW);
@@ -1214,7 +1558,7 @@ void app_browser(const char *url)
 		return;
 	B = kcalloc(1, sizeof(*B));
 	if (!B || !mem_get(&B->tree, 4 * 1024 * 1024, 256 * 1024) ||
-	    !mem_get(&B->body, 1024 * 1024, 128 * 1024)) {
+	    !mem_get(&B->body, BODY_MAX, 128 * 1024)) {
 		if (B) {
 			mem_drop(&B->tree);
 			kfree(B);
@@ -1227,6 +1571,10 @@ void app_browser(const char *url)
 	}
 	B->h.tcp = -1;
 	B->h.state = HTTP_DONE;
+	for (i = 0; i < FETCHES; i++) {
+		B->fetch[i].h.tcp = -1;
+		B->fetch[i].h.state = HTTP_DONE;
+	}
 	BW = w;
 	w->data = B;
 	w->min_w = 420;

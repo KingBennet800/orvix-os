@@ -2416,6 +2416,7 @@ void gui_run(void)
 		 * where a USB keyboard or mouse actually gets read. */
 		usb_poll();
 		net_poll();
+		http_tidy();
 
 		while ((key = kbd_poll()) != 0) {
 			struct window *w = win_front();

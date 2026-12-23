@@ -55,6 +55,11 @@ int fb_text_wf(const char *s, int f)
 	return w;
 }
 static int sum;				/* so that text drawn is text read */
+void fb_image(int x, int y, int w, int h, const u32 *p, int sw, int sh)
+{
+	if (w < 1 || h < 1 || sw < 1 || sh < 1) exit(4);
+	sum += p[sw * sh - 1];
+}
 void fb_text_f(int x, int y, const char *s, int f, u32 c) { while (*s) sum += *s++; }
 void ui_text_fit(int x, int y, int w, const char *s, int f, u32 c) { while (*s) sum += *s++; }
 void ui_button(int x, int y, int w, int h, const char *s, int p, int e, int t) { while (*s) sum += *s++; }
@@ -89,12 +94,42 @@ static void dump(struct doc *d)
 		if (b->kind == 0 || b->kind == 5)
 			for (j = 0; j < b->n; j++)
 				printf("%c", b->s[j] == 1 ? '~' : b->s[j]);
+		else if (b->kind == 7)
+			printf("%d", ((struct pic *)b->s)->state);
 		else if (b->kind == 6)
 			for (const char *v = ((struct field *)b->s)->label ? ((struct field *)b->s)->label : ((struct field *)b->s)->value; *v; v++)
 				printf("%c", *v < ' ' ? '~' : *v);
 		printf("\n");
 	}
 	printf("H|%d|%d|%d\n", d->height, d->full, d->odd);
+}
+
+static struct pic pics[40], later[40];
+static int npics, state;
+static u32 px[6];
+
+/* What the browser does, without the fetching. */
+static void got(struct node *n)
+{
+	char src[80];
+	struct pic *p = &pics[npics];
+
+	if (npics == 40 || !doc_pic_src(n, src, sizeof(src))) return;
+	memset(p, 0, sizeof(*p));
+	p->node = n;
+	n->pic = p;
+	npics++;
+	p->state = state < 0 ? npics % 4 : state;
+	if (p->state != PIC_READY) return;
+	/* "120x80.png" is that big. */
+	p->nw = p->nh = 50;
+	if (src[0] >= '1' && src[0] <= '9' && strchr(src, 'x')) {
+		p->nw = atoi(src);
+		p->nh = atoi(strchr(src, 'x') + 1);
+		if (p->nw < 1 || p->nw > 16384) p->nw = 1;
+		if (p->nh < 1 || p->nh > 16384) p->nh = 1;
+	}
+	p->pw = 3; p->ph = 2; p->px = px; p->alpha = npics & 1;
 }
 
 static void page(const u8 *p, u32 n, u32 cap, int width, int plain, int show)
@@ -107,8 +142,27 @@ static void page(const u8 *p, u32 n, u32 cap, int width, int plain, int show)
 	int i;
 
 	doc_parse(&d, mem, cap, (const char *)p, n, plain, "");
+	npics = 0;
+	doc_pics(&d, got);
+	/* First as it is before any of them has come. */
+	memcpy(later, pics, sizeof(pics));
+	for (int i = 0; i < npics; i++) {
+		pics[i].state = PIC_WAIT;
+		pics[i].nw = pics[i].nh = 0;
+	}
+	doc_layout(&d, width);
+	memcpy(pics, later, sizeof(pics));
 	doc_layout(&d, width);
 	if (show) dump(&d);
+	{
+		int off, y;
+		const char *m = doc_mark(&d, d.height / 3, &off);
+		if (m && (y = doc_find(&d, m)) != d.height / 3 + off) {
+			printf("lost the place: %d, not %d\n", y,
+			       d.height / 3 + off);
+			exit(3);
+		}
+	}
 	for (i = 0; i < d.nbox; i++) {
 		struct box *b = &d.box[i];
 		if (b->kind == 0 && b->n > 240) { printf("long box\n"); exit(3); }
@@ -142,7 +196,8 @@ int main(int argc, char **argv)
 
 	load();
 	if (argv[1][0] == 'p') {
-		page(in, in_n, 4 << 20, atoi(argv[2]), argc > 3, 1);
+		state = argc > 3 && argv[3][0] == 's' ? atoi(argv[3] + 1) : PIC_READY;
+		page(in, in_n, 4 << 20, atoi(argv[2]), argc > 3 && argv[3][0] == 'p', 1);
 	} else if (argv[1][0] == 'o') {
 		const char *bad = opk_read(in, in_n, &o);
 		printf("%s\n", bad ? bad : "ok");
@@ -185,6 +240,7 @@ int main(int argc, char **argv)
 				}
 				opk_read(x, n, &o);
 			} else {
+				state = -1;
 				page(x, n, r % 3 ? 1 << 20 : 4096 + rnd() % 60000,
 				     60 + rnd() % 900, r % 11 == 0, 0);
 			}
@@ -205,6 +261,7 @@ SAMPLE = """<!DOCTYPE html><title>T</title><h1>One &amp; two</h1><p id=x>Some <b
 y</textarea><input type=hidden name=h value="&lt;"><button name=b value=v>Go <i>now</i></button></form>
 <pre>a\tb
   c</pre><blockquote><p>q</blockquote><img src=i alt="pic"><a href=j><img src=k></a><img width=40 height=1><hr>
+<p><img src=300x200.png width=50% alt=x><img src=9x9.gif><table><tr><td><img src=900x20.jpg><td><img data-src=16384x1.png height=16384></table><img srcset="1x16384.png 1x, b 2x" width=99999>
 <script>if (a < b) document.write("<p>no")</script><style>p{}</style><svg><p>no</p></svg><iframe src=/f></iframe><center>mid</center><p hidden>no<p align=right>r"""
 
 fails = 0
@@ -234,7 +291,7 @@ class Built:
         # private to the files that need them.
         r = subprocess.run(
             ["gcc", *flags, src, k + "html.c", k + "http.c", k + "opk.c",
-             k + "crypto.c", os.path.join(tmp, "s.c"), "-o", self.exe,
+             k + "crypto.c", k + "inflate.c", os.path.join(tmp, "s.c"), "-o", self.exe,
              "-Wl,--gc-sections", "-Wl,--unresolved-symbols=ignore-all"],
             capture_output=True, text=True)
         if r.returncode:
@@ -310,6 +367,53 @@ def layout(run):
           sorted(forms[-1][2].split("&"))[-1].startswith("t=") and
           "h=%3C" in forms[-1][2] and "q=a+b%26c" in forms[-1][2] and
           "b=v" in forms[-1][2], f"a form's answers, like {want}", out)
+
+
+def pictures(run):
+    def pics(html, width=600, state=2):
+        b, _, out = boxes(run, html, width, "s%d" % state)
+        return [x[1:5] + [x[7]] for x in b if x[0] == 7], b, out
+
+    for html, want, what in (
+            ("<img src=120x80.png>", (120, 80), "its own size"),
+            ("<img src=1200x800.png>", (600, 400), "no wider than the page"),
+            ("<img src=120x80.png width=60>", (60, 40), "a width says how "
+             "high"),
+            ("<img src=120x80.png height=40px>", (60, 40), "and the other "
+             "way"),
+            ("<img src=120x80.png width=30 height=90>", (30, 90),
+             "both, if both are given"),
+            ("<img src=300x100.png width='50%'>", (300, 100), "half the page"),
+            ("<img src=100x9000.png>", (15, 1400), "not for ever downwards"),
+            ("<img src='data:image/gif;base64,AAAA' data-src=70x70.png>",
+             (70, 70), "one that waits for a script"),
+            ("<img srcset='30x20.png 1x, 60x40.png 2x'>", (30, 20),
+             "the first of a list")):
+        p, _, out = pics("<p>" + html)
+        check(len(p) == 1 and tuple(p[0][2:4]) == want, "a picture: " + what,
+              out)
+    p, _, out = pics("<p><img src=a.png width=80 height=60 alt=cat>", 600, 0)
+    check(len(p) == 1 and p[0][2:4] == [80, 60], "room is kept for one that "
+          "is coming", out)
+    p, b, out = pics("<p><img src=a.png alt=cat>", 600, 0)
+    check(not p and b[0][7] == "cat", "its words until then", out)
+    p, b, out = pics("<p><img src=a.png width=80 height=60 alt=cat>", 600, 3)
+    check(not p and b[0][0] == 5, "and for good, if it never comes", out)
+    p, b, out = pics("<p>word <img src=100x100.png> word")
+    y = [x[2] for x in b if x[0] == 0]
+    check(len(p) == 1 and y[0] == y[1] and 0 <= y[0] - p[0][1] - 80 < 10,
+          "it stands on the line", out)
+    p, b, out = pics("<table><tr><td><img src=2000x100.png><td>words here"
+                     "</table>")
+    x = [q for q in b if q[0] == 0]
+    check(len(p) == 1 and x and x[-1][1] + x[-1][3] <= 640,
+          "it leaves room beside it in a table", out)
+    p, _, out = pics("<table><tr><td>a<td><img src=120x80.png></table>")
+    check(len(p) == 1 and p[0][2:4] == [120, 80],
+          "a table makes room for one that came late", out)
+    p, _, out = pics("<img src=1x1.gif width=1 height=1><img src=x.gif "
+                     "width=1><img>")
+    check(not p, "nothing that is only there to count readers", out)
 
 
 def urls(run):
@@ -396,6 +500,7 @@ def main():
             print(out + err)
             return rc
         layout(run)
+        pictures(run)
         urls(run)
         fuzz(run, packages(run, tmp))
     print("DONE" if not fails else f"{RED}{fails} FAILED{OFF}")

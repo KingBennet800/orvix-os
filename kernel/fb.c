@@ -176,6 +176,78 @@ void fb_fill(int x, int y, int w, int h, u32 c)
 		  h == 1 ? PT(1) : PS(y, h), c);
 }
 
+/* Between four pixels of a picture, in 256ths. */
+static u32 between(const u32 *a, const u32 *b, u32 fx, u32 fy, int dx)
+{
+	u32 out = 0;
+	int k;
+
+	for (k = 0; k < 32; k += 8) {
+		u32 t = (a[0] >> k & 255) * (256 - fx) +
+			(a[dx] >> k & 255) * fx;
+		u32 u = (b[0] >> k & 255) * (256 - fx) +
+			(b[dx] >> k & 255) * fx;
+
+		out |= ((t * (256 - fy) + u * fy + 32768) >> 16) << k;
+	}
+	return out;
+}
+
+/* Where along the source, in 65536ths, the middle of pixel i falls. */
+static int along(int i, u32 step, int n)
+{
+	int v = (int)((u32)i * step + step / 2) - 32768;
+
+	return v < 0 ? 0 : v > (n - 1) << 16 ? (n - 1) << 16 : v;
+}
+
+void fb_image(int x, int y, int w, int h, const u32 *src, int sw, int sh)
+{
+	int px = P(x), py = P(y), pw = PS(x, w), ph = PS(y, h), xx, yy;
+	int x1 = px + pw, y1 = py + ph;
+	int x0 = px > clip.x ? px : clip.x, y0 = py > clip.y ? py : clip.y;
+	u32 stepx, stepy;
+
+	/* Beyond this the 65536ths would not fit. */
+	if (!ready || pw <= 0 || ph <= 0 || sw <= 0 || sh <= 0 ||
+	    sw > 16384 || sh > 16384 || pw > 16384 || ph > 16384)
+		return;
+	if (x1 > clip.x + clip.w) x1 = clip.x + clip.w;
+	if (y1 > clip.y + clip.h) y1 = clip.y + clip.h;
+	stepx = ((u32)sw << 16) / (u32)pw;
+	stepy = ((u32)sh << 16) / (u32)ph;
+	for (yy = y0; yy < y1; yy++) {
+		u32 *d = back + (u32)yy * width;
+		int v = sh == ph ? (yy - py) << 16 : along(yy - py, stepy, sh);
+		const u32 *a = src + (u32)(v >> 16) * (u32)sw;
+		const u32 *b = (v >> 16) + 1 < sh ? a + sw : a;
+
+		for (xx = x0; xx < x1; xx++) {
+			u32 s, na, t;
+
+			if (sw == pw && sh == ph) {
+				s = a[xx - px];
+			} else {
+				int u = along(xx - px, stepx, sw);
+
+				s = between(a + (u >> 16), b + (u >> 16),
+					    (u32)u >> 8 & 255,
+					    (u32)v >> 8 & 255,
+					    (u >> 16) + 1 < sw);
+			}
+			na = 256 - (s >> 24) - (s >> 31);
+			if (!na) {
+				d[xx] = s & 0xffffff;
+				continue;
+			}
+			t = d[xx];
+			d[xx] = (s & 0xffffff) +
+				((((t & 0xff00ff) * na) >> 8) & 0xff00ff) +
+				((((t & 0x00ff00) * na) >> 8) & 0x00ff00);
+		}
+	}
+}
+
 /* Doom hands over a whole 640x400 frame in exactly the layout the back
  * buffer uses. It is magnified by whole physical pixels only: there is
  * no filtering here, and a fractional scale would drop or double whole

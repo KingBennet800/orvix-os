@@ -171,7 +171,8 @@ struct http {
 	struct url u;
 	int   status;
 	int   secure;			/* the last hop was verified TLS */
-	int   cut;			/* it ended before it should have */
+	int   cut;			/* some is missing: 1 for never came,
+					 * 2 for did not fit */
 	char  type[64];			/* text/html */
 	char  charset[24];
 	char  filename[FS_NAME_MAX];	/* from Content-Disposition */
@@ -190,6 +191,9 @@ struct http {
 	int   chunked, chunk_state;
 	u32   chunk_left;
 	int   hops, posting, bodiless;
+	int   keep, reused, fresh;	/* the connection, between requests */
+	int   zipped;
+	const char *accept;
 	char  location[URL_MAX];
 	char *post;			/* form data, owned */
 };
@@ -198,6 +202,10 @@ void http_start(struct http *h, const char *url, const char *post,
 		u8 *body, u32 cap);
 int  http_poll(struct http *h);		/* HTTP_BUSY until it is not */
 void http_stop(struct http *h);		/* always safe, always needed */
+/* The same as http_start(), saying what kinds of answer are any use. */
+void http_start_as(struct http *h, const char *url, const char *post,
+		   const char *accept, u8 *body, u32 cap);
+void http_tidy(void);			/* now and then: drop idle lines */
 const char *http_doing(const struct http *h);
 
 #endif

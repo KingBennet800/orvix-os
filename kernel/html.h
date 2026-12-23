@@ -19,6 +19,20 @@ struct field {
 	char value[FIELD_MAX];
 };
 
+/* What a picture on the page has come to. Whoever fetches them fills
+ * these in and hangs them on their nodes; a node without one shows its
+ * words. */
+enum { PIC_WAIT, PIC_BUSY, PIC_READY, PIC_BAD };
+struct pic {
+	struct node *node;
+	u8  state, alpha, laid;
+	u8  tries;
+	int y;				/* on the page, once laid out */
+	int nw, nh;			/* its own size, or 0 until known */
+	int pw, ph;			/* the size of what is in px */
+	u32 *px;
+};
+
 struct node {
 	u8  tag, data_table;
 	u16 foc;			/* 1.. for links and fields */
@@ -28,6 +42,7 @@ struct node {
 	int y;				/* where it came out */
 	s16 minw, maxw;			/* table cells, once measured; +1 */
 	struct field *field;
+	struct pic *pic;
 	struct node *next_foc;
 };
 
@@ -76,5 +91,15 @@ int  doc_submit(struct doc *d, struct field *by, char *action, int asize,
 void doc_pick(struct doc *d, struct field *f, int by);
 void doc_reset(struct doc *d, struct field *by);
 int  is_reset(const struct field *f);
+
+/* Every picture on the page worth having, in order. */
+void doc_pics(struct doc *d, void (*fn)(struct node *n));
+/* Its address: 0 if there is none that can be used. */
+int  doc_pic_src(const struct node *n, char *out, int size);
+/* How big it is on the page, if that can be told yet. */
+int  doc_pic_box(const struct node *n, int maxw, int *w, int *h);
+/* Some text near the top of the view, and where it has got to since. */
+const char *doc_mark(struct doc *d, int scroll, int *off);
+int  doc_find(struct doc *d, const char *mark);	/* its y, or -1 */
 
 #endif

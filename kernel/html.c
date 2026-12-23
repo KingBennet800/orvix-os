@@ -959,7 +959,7 @@ void doc_parse(struct doc *d, void *mem, u32 cap, const char *src, u32 len,
 /* ------------------------------------------------------------------ *
  * Layout
  * ------------------------------------------------------------------ */
-enum { B_TEXT, B_RULE, B_DOT, B_BAR, B_SHADE, B_IMG, B_FIELD };
+enum { B_TEXT, B_RULE, B_DOT, B_BAR, B_SHADE, B_IMG, B_FIELD, B_PIC };
 enum { INK_TEXT, INK_DIM, INK_LINK };
 
 struct style {
@@ -983,6 +983,14 @@ struct flow {				/* a column being filled */
 #define FIELD_H 28
 
 static int font_up(int f) { return fb_font_ascent(f); }
+
+/* How far something stands above the line it is on. Small things sit in
+ * the middle of the letters, and pictures stand on the line. */
+static int box_up(int kind, int font, int h)
+{
+	return kind == B_TEXT ? font_up(font) :
+	       kind == B_PIC && h > 30 ? h : h / 2 + 5;
+}
 
 static struct box *new_box(struct flow *f, int kind)
 {
@@ -1028,8 +1036,7 @@ static void end_line(struct flow *f)
 		dx = (f->x1 - f->cx) / (f->right == 1 ? 2 : 1);
 	for (i = f->first; i < d->nbox; i++) {
 		struct box *b = &d->box[i];
-		int up = b->kind == B_TEXT ? font_up(b->font) :
-			 b->h / 2 + 5;
+		int up = box_up(b->kind, b->font, b->h);
 
 		b->x += dx;
 		b->y = f->y + f->up - up;
@@ -1051,7 +1058,7 @@ static struct box *in_line(struct flow *f, int kind, int w, int h,
 			   const struct style *st)
 {
 	struct box *b;
-	int up = kind == B_TEXT ? font_up(st->font) : h / 2 + 5;
+	int up = box_up(kind, st->font, h);
 	int sp = f->sp && f->cx > f->x0 ? space_w(st) : 0;
 
 	if (f->cx > f->x0 && f->cx + sp + w > f->x1) {
@@ -1336,6 +1343,118 @@ static int spacer(const struct node *n)
 	       attr_num(n, "width", 0, 400) : 0;
 }
 
+/* ---- pictures ------------------------------------------------------- */
+#define PIC_H_MAX 1400
+
+/* width="300", "300px" or "50%", of `whole`. 0 for not said. */
+static int attr_len(const struct node *n, const char *name, int whole)
+{
+	char b[16];
+	int v = 0, i;
+
+	if (!doc_attr(n, name, b, sizeof(b)))
+		return 0;
+	for (i = 0; b[i] >= '0' && b[i] <= '9'; i++)
+		if (v < 100000)
+			v = v * 10 + b[i] - '0';
+	while (b[i] && b[i] != '%')
+		i++;
+	return b[i] ? whole * (v > 100 ? 100 : v) / 100 : v;
+}
+
+int doc_pic_box(const struct node *n, int maxw, int *w, int *h)
+{
+	const struct pic *p = n->pic;
+	int aw, ah;
+
+	if (!p || p->state == PIC_BAD || maxw < 1)
+		return 0;
+	aw = attr_len(n, "width", maxw);
+	ah = attr_len(n, "height", 0);
+	if (aw > 20000)
+		aw = 20000;
+	if (ah > 20000)
+		ah = 20000;
+	if (p->nw && p->nh) {
+		if (!aw && !ah) {
+			aw = p->nw;
+			ah = p->nh;
+		} else if (!ah) {
+			ah = aw * p->nh / p->nw;
+		} else if (!aw) {
+			aw = ah * p->nw / p->nh;
+		}
+	}
+	if (!aw || !ah)
+		return 0;
+	if (aw > 100000)
+		aw = 100000;
+	if (ah > 100000)
+		ah = 100000;
+	if (aw > maxw) {
+		ah = ah * maxw / aw;
+		aw = maxw;
+	}
+	if (ah > PIC_H_MAX) {
+		aw = aw * PIC_H_MAX / ah;
+		ah = PIC_H_MAX;
+	}
+	*w = aw < 1 ? 1 : aw;
+	*h = ah < 1 ? 1 : ah;
+	return 1;
+}
+
+static int usable(char *s, int size)
+{
+	return s[0] && (int)strlen(s) < size - 1 && strstr_ci(s, "data:") != s;
+}
+
+int doc_pic_src(const struct node *n, char *out, int size)
+{
+	/* The later ones are what pages use that mean to fill in src with
+	 * a script when the reader gets there. */
+	static const char *const name[] = { "src", "data-src",
+		"data-lazy-src", "data-original", "srcset", "data-srcset" };
+	int i;
+	char *p;
+
+	for (i = 0; i < 6; i++) {
+		if (!doc_attr(n, name[i], out, size))
+			continue;
+		if (i >= 4) {			/* the first of a list */
+			for (p = out; *p == ' ' || *p == '\n'; p++)
+				;
+			memmove(out, p, strlen(p) + 1);
+			for (p = out; *p && *p != ' ' && *p != ','; p++)
+				;
+			*p = '\0';
+		}
+		if (usable(out, size))
+			return 1;
+	}
+	out[0] = '\0';
+	return 0;
+}
+
+static struct node *after(struct node *n)
+{
+	if (n->first)
+		return n->first;
+	while (n && !n->next)
+		n = n->up;
+	return n ? n->next : NULL;
+}
+
+void doc_pics(struct doc *d, void (*fn)(struct node *n))
+{
+	struct node *n;
+
+	for (n = d->root->first; n; n = after(n))
+		if (n->tag == T_IMG && !spacer(n) &&
+		    attr_num(n, "width", 99, 99) > 2)
+			fn(n);
+}
+
 /* ---- tables -------------------------------------------------------- */
 struct wid { int cur, min, max; };
 
@@ -1493,7 +1612,14 @@ static void measure(const struct node *n, struct style st, struct wid *m,
 		if (block || n->tag == T_BR)
 			m->cur = 0;
 		if (n->tag == T_IMG) {
-			if (img_label(n, b, sizeof(b)))
+			if (!spacer(n) && doc_pic_box(n, 800, &w, &h)) {
+				/* It can be squeezed, but not to nothing. */
+				if ((w < 140 ? w : 140) + in > m->min)
+					m->min = (w < 140 ? w : 140) + in;
+				m->cur += w;
+				if (m->cur + in > m->max)
+					m->max = m->cur + in;
+			} else if (img_label(n, b, sizeof(b)))
 				widen(m, fb_text_wf(b, FONT_UI) > 160 ? 160 :
 				      fb_text_wf(b, FONT_UI) + 14, in);
 			else if (spacer(n))
@@ -1706,6 +1832,17 @@ static void walk(struct flow *f, struct node *n, struct style st)
 				end_line(f);
 				continue;
 			case T_IMG:
+				if (n->pic) {
+					n->pic->y = n->y;
+					n->pic->laid = 1;
+				}
+				if (!spacer(n) && doc_pic_box(n, f->x1 - f->x0,
+							      &w, &h)) {
+					bx = in_line(f, B_PIC, w, h, &s2);
+					if (bx)
+						bx->s = (const char *)n->pic;
+					continue;
+				}
 				if (img_label(n, b, sizeof(b))) {
 					char *t;
 
@@ -1889,6 +2026,7 @@ void doc_layout(struct doc *d, int width)
 {
 	struct flow f;
 	struct style st = { FONT_UI, INK_TEXT, 0, 0, 0, 0 };
+	struct node *n;
 	u32 at = (d->cap - (d->cap - d->mark) * 7 / 8) & ~3u;
 
 	/* Boxes have the top of the block, and the few strings that layout
@@ -1898,6 +2036,9 @@ void doc_layout(struct doc *d, int width)
 	d->box = (struct box *)(d->mem + at);
 	d->maxbox = (int)((d->cap - at) / sizeof(struct box));
 	d->nbox = 0;
+	/* Cells may have pictures in them now that they had not before. */
+	for (n = d->root; n; n = after(n))
+		n->maxw = 0;
 	memset(&f, 0, sizeof(f));
 	f.d = d;
 	f.x1 = width < 120 ? 120 : width;
@@ -1976,6 +2117,47 @@ static void draw_field(const struct field *fl, int x, int y, int w, int h,
 		fb_fill(x + 11 + tw, y + 6, 2, h - 12, C_ACCENT);
 }
 
+static int bright(u32 c)
+{
+	return (int)((c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255));
+}
+
+static void draw_pic(const struct pic *p, int x, int y, int w, int h, int at,
+		     int hover)
+{
+	int pw = w, ph = h;
+
+	if (p->state != PIC_READY) {
+		if (w > 8 && h > 8)
+			fb_round_rect_aa(x, y, w, h, 4, C_FIELD, 255);
+	} else {
+		/* Whole and undistorted in the room the page gave it. */
+		if (p->nw * h > p->nh * w)
+			ph = p->nh * w / p->nw;
+		else
+			pw = p->nw * h / p->nh;
+		if (pw * 33 >= w * 32)
+			pw = w;
+		if (ph * 33 >= h * 32)
+			ph = h;
+		if (pw < 1)
+			pw = 1;
+		if (ph < 1)
+			ph = 1;
+		x += (w - pw) / 2;
+		y += (h - ph) / 2;
+		/* Pictures with holes in are drawn for white pages, and
+		 * black on black is no picture at all. */
+		if (p->alpha && bright(C_WIN) < 1280)
+			fb_round_rect_aa(x, y, pw, ph, 4, RGB(0xec, 0xec, 0xec),
+					 255);
+		fb_image(x, y, pw, ph, p->px, p->pw, p->ph);
+	}
+	if (at || hover)
+		fb_round_frame_aa(x - 2, y - 2, pw + 4, ph + 4, 4, C_ACCENT,
+				  at ? 255 : 130, 2);
+}
+
 void doc_draw(struct doc *d, int x, int y, int h, int scroll, int at,
 	      int hover, int typing)
 {
@@ -2014,6 +2196,10 @@ void doc_draw(struct doc *d, int x, int y, int h, int scroll, int at,
 			draw_field((const struct field *)k->s, bx, by, k->w,
 				   k->h, on, k->foc == hover,
 				   on && typing);
+			break;
+		case B_PIC:
+			draw_pic((const struct pic *)k->s, bx, by, k->w, k->h,
+				 on, k->foc && k->foc == hover);
 			break;
 		case B_IMG:
 			if (!k->n)
@@ -2080,6 +2266,37 @@ int doc_foc_box(struct doc *d, int foc, int *y, int *h)
 			return 1;
 		}
 	return 0;
+}
+
+const char *doc_mark(struct doc *d, int scroll, int *off)
+{
+	int i;
+
+	for (i = 0; i < d->nbox; i++) {
+		const struct box *b = &d->box[i];
+
+		/* What layout wrote for itself will not be there again. */
+		if (b->kind != B_TEXT || b->y < scroll ||
+		    (const u8 *)b->s < d->mem ||
+		    (const u8 *)b->s >= d->mem + d->mark)
+			continue;
+		*off = b->y - scroll;
+		return b->s;
+	}
+	return NULL;
+}
+
+int doc_find(struct doc *d, const char *mark)
+{
+	int i;
+
+	for (i = 0; i < d->nbox; i++) {
+		const struct box *b = &d->box[i];
+
+		if (b->kind == B_TEXT && mark >= b->s && mark < b->s + b->n)
+			return b->y;
+	}
+	return -1;
 }
 
 int doc_anchor(struct doc *d, const char *id)

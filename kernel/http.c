@@ -3,8 +3,13 @@
  * One request, one connection, HTTP/1.1. The caller owns the struct and
  * the buffer the answer goes into, and calls http_poll() until it is
  * done. Redirects are followed, but never from https to http.
+ *
+ * A connection that has delivered a whole answer is kept for a few
+ * seconds in case the next request is to the same place, which for a page
+ * full of pictures it usually is.
  */
 #include "net.h"
+#include "picture.h"
 
 enum { H_WAIT_NET, H_NAME, H_CONNECT, H_SECURE, H_SEND, H_HEAD, H_BODY };
 #define HOPS 8
@@ -179,14 +184,114 @@ void url_join(const char *base, const char *ref, char *out, int size)
 /* ------------------------------------------------------------------ *
  * Asking
  * ------------------------------------------------------------------ */
+static void hang_up(struct http *h);
+static void begin(struct http *h);
+
 static int fail(struct http *h, const char *why)
 {
+	/* A kept line that the other end had given up on. Ask again on a
+	 * new one, once. */
+	if (h->reused && (h->step == H_SEND || h->step == H_HEAD) &&
+	    !h->headlen && !h->status) {
+		hang_up(h);
+		h->reused = 0;
+		h->fresh = 1;
+		begin(h);
+		return h->state;
+	}
 	strzcpy(h->error, why && why[0] ? why : "Something went wrong.",
 		sizeof(h->error));
 	h->state = HTTP_FAILED;
 	http_stop(h);
 	return h->state;
 }
+
+/* ---- lines kept open ------------------------------------------------ */
+#define IDLE_MS 8000
+
+static struct line {
+	int used, tcp, https;
+	struct tls *tls;
+	char host[128];
+	u16 port;
+	u32 since;
+} line[3];
+
+static void drop_line(struct line *l)
+{
+	tls_close(l->tls);
+	tcp_close(l->tcp);
+	l->used = 0;
+}
+
+static int line_dead(const struct line *l)
+{
+	return tcp_state(l->tcp) != TCP_OPEN || tcp_eof(l->tcp) ||
+	       (l->tls && (tls_poll(l->tls) != TLS_READY || tls_eof(l->tls)));
+}
+
+void http_tidy(void)
+{
+	int i;
+
+	for (i = 0; i < 3; i++)
+		if (line[i].used && (timer_ms() - line[i].since > IDLE_MS ||
+				     line_dead(&line[i])))
+			drop_line(&line[i]);
+}
+
+/* The answer is all here. If the line is still good, put it by. */
+static void park(struct http *h)
+{
+	struct line *l = &line[0];
+	int i;
+
+	if (!h->keep || h->cut || h->tcp < 0)
+		return;
+	for (i = 1; i < 3; i++)
+		if (l->used && (!line[i].used ||
+				(s32)(line[i].since - l->since) < 0))
+			l = &line[i];
+	if (l->used)
+		drop_line(l);
+	l->used = 1;
+	l->tcp = h->tcp;
+	l->tls = h->tls;
+	l->https = h->u.https;
+	l->port = h->u.port;
+	l->since = timer_ms();
+	strcpy(l->host, h->u.host);
+	h->tcp = -1;
+	h->tls = NULL;
+	if (line_dead(l))
+		drop_line(l);
+}
+
+/* The host, the port and whether it was checked all have to match. */
+static int unpark(struct http *h)
+{
+	int i;
+
+	http_tidy();
+	/* A form is never sent down a line that might turn out to be dead:
+	 * there would be no telling whether it had arrived. */
+	if (h->posting || h->fresh)
+		return 0;
+	for (i = 0; i < 3; i++) {
+		struct line *l = &line[i];
+
+		if (!l->used || l->https != h->u.https ||
+		    l->port != h->u.port || strcmp(l->host, h->u.host))
+			continue;
+		l->used = 0;
+		h->tcp = l->tcp;
+		h->tls = l->tls;
+		return h->reused = 1;
+	}
+	return 0;
+}
+
+static void begin(struct http *h);
 
 static void hang_up(struct http *h)
 {
@@ -218,7 +323,7 @@ static void begin(struct http *h)
 	h->expect = -1;
 	h->chunked = h->chunk_state = 0;
 	h->chunk_left = 0;
-	h->bodiless = 0;
+	h->bodiless = h->keep = h->reused = h->zipped = 0;
 	h->location[0] = h->type[0] = h->charset[0] = h->filename[0] = '\0';
 	h->deadline = timer_ms() + 20000;
 	if (!url_parse(h->url, &h->u))
@@ -228,7 +333,15 @@ static void begin(struct http *h)
 void http_start(struct http *h, const char *url, const char *post, u8 *body,
 		u32 cap)
 {
+	http_start_as(h, url, post, "text/html, text/plain, */*;q=0.5", body,
+		      cap);
+}
+
+void http_start_as(struct http *h, const char *url, const char *post,
+		   const char *accept, u8 *body, u32 cap)
+{
 	memset(h, 0, sizeof(*h));
+	h->accept = accept;
 	h->tcp = -1;
 	h->body = body;
 	h->cap = cap;
@@ -278,10 +391,11 @@ static int build(struct http *h)
 		     "%s %s HTTP/1.1\r\n"
 		     "Host: %s%s\r\n"
 		     "User-Agent: Orvix/" ORVIX_VERSION "\r\n"
-		     "Accept: text/html, text/plain, */*;q=0.5\r\n"
-		     "Accept-Encoding: identity\r\n"
-		     "Connection: close\r\n",
-		     h->posting ? "POST" : "GET", h->u.path, h->u.host, port);
+		     "Accept: %s\r\n"
+		     "Accept-Encoding: gzip\r\n"
+		     "Connection: keep-alive\r\n",
+		     h->posting ? "POST" : "GET", h->u.path, h->u.host, port,
+		     h->accept);
 	if (h->posting)
 		n += snprintf(h->out + n, size - (u32)n,
 			      "Content-Type: "
@@ -345,8 +459,14 @@ static int header(struct http *h, char *line)
 		h->chunked = 1;
 	} else if (!strcasecmp(line, "content-encoding")) {
 		take(v, tmp, sizeof(tmp));
-		if (tmp[0] && strcmp(tmp, "identity"))
+		if (!strcmp(tmp, "gzip") || !strcmp(tmp, "x-gzip") ||
+		    !strcmp(tmp, "deflate"))
+			h->zipped = 1;
+		else if (tmp[0] && strcmp(tmp, "identity"))
 			return 0;
+	} else if (!strcasecmp(line, "connection")) {
+		if (strstr_ci(v, "close"))
+			h->keep = 0;
 	} else if (!strcasecmp(line, "location")) {
 		strzcpy(h->location, v, sizeof(h->location));
 	} else if (!strcasecmp(line, "content-disposition")) {
@@ -390,6 +510,7 @@ static int headers(struct http *h)
 			if (!starts(line, "http/1."))
 				return 0;
 			h->status = atoi(line + 9);
+			h->keep = line[7] == '1';
 			first = 0;
 		} else if (!header(h, line)) {
 			return 0;
@@ -461,6 +582,30 @@ static int dechunk(struct http *h, u32 from, u32 n)
 	return 1;
 }
 
+static int got_all(const struct http *h)
+{
+	return h->bodiless || h->chunk_state == 5 ||
+	       (h->expect >= 0 && h->len >= (u32)h->expect);
+}
+
+/* The body, where it is. What there is of a broken one is still worth
+ * having, as long as it is said to be broken. */
+static int unzip(struct http *h)
+{
+	u32 n = h->len;
+	u8 *t = big_alloc(n);
+	int r;
+
+	if (!t)
+		return 0;
+	memcpy(t, h->body, n);
+	r = gunzip(t, n, h->body, h->cap - 1, &h->len);
+	big_free(t, n);
+	if (r == 2)
+		h->cut = 2;
+	return r || (h->cut && h->len);
+}
+
 static int finish(struct http *h)
 {
 	static char next[URL_MAX];
@@ -474,6 +619,8 @@ static int finish(struct http *h)
 			return fail(h, "The site keeps sending Orvix "
 				       "somewhere else.");
 		url_join(h->url, h->location, next, sizeof(next));
+		if (got_all(h))
+			park(h);
 		hang_up(h);
 		if (!url_parse(next, u))
 			return fail(h, "The site points to an address Orvix "
@@ -488,17 +635,15 @@ static int finish(struct http *h)
 		return h->state;
 	}
 	h->secure = h->u.https;
+	if (got_all(h))
+		park(h);
+	if (h->zipped && h->len && !unzip(h))
+		return fail(h, "What the site sent was damaged on the way.");
 	if (h->len < h->cap)
 		h->body[h->len] = '\0';
 	h->state = HTTP_DONE;
 	http_stop(h);
 	return h->state;
-}
-
-static int got_all(const struct http *h)
-{
-	return h->bodiless || h->chunk_state == 5 ||
-	       (h->expect >= 0 && h->len >= (u32)h->expect);
 }
 
 static int stream_recv(struct http *h, void *p, u32 n)
@@ -542,7 +687,7 @@ static int read_some(struct http *h)
 		u32 room = h->cap - 1 - h->len, at = h->len;
 
 		if (!room) {
-			h->cut = 1;
+			h->cut = 2;
 			finish(h);
 			return 0;
 		}
@@ -586,8 +731,14 @@ int http_poll(struct http *h)
 			h->deadline = timer_ms();
 			break;
 		}
-		if (net_state() == NET_UP)
-			h->step = H_NAME;
+		if (net_state() != NET_UP)
+			break;
+		h->step = H_NAME;
+		if (!unpark(h))
+			break;
+		if (!build(h))
+			return fail(h, "Out of memory.");
+		h->step = H_SEND;
 		break;
 	case H_NAME:
 		r = dns_lookup(h->u.host, &h->ip);
@@ -596,6 +747,12 @@ int http_poll(struct http *h)
 		if (!r)
 			break;
 		h->tcp = tcp_open(h->ip, h->u.port);
+		if (h->tcp < 0) {		/* use one that is only kept */
+			for (r = 0; r < 3; r++)
+				if (line[r].used)
+					drop_line(&line[r]);
+			h->tcp = tcp_open(h->ip, h->u.port);
+		}
 		if (h->tcp < 0)
 			return fail(h, "Too many connections are open.");
 		h->step = H_CONNECT;
