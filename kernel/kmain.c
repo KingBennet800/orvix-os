@@ -1,5 +1,6 @@
 /* Orvix OS - kernel bring-up */
 #include "include/orvix.h"
+#include "net.h"
 
 #define MULTIBOOT_MAGIC 0x2badb002
 
@@ -310,6 +311,15 @@ void kmain(u32 magic, u32 info)
 
 		snprintf(pc, sizeof(pc), "PCI: %d devices", pci_count());
 		note(pc);
+	}
+
+	/* The address comes later, by itself: nothing waits for it. */
+	{
+		static char nl[112];
+
+		net_init();
+		snprintf(nl, sizeof(nl), "network: %s", e1000_status());
+		note(nl);
 	}
 
 	if (xhci_init()) {

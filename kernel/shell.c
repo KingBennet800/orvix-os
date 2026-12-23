@@ -4,6 +4,8 @@
  * and tab completion over the builtin table.
  */
 #include "include/orvix.h"
+#include "net.h"
+#include "opk.h"
 
 #define CMD_MAX   72
 #define EDIT_MAX  70
@@ -401,6 +403,257 @@ static void cmd_crash(int argc, char **argv)
 	}
 }
 
+/* ------------------------------------------------------------------ *
+ * The network
+ *
+ * These wait for their answers, unlike the browser, because a command
+ * has nowhere else to be. Ctrl-C or Esc gives up.
+ * ------------------------------------------------------------------ */
+static int gave_up(void)
+{
+	int k;
+
+	usb_poll();
+	while ((k = kbd_poll()) != 0)
+		if (k == 3 || k == 27)
+			return 1;
+	return 0;
+}
+
+static int need_net(const char *who)
+{
+	if (net_wait_up(8000))
+		return 1;
+	kprintf("%s: no network: %s\n", who, net_state_text());
+	return 0;
+}
+
+static void cmd_net(int argc, char **argv)
+{
+	char a[20];
+
+	if (argc > 1 && strcmp(argv[1], "renew") == 0) {
+		net_renew();
+		net_wait_up(8000);
+	} else if (argc > 1) {
+		kprintf("usage: net [renew]\n");
+		return;
+	}
+	kprintf("  card       %s\n", e1000_status());
+	kprintf("  state      %s\n", net_state_text());
+	if (net_state() == NET_UP) {
+		ip_text(net_ip(), a, sizeof(a));
+		kprintf("  address    %s", a);
+		ip_text(net_mask(), a, sizeof(a));
+		kprintf("  mask %s\n", a);
+		ip_text(net_gateway(), a, sizeof(a));
+		kprintf("  gateway    %s\n", a);
+		ip_text(net_dns(), a, sizeof(a));
+		kprintf("  names      %s\n", a);
+		kprintf("  lease      %u minutes left\n", net_lease() / 60);
+	}
+	kprintf("  received   %u packets, %u KiB\n", net_rx_packets(),
+		net_rx_bytes() / 1024);
+	kprintf("  sent       %u packets, %u KiB\n", net_tx_packets(),
+		net_tx_bytes() / 1024);
+}
+
+static void cmd_ping(int argc, char **argv)
+{
+	char a[20];
+	u32 ip, end;
+	int i, r, got = 0;
+
+	if (argc < 2) {
+		kprintf("usage: ping <name or address>\n");
+		return;
+	}
+	if (!need_net("ping"))
+		return;
+	while (!(r = dns_lookup(argv[1], &ip))) {
+		net_poll();
+		if (gave_up())
+			return;
+		hlt();
+	}
+	if (r < 0) {
+		kprintf("ping: nobody is called %s\n", argv[1]);
+		return;
+	}
+	ip_text(ip, a, sizeof(a));
+	for (i = 1; i <= 4; i++) {
+		u32 ms = 0;
+		u16 seq;
+		u8 ttl = 0;
+
+		ping_send(ip, (u16)i);
+		end = timer_ms() + 1000;
+		while (!(r = ping_reply(&seq, &ms, &ttl)) &&
+		       (s32)(timer_ms() - end) < 0) {
+			if (gave_up())
+				return;
+			hlt();
+			net_poll();
+		}
+		if (r) {
+			got++;
+			kprintf("  %s answered in %u ms, ttl %u\n", a, ms,
+				ttl);
+		} else {
+			kprintf("  %s: no answer\n", a);
+		}
+		while (i < 4 && r && (s32)(timer_ms() - end) < -500) {
+			hlt();
+			net_poll();
+		}
+	}
+	kprintf("  %d of 4 came back\n", got);
+}
+
+#define FETCH_MAX (1024u * 1024)
+
+/* Get a URL into memory. Returns the bytes, which the caller frees. */
+static u8 *fetch(const char *url, struct http **out)
+{
+	struct http *h = kmalloc(sizeof(*h));
+	u8 *body = kmalloc(FETCH_MAX);
+	int step = -1;
+
+	if (!h || !body) {
+		kprintf("fetch: out of memory\n");
+		goto bad;
+	}
+	http_start(h, url, NULL, body, FETCH_MAX);
+	while (http_poll(h) == HTTP_BUSY) {
+		if (h->step != step) {
+			step = h->step;
+			kprintf("  %s %s\n", http_doing(h), h->u.host);
+		}
+		if (gave_up()) {
+			kprintf("^C\n");
+			http_stop(h);
+			goto bad;
+		}
+		hlt();
+		net_poll();
+	}
+	if (h->state == HTTP_DONE) {
+		*out = h;
+		return body;
+	}
+	kprintf("fetch: %s\n", h->error);
+bad:
+	kfree(h);
+	kfree(body);
+	return NULL;
+}
+
+static void cmd_fetch(int argc, char **argv)
+{
+	struct http *h;
+	const char *name;
+	u8 *b;
+	u32 i, ms = timer_ms();
+
+	if (argc < 2) {
+		kprintf("usage: fetch <url> [file]\n");
+		return;
+	}
+	b = fetch(argv[1], &h);
+	if (!b)
+		return;
+	ms = timer_ms() - ms;
+	kprintf("  %d, %s, %u bytes in %u ms, %s%s\n", h->status,
+		h->type[0] ? h->type : "no type given", h->len, ms,
+		h->secure ? "secure" : "not encrypted",
+		h->cut ? ", CUT SHORT" : "");
+	name = argc > 2 ? argv[2] : NULL;
+	if (name) {
+		if (fs_write(name, (char *)b, h->len) < 0)
+			kprintf("fetch: no room for %s\n", name);
+		else
+			kprintf("  saved as %s\n", name);
+	} else {
+		for (i = 0; i < h->len && i < 2000; i++)
+			console_putc((char)((b[i] >= ' ' && b[i] < 127) ||
+					    b[i] == '\n' || b[i] == '\t' ?
+					    b[i] : b[i] == '\r' ? ' ' : '.'));
+		if (h->len > 2000)
+			kprintf("\n  (the first 2000 bytes; "
+				"fetch <url> <file> keeps all of it)");
+		kprintf("\n");
+	}
+	kfree(b);
+	kfree(h);
+}
+
+/* Install a package from a file or an address. One with a program in it
+ * is only described, until it is asked for a second time with "yes". */
+static void pkg_from(const char *what, int yes)
+{
+	struct http *h = NULL;
+	struct opk *o = kmalloc(sizeof(*o));
+	u8 *d = NULL;
+	u32 n = 0;
+	const char *bad;
+	char why[128];
+	int i;
+
+	if (!o)
+		return;
+	if (strstr_ci(what, "://")) {
+		d = fetch(what, &h);
+		if (!d)
+			goto out;
+		n = h->len;
+		if (h->status != 200 || h->cut) {
+			kprintf("pkg: the site answered %d%s\n", h->status,
+				h->cut ? ", and not all of it came" : "");
+			goto out;
+		}
+	} else {
+		struct fs_file *f = fs_find(what);
+
+		if (!f) {
+			kprintf("pkg: no file called %s\n", what);
+			goto out;
+		}
+		d = kmalloc(f->size);
+		if (!d)
+			goto out;
+		n = f->size;
+		memcpy(d, f->data, n);
+	}
+	bad = opk_read(d, n, o);
+	if (bad) {
+		kprintf("pkg: %s\n", bad);
+		goto out;
+	}
+	kprintf("  %s %s: %s\n", o->name, o->version, o->summary);
+	for (i = 0; i < o->nfiles; i++)
+		kprintf("  file     %s, %u bytes\n", o->files[i].name,
+			o->files[i].n);
+	kprintf("  sha-256  ");
+	for (i = 0; i < 32; i++)
+		kprintf("%02x", o->sha[i]);
+	kprintf("\n");
+	if (o->prog && !yes) {
+		kprintf("  It contains a program. Programs have full control of "
+			"this computer,\n  and nobody has checked this one. If "
+			"you trust where it came from:\n    pkg install %s "
+			"yes\n", what);
+		goto out;
+	}
+	if (pkg_add(d, n, why, sizeof(why)) == PKG_OK)
+		kprintf("installed %s\n", o->name);
+	else
+		kprintf("pkg: %s\n", why);
+out:
+	kfree(o);
+	kfree(d);
+	kfree(h);
+}
+
 static void cmd_pkg(int argc, char **argv)
 {
 	int i, n = pkg_count();
@@ -454,7 +707,7 @@ static void cmd_pkg(int argc, char **argv)
 	}
 
 	if (strcmp(argv[1], "info") == 0) {
-		const char *lst[3];
+		const char *lst[8];
 		int ln, k;
 
 		if (argc < 3) {
@@ -498,7 +751,11 @@ static void cmd_pkg(int argc, char **argv)
 		int r;
 
 		if (argc < 3) {
-			kprintf("usage: pkg install <name>\n");
+			kprintf("usage: pkg install <name, file.opk or url>\n");
+			return;
+		}
+		if (strstr_ci(argv[2], "://") || strstr_ci(argv[2], ".opk")) {
+			pkg_from(argv[2], argc > 3 && !strcmp(argv[3], "yes"));
 			return;
 		}
 		r = pkg_install(argv[2], kprintf);
@@ -1219,6 +1476,7 @@ static const struct cmd cmds[] = {
 	{ "doom",    "run Doom; `doom info` just reports",    cmd_doom    },
 	{ "echo",    "print the arguments",                   cmd_echo    },
 	{ "fb",      "the framebuffer and where it came from", cmd_fb     },
+	{ "fetch",   "get a page or a file: fetch <url> [file]", cmd_fetch },
 	{ "format",  "lay the volume down afresh",            cmd_format  },
 	{ "halt",    "save, then stop the machine",           cmd_halt    },
 	{ "help",    "list these commands",                   cmd_help    },
@@ -1229,6 +1487,8 @@ static const struct cmd cmds[] = {
 	{ "lspci",   "list the devices on the PCI bus",       cmd_lspci   },
 	{ "mem",     "physical and heap memory usage",        cmd_mem     },
 	{ "meminfo", "raw BIOS E820 memory map",              cmd_meminfo },
+	{ "net",     "the network card, and our address",    cmd_net     },
+	{ "ping",    "see if a machine answers",             cmd_ping    },
 	{ "pkg",     "package manager: list/install/remove",  cmd_pkg     },
 	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },
 	{ "reboot",  "save, then restart the machine",        cmd_reboot  },

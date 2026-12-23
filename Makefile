@@ -51,7 +51,17 @@ VOL_LBA     := 69632
 WAD         ?= doom/DOOM1.WAD
 WAD_LBA     := 104448
 
-CFLAGS := -m32 -std=gnu11 -O2 \
+# The kernel has to fit between sector 32 and sector 2047, a little under a
+# megabyte, and Doom takes a good third of that. So most of it is built to be
+# small, and only what does the heavy lifting -- pixels, memory, ciphers,
+# and in Doom the renderer -- to be fast.
+FAST      := fb fbcon wall gui mem string crypto
+FAST_DOOM := r_bsp r_data r_draw r_main r_plane r_segs r_things v_video \
+             i_video m_fixed tables doomgeneric_orvix orvix_libc
+OPT       := -Os
+$(FAST:%=$(BUILD)/%.o) $(FAST_DOOM:%=$(BUILD)/doom/%.o): OPT := -O2
+
+CFLAGS := -m32 -std=gnu11 \
           -ffreestanding -nostdlib -fno-builtin \
           -fno-pie -fno-pic -fno-stack-protector -fno-strict-aliasing \
           -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -67,7 +77,7 @@ ASFLAGS := -m32 -c -nostdlib -ffreestanding -Wa,--fatal-warnings
 # which are the small freestanding libc in doom/include; and warnings
 # turned down, because thirty-year-old source warns constantly and none
 # of it is ours to fix. The kernel's own sources keep -Wall -Wextra.
-DOOM_CFLAGS := -m32 -std=gnu11 -O2 \
+DOOM_CFLAGS := -m32 -std=gnu11 \
                -ffreestanding -nostdlib -fno-builtin \
                -fno-pie -fno-pic -fno-stack-protector -fno-strict-aliasing \
                -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -113,7 +123,10 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/ata.c kernel/vol.c kernel/speaker.c \
         kernel/apps3.c kernel/apps4.c kernel/pci.c kernel/xhci.c \
         kernel/wadsrc.c kernel/doomapp.c kernel/usbhid.c kernel/ehci.c \
-        kernel/splash.c kernel/romfont.c
+        kernel/splash.c kernel/romfont.c \
+        kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
+        kernel/roots.c kernel/tls.c kernel/http.c \
+        kernel/html.c kernel/browser.c kernel/opk.c
 KASM := kernel/entry.S kernel/isr.S
 
 # The UEFI loader is a 64-bit PE32+ application, so it is built with its
@@ -158,7 +171,14 @@ $(BUILD):
 # That failure does not look like a build problem from the outside: it
 # looks like the window manager painting the wrong colours.
 $(BUILD)/%.o: kernel/%.c Makefile | $(BUILD)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(OPT) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# The certificate authorities Orvix trusts. tools/net-test.py builds with
+# one of its own added, so that it can be every kind of website.
+ROOTS ?= kernel/roots.c
+
+$(BUILD)/roots.o: $(ROOTS) kernel/net.h Makefile | $(BUILD)
+	$(CC) $(OPT) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: kernel/%.S Makefile | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@
@@ -168,10 +188,10 @@ $(BUILD)/doom:
 	@mkdir -p $(BUILD)/doom
 
 $(BUILD)/doom/%.o: doom/engine/%.c Makefile | $(BUILD)/doom
-	$(CC) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(OPT) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/doom/%.o: doom/%.c Makefile | $(BUILD)/doom
-	$(CC) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(OPT) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/doom/%.o: doom/%.S Makefile | $(BUILD)/doom
 	$(CC) $(ASFLAGS) $< -o $@

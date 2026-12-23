@@ -111,6 +111,7 @@ struct window {
 	void (*click)(struct window *w, int x, int y, int down, int dbl);
 	void (*motion)(struct window *w, int x, int y);
 	void (*wheel)(struct window *w, int notches);
+	void (*hover)(struct window *w, int x, int y);	/* no button down */
 	void (*key)(struct window *w, int key);
 	void (*closed)(struct window *w);
 	/* Asked before the user closes the window or the machine goes
@@ -122,6 +123,7 @@ struct window {
 	 * and repaints, so nothing has to busy-wait or block the desktop. */
 	void (*tick)(struct window *w);
 	u32   tick_ms, tick_at;
+	int   background;		/* tick even when minimised */
 	void *data;
 };
 
@@ -189,6 +191,15 @@ void app_sheet(void);
 void app_snake(void);
 void app_tones(void);
 void app_doom(void);
+void app_browser(const char *url);
+void app_open_file(const char *name);	/* with whatever suits it */
+void app_install(const void *opk, u32 n, const char *from);
+
+/* Applications that came in packages, by number */
+struct window *app_window(int app);
+void rail_add(int app, const char *name, int group);
+void rail_drop(int app);
+const char *pkg_app_title(int app);
 int  doom_app_open(void);
 int  doom_app_fps(void);
 

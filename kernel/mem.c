@@ -223,6 +223,12 @@ void pfree(void *p)
 	frame_clear((u32)p / PAGE_SIZE);
 }
 
+void pfree_contig(void *p, u32 frames)
+{
+	while (frames--)
+		pfree((u8 *)p + frames * PAGE_SIZE);
+}
+
 u32 mem_total_kb(void) { return total_ram_kb; }
 u32 mem_limit(void)    { return ram_limit; }
 u32 mem_used_kb(void)  { return used_frames * (PAGE_SIZE / 1024); }

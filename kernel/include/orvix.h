@@ -283,6 +283,7 @@ u32    mem_limit(void);		/* one past the highest usable byte */
 u32    heap_used(void);
 u32    heap_total(void);
 void   mem_dump_map(void);
+void   pfree_contig(void *p, u32 frames);
 void  *palloc_contig(u32 frames);	/* contiguous physical run */
 
 /* ------------------------------------------------------------------ *
@@ -295,6 +296,8 @@ void        cpu_print_features(void);
 int         cpu_has_pse(void);
 int         cpu_has_pat(void);
 int         cpu_has_msr(void);
+int         cpu_has_tsc(void);
+int         cpu_has_rdrand(void);
 int         cpu_has_fpu(void);	/* x87; Doom will not run without it */
 int         cpu_fpu_init(void);	/* clear CR0.EM, FNINIT; 0 if absent */
 __attribute__((noreturn)) void cpu_reboot(void);
@@ -561,7 +564,8 @@ enum {
 	PKG_EDEPTH,
 	PKG_ENOSPC,
 	PKG_EREQUIRED,
-	PKG_ESSENTIAL
+	PKG_ESSENTIAL,
+	PKG_EBAD
 };
 
 void        pkg_init(void);

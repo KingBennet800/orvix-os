@@ -8,6 +8,7 @@
  * on and off, and it is useful to read the two halves together.
  */
 #include "gui.h"
+#include "opk.h"
 
 
 /* ================================================================== *
@@ -81,6 +82,9 @@ static void pm_draw(struct window *w)
 	int right = w->x + w->w - PM_PAD - SCROLLBAR_W;
 	char buf[128];
 
+	/* Packages come and go behind this window's back too. */
+	if (st->sel >= n)
+		st->sel = n - 1;
 	if (st->top > pm_max_top(w))
 		st->top = pm_max_top(w);
 
@@ -181,17 +185,34 @@ static void pm_do_install(struct pm_state *st)
 static void pm_do_remove(struct pm_state *st)
 {
 	const char *blocker = NULL;
+	char name[24];
 	int r;
 
 	if (st->sel < 0)
 		return;
-	r = pkg_remove(pkg_name(st->sel), &blocker);
-	if (r == PKG_OK)
-		pm_say(st, "Removed %s", pkg_name(st->sel));
-	else if (r == PKG_EREQUIRED && blocker)
-		pm_say(st, "%s is needed by %s", pkg_name(st->sel), blocker);
+	strzcpy(name, pkg_name(st->sel), sizeof(name));
+	r = pkg_remove(name, &blocker);
+	if (r == PKG_OK) {
+		/* One that was added is gone from the list altogether. */
+		if (st->sel >= pkg_count())
+			st->sel = pkg_count() - 1;
+		pm_say(st, "Removed %s", name);
+	} else if (r == PKG_EREQUIRED && blocker)
+		pm_say(st, "%s is needed by %s", name, blocker);
 	else
-		pm_say(st, "%s: %s", pkg_name(st->sel), pkg_strerror(r));
+		pm_say(st, "%s: %s", name, pkg_strerror(r));
+}
+
+/* Twice on a package: install it, or, if there is something to open, open
+ * it. Never remove one that would have to be found again. */
+static void pm_do_twice(struct pm_state *st)
+{
+	if (!pkg_is_installed(st->sel))
+		pm_do_install(st);
+	else if (!pkg_is_added(st->sel))
+		pm_do_remove(st);
+	else if (!pkg_launch(pkg_name(st->sel)))
+		pm_say(st, "Installed. It has no program to open");
 }
 
 static void pm_click(struct window *w, int mx, int my, int down, int dbl)
@@ -226,12 +247,8 @@ static void pm_click(struct window *w, int mx, int my, int down, int dbl)
 
 		if (idx < pkg_count()) {
 			st->sel = idx;
-			if (dbl) {
-				if (pkg_is_installed(idx))
-					pm_do_remove(st);
-				else
-					pm_do_install(st);
-			}
+			if (dbl)
+				pm_do_twice(st);
 		}
 	}
 	gui_invalidate();
@@ -252,10 +269,7 @@ static void pm_key(struct window *w, int key)
 			st->sel++;
 		break;
 	case '\n':
-		if (pkg_is_installed(st->sel))
-			pm_do_remove(st);
-		else
-			pm_do_install(st);
+		pm_do_twice(st);
 		break;
 	default:
 		return;
@@ -292,7 +306,7 @@ void app_packages(void)
 		return;
 	}
 	st->sel = 0;
-	pm_say(st, "or double-click one in the list");
+	pm_say(st, ".opk files install from Files or the web");
 	w->min_w = 480;
 	w->min_h = PM_TOP + PM_ROW * 3 + PM_INFO + PM_FOOT;
 	w->data = st;

@@ -772,7 +772,7 @@ static void files_click(struct window *w, int x, int y, int down, int dbl)
 		struct fs_file *f = fs_at(idx);
 
 		if (f)
-			app_viewer(f->name);
+			app_open_file(f->name);
 	}
 	gui_invalidate();
 }
@@ -796,7 +796,7 @@ static void files_key(struct window *w, int key)
 			struct fs_file *f = fs_at(st->sel);
 
 			if (f)
-				app_viewer(f->name);
+				app_open_file(f->name);
 		}
 		return;
 	default:
@@ -818,6 +818,23 @@ static void files_wheel(struct window *w, int notches)
 	st->top -= notches * cfg(S_WHEEL);
 	fl_clamp(w, st);
 	gui_invalidate();
+}
+
+/* Whatever shows this kind of file best. */
+void app_open_file(const char *name)
+{
+	int n = (int)strlen(name);
+	char url[FS_NAME_MAX + 8];
+	struct fs_file *f = fs_find(name);
+
+	if (f && n > 4 && !strcasecmp(name + n - 4, ".opk")) {
+		app_install(f->data, f->size, "this volume");
+	} else if (f && n > 5 && !strcasecmp(name + n - 5, ".html")) {
+		snprintf(url, sizeof(url), "file:%s", name);
+		app_browser(url);
+	} else {
+		app_viewer(name);
+	}
 }
 
 void app_files(void)

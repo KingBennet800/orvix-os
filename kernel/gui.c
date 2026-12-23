@@ -16,6 +16,8 @@
  * that rectangle.
  */
 #include "gui.h"
+#include "net.h"
+#include "opk.h"
 
 /* ------------------------------------------------------------------ *
  * Pointer
@@ -751,12 +753,13 @@ void apps_unregister(int a)
 
 int apps_available(int a)
 {
-	return (a > APP_NONE && a < APP_COUNT) && app_on[a];
+	return a >= APP_COUNT || (a > APP_NONE && app_on[a]);
 }
 
 const char *apps_title(int a)
 {
-	return (a > APP_NONE && a < APP_COUNT) ? app_names[a] : "";
+	return a >= APP_COUNT ? pkg_app_title(a) :
+	       a > APP_NONE ? app_names[a] : "";
 }
 
 void apps_launch(int a)
@@ -772,7 +775,10 @@ void apps_launch(int a)
 	case APP_SHEET:   app_sheet();       break;
 	case APP_CALENDAR: app_calendar();   break;
 	case APP_DOOM:    app_doom();        break;
-	default: break;
+	default:
+		if (a >= APP_COUNT)
+			pkg_run_app(a);
+		break;
 	}
 }
 
@@ -808,14 +814,17 @@ static void lx_sheet(void) { app_sheet(); }
 static void lx_snake(void) { app_snake(); }
 static void lx_tones(void) { app_tones(); }
 static void lx_doom(void)  { app_doom(); }
+static void lx_web(void)   { app_browser(NULL); }
 
 /* `match` is the title of the panel the launcher owns. The label and the
  * panel title are not always the same word, and matching on the label
  * silently opened a second copy every time. */
-static struct launcher rail[] = {
+#define RAIL_MAX 32
+static struct launcher rail[RAIL_MAX] = {
 	/* what you work in */
 	{ "Terminal",   "Terminal",            APP_NONE,    lx_term,   0, 0, 0 },
 	{ "Files",      "Files",               APP_NONE,    lx_files,  1, 0, 0 },
+	{ "Browser",    "Browser",             APP_NONE,    lx_web,   18, 0, 0 },
 	{ "Notepad",    NULL,                  APP_NOTEPAD, lx_note,   4, 0, 0 },
 	{ "Calculator", "Calculator",          APP_NONE,    lx_calc,   3, 0, 0 },
 	{ "Sheet",      NULL,                  APP_SHEET,   lx_sheet,  9, 0, 0 },
@@ -835,7 +844,47 @@ static struct launcher rail[] = {
 	{ "Settings",   "Settings",            APP_NONE,    lx_set,   16, 2, 0 },
 	{ "About",      "About This Computer", APP_NONE,    lx_about, 15, 2, 0 },
 };
-#define NRAIL ((int)(sizeof(rail) / sizeof(rail[0])))
+static int nrail;
+#define NRAIL nrail
+
+static void rail_count(void)
+{
+	while (!nrail || (nrail < RAIL_MAX && rail[nrail].name))
+		nrail++;
+}
+
+/* Programs from packages join the end of their group and leave again. */
+void rail_add(int app, const char *name, int group)
+{
+	int i, at;
+
+	rail_count();
+	if (nrail >= RAIL_MAX)
+		return;
+	for (at = 0; at < nrail && rail[at].group <= group; at++)
+		;
+	for (i = nrail++; i > at; i--)
+		rail[i] = rail[i - 1];
+	memset(&rail[at], 0, sizeof(rail[at]));
+	rail[at].name = name;
+	rail[at].app = app;
+	rail[at].group = group;
+	gui_invalidate();
+}
+
+void rail_drop(int app)
+{
+	int i, k;
+
+	for (i = 0; i < nrail; i++)
+		if (rail[i].app == app) {
+			for (k = i; k < nrail - 1; k++)
+				rail[k] = rail[k + 1];
+			memset(&rail[--nrail], 0, sizeof(rail[0]));
+			break;
+		}
+	gui_invalidate();
+}
 
 /* Tile height is computed, not fixed: every installed application has to
  * reach the rail without it scrolling or running off the bottom, so the
@@ -852,18 +901,23 @@ static int rail_visible(int i)
 	return rail[i].app == APP_NONE || apps_available(rail[i].app);
 }
 
+struct window *app_window(int app)
+{
+	int k;
+
+	for (k = wcount - 1; k >= 0; k--)
+		if (zorder[k]->app == app)
+			return zorder[k];
+	return NULL;
+}
+
 /* The front window belonging to a tile. Notepad and Sheet name theirs
  * after the file, so those are found by which application opened them. */
 static struct window *rail_window(int i)
 {
-	int k;
-
 	if (rail[i].match)
 		return win_named(rail[i].match);
-	for (k = wcount - 1; k >= 0; k--)
-		if (zorder[k]->app == rail[i].app)
-			return zorder[k];
-	return NULL;
+	return app_window(rail[i].app);
 }
 
 /* Put the display scale the settings ask for into effect.
@@ -1112,6 +1166,11 @@ static void rail_mark(int i, int cx, int cy, u32 ink)
 		fb_line(cx + 5, cy, cx + 9, cy, 2, ink, 255);
 		fb_fill(cx - 1, cy - 1, 2, 2, ink);
 		break;
+	case 18:				/* Browser: a globe */
+		fb_round_frame_aa(cx - 8, cy - 8, 17, 17, 8, ink, 255, 2);
+		fb_round_frame_aa(cx - 4, cy - 8, 9, 17, 4, ink, 255, 1);
+		fb_line(cx - 7, cy, cx + 7, cy, 1, ink, 255);
+		break;
 	default:				/* Settings: sliders */
 		fb_line(cx - 8, cy - 5, cx + 8, cy - 5, 2, ink, 255);
 		fb_line(cx - 8, cy + 3, cx + 8, cy + 3, 2, ink, 255);
@@ -1175,9 +1234,15 @@ static void draw_rail(void)
 			fb_circle(RAIL_LEFT ? rx + 6 : rx + rw - 6,
 				  rail[i].y + RAIL_TILE / 2, 2, C_ACCENT, 255);
 
-		rail_mark(rail[i].mark, rx + rw / 2,
-			  rail[i].y + RAIL_TILE / 2,
-			  is_focus ? C_WHITE : (hot || p ? lit : rest));
+		{
+			u32 ink = is_focus ? C_WHITE : hot || p ? lit : rest;
+			int mx = rx + rw / 2, my = rail[i].y + RAIL_TILE / 2;
+
+			if (rail[i].app >= APP_COUNT)
+				pkg_app_icon(rail[i].app, mx, my, ink);
+			else
+				rail_mark(rail[i].mark, mx, my, ink);
+		}
 
 		if (hot) {			/* name, out over the desktop */
 			int tw = fb_text_wf(rail[i].name, FONT_UI);
@@ -1251,6 +1316,10 @@ static void rail_activate(int r)
 
 	if (r < 0 || r >= NRAIL || !rail_visible(r))
 		return;
+	if (rail[r].app >= APP_COUNT) {
+		apps_launch(rail[r].app);	/* there is only ever one */
+		return;
+	}
 	p = rail[r].match ? win_named(rail[r].match) : NULL;
 
 	if (p && (p->minimised || p != win_front()))
@@ -2194,8 +2263,13 @@ static void handle_motion(int mx, int my)
 {
 	update_hover(mx, my);
 
-	if (drag_mode == DRAG_NONE || !drag_win)
+	if (drag_mode == DRAG_NONE || !drag_win) {
+		struct window *w = win_front();
+
+		if (w && w->hover)
+			w->hover(w, mx - w->x, my - w->y);
 		return;
+	}
 
 	gui_damage_win(drag_win);		/* where it was */
 
@@ -2322,6 +2396,7 @@ void gui_run(void)
 	int usb_checked = 0;
 
 	running = 1;
+	rail_count();
 	rail_layout();
 
 	/* Start the mark before anything else the desktop does, so that
@@ -2340,6 +2415,7 @@ void gui_run(void)
 		/* USB input is polled, not interrupt-driven, so this is
 		 * where a USB keyboard or mouse actually gets read. */
 		usb_poll();
+		net_poll();
 
 		while ((key = kbd_poll()) != 0) {
 			struct window *w = win_front();
@@ -2407,7 +2483,7 @@ void gui_run(void)
 
 				if (!w->used || !w->tick || !w->tick_ms)
 					continue;
-				if (w->minimised)
+				if (w->minimised && !w->background)
 					continue;
 				if ((s32)(now - w->tick_at) < 0)
 					continue;
