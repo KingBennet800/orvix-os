@@ -6,7 +6,8 @@ glyphs are rendered here at build time and compiled into the kernel as
 8-bit coverage maps. Drawing a glyph is then just an alpha blend per pixel,
 which is what makes the UI text look anti-aliased instead of 1-bit blocky.
 
-Only printable ASCII is generated; that is all the UI uses.
+Only printable ASCII is generated; that is all the UI uses. The display
+face has less than that: see ONLY.
 
 Fonts embedded (both SIL Open Font License 1.1):
   Cantarell        - Dave Crossland and the Cantarell authors
@@ -44,7 +45,12 @@ FACES = [
     ("ui_bold", "Cantarell-Bold.otf",        15),
     ("title",   "Cantarell-Bold.otf",        21),
     ("mono",    "JetBrainsMono-Regular.ttf", 14),
+    ("display", "Cantarell-Light.otf",       44),
 ]
+
+# The big face is for clocks and the calculator. At this size the whole
+# alphabet would be a tenth of the kernel, so it only has what they need.
+ONLY = {"display": "0123456789:.- "}
 
 
 def find(name):
@@ -59,7 +65,7 @@ def find(name):
                      "  or set ORVIX_FONT_DIR to a directory holding it")
 
 
-def build(name, path, size):
+def build(name, path, size, only=None):
     font = ImageFont.truetype(path, size)
     ascent, descent = font.getmetrics()
     blob = bytearray()
@@ -67,6 +73,9 @@ def build(name, path, size):
 
     for code in range(FIRST, LAST + 1):
         ch = chr(code)
+        if only and ch not in only:
+            meta.append((0, 0, 0, 0, 0, 0))
+            continue
         advance = round(font.getlength(ch))
         mask = font.getmask(ch, mode="L")
         w, h = mask.size
@@ -124,7 +133,7 @@ def emit(fonts, out):
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: tools/mkfont.py kernel/fonts.c")
-    fonts = [build(n + suffix, find(p), size * k)
+    fonts = [build(n + suffix, find(p), size * k, ONLY.get(n))
              for (suffix, k) in SCALES for (n, p, size) in FACES]
     with open(sys.argv[1], "w") as out:
         emit(fonts, out)

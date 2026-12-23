@@ -705,8 +705,9 @@ static void cmd_df(int argc, char **argv)
 		vol_used_kb(), vol_blocks_used(),
 		vol_blocks() ? vol_blocks_used() * 100 / vol_blocks() : 0);
 	kprintf("  files      %d of %d slots\n", fs_count(), vol_max_files());
-	kprintf("  state      %s, %u syncs over %u mounts\n",
-		vol_status(), vol_syncs(), vol_mounts());
+	kprintf("  state      %s, %u syncs over %u mount%s\n",
+		vol_status(), vol_syncs(), vol_mounts(),
+		vol_mounts() == 1 ? "" : "s");
 	if (vol_stamp()) {
 		vol_unpack(vol_stamp(), &y, &mo, &d, &h, &mi);
 		kprintf("  last sync  %04d-%02d-%02d %02d:%02d\n",

@@ -26,6 +26,7 @@ struct setting {
 static const char *const ch_theme[]   = { "Paper", "Ink", "Slate", "Mono" };
 static const char *const ch_accent[]  = { "Vermilion", "Indigo", "Moss",
 					  "Amber", "Plum", "Teal" };
+static const char *const ch_wall[]    = { "Folds", "Plain" };
 static const char *const ch_density[] = { "Comfortable", "Compact" };
 static const char *const ch_side[]    = { "Left", "Right" };
 static const char *const ch_width[]   = { "Small", "Medium", "Large" };
@@ -49,21 +50,24 @@ static struct setting tbl[S_COUNT] = {
 	[S_ACCENT] = ENUMV("look.accent", "Accent",
 			   "Selection, focus rule and primary buttons",
 			   SC_LOOK, 0, ch_accent),
+	[S_WALL] = ENUMV("look.wallpaper", "Wallpaper",
+			 "Lit in the accent colour",
+			 SC_LOOK, 0, ch_wall),
 	[S_SCALE] = ENUMV("look.scale", "Display scale",
 			  "Size of text and controls",
 			  SC_LOOK, 0, ch_scale),
 	[S_RADIUS] = INTV("look.radius", "Corner radius",
 			  "Rounding on panels and controls",
-			  SC_LOOK, 6, 0, 14),
+			  SC_LOOK, 10, 0, 14),
 	[S_RULERS] = BOOL("look.desktopgrid", "Desktop grid",
 			  "Faint dots across the desktop",
-			  SC_LOOK, 1),
+			  SC_LOOK, 0),
 	[S_FOCUS_RULE] = BOOL("look.focusrule", "Focus rule",
 			      "Accent bar across the focused window",
 			      SC_LOOK, 1),
 	[S_SHADOWS] = BOOL("look.shadows", "Window shadows",
 			   "Soft shadow behind every window",
-			   SC_LOOK, 0),
+			   SC_LOOK, 1),
 
 	[S_GAP] = INTV("layout.margin", "Screen margin",
 		       "Gap a maximised window leaves at the edges",
@@ -216,6 +220,7 @@ static void theme_apply(void)
 	theme[TH_FILL]      = accents[a][1];
 	theme[TH_FILL_D]    = accents[a][2];
 	theme[TH_ACCENT_T]  = accents[a][tbl[S_THEME].value == THEME_INK ? 4 : 3];
+	theme[TH_ACCENT_D]  = accents[a][4];
 	theme[TH_OK]        = 0x2f8f6f;
 	theme[TH_WARN]      = 0xd99a2b;
 }
@@ -403,7 +408,7 @@ static int cfg_read_file(void)
 {
 	struct fs_file *f = fs_find("settings.conf");
 	const char *p, *end;
-	int applied = 0;
+	int applied = 0, seen_wall = 0;
 
 	if (!f || !f->size)
 		return 0;
@@ -450,7 +455,22 @@ static int cfg_read_file(void)
 		if (parsed < 0)
 			continue;
 		tbl[id].value = (s16)parsed;
+		if (id == S_WALL)
+			seen_wall = 1;
 		applied++;
+	}
+
+	/* The file holds every setting, chosen or not, so one written
+	 * before there was a wallpaper would hold the desktop to the old
+	 * look for good. Where it still says what the old defaults said,
+	 * take that as no choice having been made. */
+	if (applied && !seen_wall) {
+		if (tbl[S_RADIUS].value == 6)
+			tbl[S_RADIUS].value = tbl[S_RADIUS].def;
+		if (tbl[S_RULERS].value == 1)
+			tbl[S_RULERS].value = tbl[S_RULERS].def;
+		if (tbl[S_SHADOWS].value == 0)
+			tbl[S_SHADOWS].value = tbl[S_SHADOWS].def;
 	}
 	return applied;
 }

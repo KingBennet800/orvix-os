@@ -17,8 +17,9 @@
  * ================================================================== */
 #define CAL_FILE "calendar.txt"
 #define CAL_NOTE 60
-#define CAL_HEAD 92
-#define CAL_FOOT 76
+#define CAL_HEAD 96
+#define CAL_FOOT 84
+#define CAL_DOT  30			/* the disc behind a day */
 
 struct calendar {
 	int  year, month;		/* month is 1-12 */
@@ -216,19 +217,20 @@ static void cal_draw(struct window *w)
 	snprintf(buf, sizeof(buf), "%s", cal_months[c->month - 1]);
 	fb_text_f(w->x + 16, w->y + 14, buf, FONT_TITLE, C_TEXT);
 	snprintf(buf, sizeof(buf), "%d", c->year);
-	fb_text_f(w->x + 20 + fb_text_wf(cal_months[c->month - 1], FONT_TITLE),
-		  w->y + 18, buf, FONT_UI, C_TEXT_3);
+	fb_text_f(w->x + 23 + fb_text_wf(cal_months[c->month - 1], FONT_TITLE),
+		  w->y + 19, buf, FONT_UI, C_TEXT_3);
 
-	ui_button(w->x + w->w - 158, w->y + 14, 34, 28, "<", 0, 1, BTN_NORMAL);
-	ui_button(w->x + w->w - 120, w->y + 14, 34, 28, ">", 0, 1, BTN_NORMAL);
+	ui_arrow(w->x + w->w - 158, w->y + 14, 34, 28, -1);
+	ui_arrow(w->x + w->w - 120, w->y + 14, 34, 28, 1);
 	ui_button(w->x + w->w - 78, w->y + 14, 66, 28, "Today", 0, 1,
 		  BTN_NORMAL);
 
 	/* ---- weekday rule ---- */
 	for (i = 0; i < 7; i++)
-		ui_eyebrow(ox + i * cw + 4, w->y + CAL_HEAD - 22,
-			   cal_days[i], i > 4 ? C_TEXT_3 : C_TEXT_2);
-	ui_hairline(ox, w->y + CAL_HEAD - 6, cw * 7);
+		ui_text(ox + i * cw + (cw - fb_text_wf(cal_days[i], FONT_UI))
+				/ 2, w->y + CAL_HEAD - 34, cal_days[i],
+			FONT_UI, C_TEXT_3);
+	ui_hairline(ox + 4, w->y + CAL_HEAD - 9, cw * 7 - 8);
 
 	/* ---- the month ---- */
 	first = cal_dow(c->year, c->month, 1);
@@ -240,44 +242,44 @@ static void cal_draw(struct window *w)
 		int cy  = oy + (idx / 7) * chh;
 		int today = (c->year == now.year && c->month == now.month &&
 			     d == now.day);
-		u32 ink = C_TEXT;
+		int mx = cx + cw / 2, my = cy + CAL_DOT / 2;
+		u32 ink = idx % 7 > 4 ? C_TEXT_3 : C_TEXT;
 
 		if (cy + chh > w->y + w->h - CAL_FOOT)
 			break;
 
 		if (d == c->sel) {
-			fb_round_rect_aa(cx + 2, cy + 2, cw - 4, chh - 4,
-					 WIN_RADIUS / 2, C_FILL, 255);
+			fb_circle(mx, my, CAL_DOT / 2, C_FILL, 255);
 			ink = C_WHITE;
 		} else if (today) {
-			fb_round_frame_aa(cx + 2, cy + 2, cw - 4, chh - 4,
-					  WIN_RADIUS / 2, C_ACCENT, 255, 2);
+			fb_round_frame_aa(mx - CAL_DOT / 2, my - CAL_DOT / 2,
+					  CAL_DOT, CAL_DOT, CAL_DOT / 2,
+					  C_ACCENT, 255, 2);
 		}
 
 		snprintf(buf, sizeof(buf), "%d", d);
-		fb_text_f(cx + 8, cy + 6, buf,
-			  today ? FONT_UI_BOLD : FONT_UI, ink);
+		i = today || d == c->sel ? FONT_UI_BOLD : FONT_UI;
+		fb_text_f(mx - fb_text_wf(buf, i) / 2,
+			  my - fb_font_line(i) / 2, buf, i, ink);
 
+		/* The start of the note if the cell can carry it, or a dot
+		 * to say that there is one. */
 		if (cal_has_note(c->year, c->month, d)) {
 			char note[CAL_NOTE];
 
-			/* A dot for the day, and the note itself if the cell
-			 * is wide enough to carry it. */
-			fb_circle(cx + cw - 10, cy + 10, 3,
-				  d == c->sel ? C_WHITE : C_ACCENT, 255);
 			cal_note_get(c->year, c->month, d, note, sizeof(note));
-			if (cw > 92 && chh > 42) {
-				fb_clip_set(cx + 6, cy + 24, cw - 14, chh - 28);
-				fb_text_f(cx + 8, cy + 24, note, FONT_UI,
-					  d == c->sel ? C_WHITE : C_TEXT_2);
-				fb_clip_reset();
-			}
+			if (cw > 70 && chh >= CAL_DOT + UI_LINE)
+				ui_text_fit(cx + 6, cy + CAL_DOT + 1, cw - 12,
+					    note, FONT_UI, C_ACCENT_T);
+			else
+				fb_circle(mx + CAL_DOT / 2 + 5, my, 3,
+					  C_ACCENT, 255);
 		}
 	}
 
 	/* ---- the note for the selected day ---- */
 	{
-		int fy = w->y + w->h - CAL_FOOT + 10;
+		int fy = w->y + w->h - CAL_FOOT + 12;
 
 		fb_fill(w->x, w->y + w->h - CAL_FOOT, w->w, CAL_FOOT, C_HEAD);
 		ui_hairline(w->x, w->y + w->h - CAL_FOOT, w->w);
@@ -285,18 +287,18 @@ static void cal_draw(struct window *w)
 		if (c->sel) {
 			snprintf(buf, sizeof(buf), "%s %d",
 				 cal_months[c->month - 1], c->sel);
-			ui_eyebrow(w->x + 16, fy, buf, C_TEXT_3);
+			fb_text_f(w->x + 16, fy, buf, FONT_UI_BOLD, C_TEXT);
 		}
 
-		ui_sunken(w->x + 16, fy + 16, w->w - 32, 28);
-		fb_clip_set(w->x + 22, fy + 18, w->w - 44, 24);
-		fb_text_f(w->x + 24, fy + 20,
-			  c->edit[0] ? c->edit : "(no note)", FONT_UI,
+		ui_sunken(w->x + 16, fy + 26, w->w - 32, 32);
+		fb_clip_set(w->x + 22, fy + 28, w->w - 44, 28);
+		fb_text_f(w->x + 27, fy + 32,
+			  c->edit[0] || c->editing ? c->edit : "No note", FONT_UI,
 			  c->edit[0] ? C_TEXT : C_TEXT_3);
 		if (c->editing) {
-			int cx = w->x + 26 + fb_text_wf(c->edit, FONT_UI);
+			int cx = w->x + 28 + fb_text_wf(c->edit, FONT_UI);
 
-			fb_fill(cx, fy + 20, 2, UI_LINE - 2, C_ACCENT);
+			fb_fill(cx, fy + 33, 2, UI_LINE - 2, C_ACCENT);
 		}
 		fb_clip_reset();
 
@@ -1052,7 +1054,7 @@ static void sh_wheel(struct window *w, int notches)
 
 void app_sheet(void)
 {
-	struct window *w = win_open("Sheet", 160, 100, 620, 460);
+	struct window *w = win_open("Sheet", 160, 100, 620, 466);
 	struct sheet *s;
 
 	if (!w)
@@ -1067,6 +1069,7 @@ void app_sheet(void)
 
 	w->data  = s;
 	w->draw  = sh_draw;
+	w->app   = APP_SHEET;
 	w->can_close = sh_can_close;
 	w->click = sh_click;
 	w->key   = sh_key;

@@ -11,7 +11,9 @@
 /* ================================================================== *
  * Disks
  * ================================================================== */
-#define DK_HEAD 150			/* summary block above the list */
+#define DK_HEAD 160			/* summary block above the list */
+#define DK_ROW  24
+#define DK_LIST 26			/* the heading over it */
 #define DK_FOOT 52			/* button strip below it        */
 
 struct disks {
@@ -28,7 +30,7 @@ static void dk_say(struct disks *d, const char *s)
 
 static int dk_rows(struct window *w)
 {
-	int n = (w->h - DK_HEAD - DK_FOOT - 22) / UI_LINE;
+	int n = (w->h - DK_HEAD - DK_FOOT - DK_LIST - 4) / DK_ROW;
 
 	return n < 1 ? 1 : n;
 }
@@ -98,8 +100,8 @@ static void dk_draw(struct window *w)
 		 ata_sectors() / 2048, vol_base_lba());
 	ui_label(x, y + UI_LINE, buf, 0);
 
-	snprintf(buf, sizeof(buf), "%u syncs   %u mounts", vol_syncs(),
-		 vol_mounts());
+	snprintf(buf, sizeof(buf), "%u syncs   %u mount%s", vol_syncs(),
+		 vol_mounts(), vol_mounts() == 1 ? "" : "s");
 	ui_label(w->x + w->w - 16 - fb_text_wf(buf, FONT_UI), y, buf, 0);
 	snprintf(buf, sizeof(buf), "%u sectors read   %u written   %u errors",
 		 ata_reads(), ata_writes(), ata_errors());
@@ -112,10 +114,10 @@ static void dk_draw(struct window *w)
 	snprintf(buf, sizeof(buf), "%d files, %d slots", fs_count(),
 		 vol_max_files());
 	ui_eyebrow(x, listy, "FILES", C_TEXT_3);
-	fb_text_f(w->x + w->w - 16 - fb_text_wf(buf, FONT_UI), listy - 3, buf,
+	fb_text_f(w->x + w->w - 16 - fb_text_wf(buf, FONT_UI), listy, buf,
 		  FONT_UI, C_TEXT_3);
 
-	listy += 22;
+	listy += DK_LIST;
 	rows = dk_rows(w);
 	if (d->top > fs_count() - rows)
 		d->top = fs_count() - rows;
@@ -124,13 +126,14 @@ static void dk_draw(struct window *w)
 
 	for (i = d->top; i < fs_count() && shown < rows; i++, shown++) {
 		struct fs_file *f = fs_at(i);
-		int ry = listy + shown * UI_LINE;
+		int ry = listy + shown * DK_ROW;
 		u32 blocks;
 
 		if (!f)
 			break;
 		if (shown & 1)
-			fb_fill(x - 6, ry - 2, w->w - 20, UI_LINE, C_FIELD);
+			fb_round_rect_aa(x - 8, ry - 3, w->w - 28, DK_ROW, 6,
+					 C_FIELD, 255);
 
 		fb_text_f(x, ry, f->name, FONT_UI, C_TEXT);
 
@@ -143,7 +146,7 @@ static void dk_draw(struct window *w)
 		fb_text_f(w->x + w->w - 130, ry, buf, FONT_UI, C_TEXT_3);
 	}
 	if (fs_count() > rows)
-		ui_scrollbar(w->x + w->w - 14, listy, rows * UI_LINE, d->top,
+		ui_scrollbar(w->x + w->w - 14, listy, rows * DK_ROW, d->top,
 			     fs_count(), rows);
 
 	/* ---- actions ---- */
@@ -209,7 +212,7 @@ static void dk_click(struct window *w, int mx, int my, int down, int dbl)
 		}
 	} else if (my > DK_HEAD && dbl) {
 		int rows = dk_rows(w);
-		int idx = d->top + (my - DK_HEAD - 22) / UI_LINE;
+		int idx = d->top + (my - DK_HEAD - DK_LIST + 3) / DK_ROW;
 		struct fs_file *f;
 
 		if (idx >= 0 && idx < fs_count() && idx < d->top + rows) {
@@ -231,7 +234,7 @@ static void dk_wheel(struct window *w, int notches)
 
 void app_disks(void)
 {
-	struct window *w = win_open("Disks", 150, 90, 600, 440);
+	struct window *w = win_open("Disks", 150, 90, 600, 510);
 	struct disks *d;
 
 	if (!w)
@@ -302,8 +305,8 @@ static void sc_draw(struct window *w)
 	/* ---- toolbar ---- */
 	fb_fill(w->x, w->y, w->w, SC_BAR, C_HEAD);
 	ui_hairline(w->x, w->y + SC_BAR - 1, w->w);
-	ui_button(w->x + 12, w->y + 8, 34, 28, "<", 0, 1, BTN_NORMAL);
-	ui_button(w->x + 50, w->y + 8, 34, 28, ">", 0, 1, BTN_NORMAL);
+	ui_arrow(w->x + 12, w->y + 8, 34, 28, -1);
+	ui_arrow(w->x + 50, w->y + 8, 34, 28, 1);
 	ui_button(w->x + 92, w->y + 8, 56, 28, "Boot", 0, 1, BTN_NORMAL);
 	ui_button(w->x + 152, w->y + 8, 72, 28, "Volume", 0, 1, BTN_NORMAL);
 

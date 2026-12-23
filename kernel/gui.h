@@ -7,10 +7,9 @@
 /* ------------------------------------------------------------------ *
  * Theme - "Strand"
  *
- * Warm paper on near-black, one vermilion accent, hairline rules. The
- * shell is typographic rather than glassy: no wallpaper, no gradients,
- * no translucency, because panels tile the screen and nothing shows
- * through anything else.
+ * Warm paper over folds of dark cloth, one vermilion accent, hairline
+ * rules. Everything lit is lit by the accent, so there is one colour to
+ * change and the whole desktop goes with it.
  * ------------------------------------------------------------------ */
 #define C_BLACK     RGB(0x00, 0x00, 0x00)
 #define C_WHITE     RGB(0xff, 0xff, 0xff)
@@ -21,7 +20,7 @@ enum {
 	TH_WIN, TH_HEAD, TH_HEAD_OFF, TH_SEP, TH_FIELD, TH_CHIP,
 	TH_TEXT, TH_TEXT2, TH_TEXT3,
 	TH_RAIL, TH_TRACK, TH_TRACK_TOP,
-	TH_ACCENT, TH_ACCENT_T, TH_FILL, TH_FILL_D, TH_OFF, TH_OK, TH_WARN,
+	TH_ACCENT, TH_ACCENT_T, TH_ACCENT_D, TH_FILL, TH_FILL_D, TH_OFF, TH_OK, TH_WARN,
 	TH_DWIN, TH_DHEAD, TH_DHEAD_OFF, TH_DSEP, TH_DTEXT, TH_DTEXT2,
 	TH_COUNT
 };
@@ -46,6 +45,7 @@ extern u32 theme[TH_COUNT];
  * is for words in the accent colour on a window. C_FILL is for a filled
  * control with white words on it, and C_FILL_D the same one pressed. */
 #define C_ACCENT_T  (theme[TH_ACCENT_T])
+#define C_ACCENT_D  (theme[TH_ACCENT_D])	/* the same, on dark chrome */
 #define C_FILL      (theme[TH_FILL])
 #define C_FILL_D    (theme[TH_FILL_D])
 #define C_OFF       (theme[TH_OFF])	/* words on a disabled control */
@@ -104,6 +104,7 @@ struct window {
 	int  min_w, min_h;
 	char title[40];
 	int  dark;			/* dark chrome and content      */
+	int  app;			/* APP_*, if the rail needs it  */
 	int  scroll;
 	int  scroll_max;
 	void (*draw)(struct window *);
@@ -137,7 +138,12 @@ void           gui_repaint(struct window *w);	/* same, as a tick callback */
 void           gui_damage(int x, int y, int w, int h);
 void           gui_damage_win(struct window *w);
 
+int            wall_paint(void);		/* the wallpaper; 0 if none */
+
 /* Shared chrome helpers, so apps look like the rest of the system. */
+void ui_arrow(int x, int y, int w, int h, int dir);
+void ui_date(char *buf, int n, const struct rtc_time *t);
+const char *ui_month(int m);
 /* Buttons come in three weights: primary is filled with the accent,
  * normal is a light chip, quiet is text only. */
 enum { BTN_NORMAL, BTN_PRIMARY, BTN_QUIET };

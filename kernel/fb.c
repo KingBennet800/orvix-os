@@ -517,16 +517,28 @@ static void blend(int x, int y, u32 color, u8 alpha)
 	*p = (dr << 16) | (dg << 8) | db;
 }
 
+/* The part of a shape worth visiting: a window is a few million pixels
+ * and a keystroke damages a few thousand of them. */
+static void visible(int x, int y, int w, int h,
+		    int *x0, int *y0, int *x1, int *y1)
+{
+	*x0 = x > clip.x ? x : clip.x;
+	*y0 = y > clip.y ? y : clip.y;
+	*x1 = x + w < clip.x + clip.w ? x + w : clip.x + clip.w;
+	*y1 = y + h < clip.y + clip.h ? y + h : clip.y + clip.h;
+}
+
 static void fill_alpha_phys(int x, int y, int w, int h, u32 color, u8 alpha)
 {
-	int yy, xx;
+	int yy, xx, x0, y0, x1, y1;
 
 	if (alpha == 255) {
 		fill_phys(x, y, w, h, color);
 		return;
 	}
-	for (yy = y; yy < y + h; yy++)
-		for (xx = x; xx < x + w; xx++)
+	visible(x, y, w, h, &x0, &y0, &x1, &y1);
+	for (yy = y0; yy < y1; yy++)
+		for (xx = x0; xx < x1; xx++)
 			blend(xx, yy, color, alpha);
 }
 
@@ -585,17 +597,6 @@ static int rr_cover(int px, int py, int x, int y, int w, int h, int r)
 	return edge * 255 / (((r + 1) * (r + 1)) - ((r - 1) * (r - 1)));
 }
 
-/* The part of a shape worth visiting: a window is a few million pixels
- * and a keystroke damages a few thousand of them. */
-static void visible(int x, int y, int w, int h,
-		    int *x0, int *y0, int *x1, int *y1)
-{
-	*x0 = x > clip.x ? x : clip.x;
-	*y0 = y > clip.y ? y : clip.y;
-	*x1 = x + w < clip.x + clip.w ? x + w : clip.x + clip.w;
-	*y1 = y + h < clip.y + clip.h ? y + h : clip.y + clip.h;
-}
-
 static void round_rect_phys(int x, int y, int w, int h, int r, u32 color,
 			    u8 alpha)
 {
@@ -610,10 +611,26 @@ static void round_rect_phys(int x, int y, int w, int h, int r, u32 color,
 		return;
 	}
 
+	/* Only the corners have anything to work out. The rest is a plain
+	 * rectangle, and most of the screen is the inside of one of these. */
+	fill_alpha_phys(x, y + r, w, h - r * 2, color, alpha);
+	fill_alpha_phys(x + r, y, w - r * 2, r, color, alpha);
+	fill_alpha_phys(x + r, y + h - r, w - r * 2, r, color, alpha);
+
 	visible(x, y, w, h, &x0, &y0, &x1, &y1);
 	for (yy = y0; yy < y1; yy++) {
+		if (yy >= y + r && yy < y + h - r) {
+			yy = y + h - r - 1;
+			continue;
+		}
 		for (xx = x0; xx < x1; xx++) {
-			int c = rr_cover(xx, yy, x, y, w, h, r);
+			int c;
+
+			if (xx >= x + r && xx < x + w - r) {
+				xx = x + w - r - 1;
+				continue;
+			}
+			c = rr_cover(xx, yy, x, y, w, h, r);
 
 			if (c)
 				blend(xx, yy, color, (u8)(c * alpha / 255));
@@ -637,12 +654,22 @@ void fb_round_frame_aa(int lx, int ly, int lw, int lh, int lr, u32 color,
 		return;
 	visible(x, y, w, h, &x0, &y0, &x1, &y1);
 	for (yy = y0; yy < y1; yy++) {
+		/* How far in from the sides this row can have any line. */
+		int in = yy < y + t || yy >= y + h - t ? w
+		       : yy < y + r || yy >= y + h - r ? (r > t ? r : t) : t;
+
 		for (xx = x0; xx < x1; xx++) {
-			int outer = rr_cover(xx, yy, x, y, w, h, r);
-			int inner = rr_cover(xx, yy, x + t, y + t,
-					     w - t * 2, h - t * 2,
-					     r > t ? r - t : 0);
-			int c = outer - inner;
+			int outer, inner, c;
+
+			if (xx >= x + in && xx < x + w - in) {
+				xx = x + w - in - 1;
+				continue;
+			}
+			outer = rr_cover(xx, yy, x, y, w, h, r);
+			inner = rr_cover(xx, yy, x + t, y + t,
+					 w - t * 2, h - t * 2,
+					 r > t ? r - t : 0);
+			c = outer - inner;
 
 			if (c > 0)
 				blend(xx, yy, color, (u8)(c * alpha / 255));
@@ -702,16 +729,73 @@ void fb_corners_restore(int x, int y, int w, int h, int r)
 	corners(x, y, w, h, r, 1);
 }
 
-/* A soft drop shadow, approximated by stacking translucent rounded rects
- * of increasing size. Cheaper than a real blur and visually close enough
- * at these radii. */
-void fb_shadow(int x, int y, int w, int h, int r, int spread, int dy)
+/* The soft shadow under a panel, falling away with the square of the
+ * distance from it.
+ *
+ * Only the ring that will show is painted. The panel is about to cover
+ * the middle, all but its corners, so there is nothing to gain by
+ * darkening a million pixels underneath it. */
+void fb_shadow(int lx, int ly, int lw, int lh, int lr, int lspread, int dy)
 {
-	int i;
+	int x = P(lx), y = P(ly), w = PS(lx, lw), h = PS(ly, lh);
+	int r = P(lr), s = P(lspread), off = P(dy);
+	int peak = 56 + lspread * 2;
+	int xx, yy, x0, y0, x1, y1;
 
-	for (i = spread; i >= 1; i--)
-		fb_round_rect_aa(x - i, y - i + dy, w + i * 2, h + i * 2,
-				 r + i, 0x000000, (u8)(10 + (spread - i)));
+	if (s < 1)
+		return;
+	if (r * 2 > w) r = w / 2;
+	if (r * 2 > h) r = h / 2;
+
+	visible(x - s, y - s + off, w + s * 2, h + s * 2, &x0, &y0, &x1, &y1);
+	for (yy = y0; yy < y1; yy++) {
+		int hide0 = 0, hide1 = 0, ey = 0;
+
+		if (yy >= y + r && yy < y + h - r) {
+			hide0 = x;
+			hide1 = x + w;
+		} else if (yy >= y && yy < y + h) {
+			hide0 = x + r;
+			hide1 = x + w - r;
+		}
+		if (yy < y + off + r)
+			ey = y + off + r - yy;
+		else if (yy >= y + off + h - r)
+			ey = yy - (y + off + h - r) + 1;
+
+		for (xx = x0; xx < x1; xx++) {
+			int ex = 0, d;
+
+			if (xx >= hide0 && xx < hide1) {
+				xx = hide1 - 1;
+				continue;
+			}
+			if (xx < x + r)
+				ex = x + r - xx;
+			else if (xx >= x + w - r)
+				ex = xx - (x + w - r) + 1;
+
+			d = (ex && ey ? isqrt(ex * ex + ey * ey) : ex + ey) - r;
+			if (d >= s)
+				continue;
+			d = d < 0 ? s : s - d;
+			blend(xx, yy, 0x000000, (u8)(peak * d / s * d / s));
+		}
+	}
+}
+
+/* A picture the size of the display, a byte a pixel, coloured by `lut`. */
+void fb_indexed(const u8 *src, const u32 *lut)
+{
+	int xx, yy;
+
+	for (yy = clip.y; yy < clip.y + clip.h; yy++) {
+		const u8 *s = src + (u32)yy * width;
+		u32 *d = back + (u32)yy * width;
+
+		for (xx = clip.x; xx < clip.x + clip.w; xx++)
+			d[xx] = lut[s[xx]];
+	}
 }
 
 /* Anti-aliased thick line, with round ends. Coverage comes from the

@@ -103,7 +103,7 @@ ifeq ($(TEXTMODE),1)
 ASFLAGS += -DNO_VBE
 endif
 
-KSRC := kernel/kmain.c kernel/vga.c kernel/serial.c kernel/printf.c \
+KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.c \
         kernel/string.c kernel/gdt.c kernel/idt.c kernel/timer.c \
         kernel/keyboard.c kernel/mem.c kernel/cpu.c kernel/rtc.c \
         kernel/ramfs.c kernel/shell.c kernel/divmod64.c \

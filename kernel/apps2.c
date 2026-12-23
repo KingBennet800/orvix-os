@@ -84,7 +84,7 @@ static void pm_draw(struct window *w)
 	if (st->top > pm_max_top(w))
 		st->top = pm_max_top(w);
 
-	ui_eyebrow(w->x + PM_PAD, w->y + 14, "PACKAGES", C_TEXT_3);
+	ui_eyebrow(w->x + PM_PAD, w->y + 12, "PACKAGES", C_TEXT_3);
 	snprintf(buf, sizeof(buf), "%d of %d installed, %u KB",
 		 pkg_installed_count(), n, pkg_installed_bytes() / 1024);
 	fb_text_f(w->x + w->w - PM_PAD - fb_text_wf(buf, FONT_UI), w->y + 12,
@@ -328,9 +328,11 @@ static int set_row_h(void)
 	return cfg(S_DENSITY) ? SET_ROW_T : SET_ROW_C;
 }
 
+#define SET_FOOT 36			/* the status line */
+
 static int set_visible(const struct window *w)
 {
-	int n = (w->h - 14 - 26 - 4) / set_row_h();
+	int n = (w->h - 14 - SET_FOOT - 4) / set_row_h();
 
 	return n < 1 ? 1 : n;
 }
@@ -465,8 +467,8 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 			break;
 		}
 
-		fb_round_rect_aa(sx, ty, segw * n, th, 3, C_CHIP, 255);
-		fb_round_frame_aa(sx, ty, segw * n, th, 3, C_SEP, 255, 1);
+		fb_round_rect_aa(sx, ty, segw * n, th, 7, C_CHIP, 255);
+		fb_round_frame_aa(sx, ty, segw * n, th, 7, C_SEP, 255, 1);
 		for (i = 0; i < n; i++) {
 			const char *c = cfg_choice(id, i);
 			int cw = fb_text_wf(c, FONT_UI);
@@ -474,7 +476,7 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 
 			if (on)
 				fb_round_rect_aa(sx + i * segw + 1, ty + 1,
-						 segw - 2, th - 2, 2,
+						 segw - 2, th - 2, 6,
 						 C_FILL, 255);
 			fb_text_f(sx + i * segw + (segw - cw) / 2,
 				  ty + (th - UI_LINE) / 2, c, FONT_UI,
@@ -552,9 +554,10 @@ static void settings_draw(struct window *w)
 			     visible);
 
 	/* status line */
-	fb_fill(lx, w->y + w->h - 26, w->w - SET_CATW, 26, C_WIN);
-	ui_hairline(lx, w->y + w->h - 26, w->w - SET_CATW);
-	ui_text_fit(lx + 8, w->y + w->h - 22, lw - GRIP, st->status, FONT_UI,
+	fb_fill(lx, w->y + w->h - SET_FOOT, w->w - SET_CATW, SET_FOOT,
+		C_WIN);
+	ui_hairline(lx, w->y + w->h - SET_FOOT, w->w - SET_CATW);
+	ui_text_fit(lx + 8, w->y + w->h - SET_FOOT + 8, lw - GRIP, st->status, FONT_UI,
 		    C_TEXT_3);
 }
 
@@ -746,7 +749,7 @@ struct notepad {
 
 static int np_rows(struct window *w)
 {
-	int n = (w->h - NP_PAD * 2 - UI_LINE - 6) / UI_LINE;
+	int n = (w->h - NP_PAD * 2 - UI_LINE - 14) / UI_LINE;
 
 	return n < 1 ? 1 : n;
 }
@@ -949,11 +952,11 @@ static void notepad_draw(struct window *w)
 		np_ask_draw(w);
 		return;
 	}
-	ui_hairline(w->x + 4, w->y + w->h - UI_LINE - 8, w->w - 8);
+	ui_hairline(w->x + 4, w->y + w->h - UI_LINE - 17, w->w - 8);
 	snprintf(buf, sizeof(buf), "%s%s",
 		 n->status[0] ? n->status : "Ctrl-S saves",
 		 n->dirty ? "   (modified)" : "");
-	fb_text_f(x, w->y + w->h - UI_LINE - 2, buf, FONT_UI, C_TEXT_3);
+	fb_text_f(x, w->y + w->h - UI_LINE - 8, buf, FONT_UI, C_TEXT_3);
 
 	ui_scrollbar(w->x + w->w - 18, w->y + NP_PAD, rows * UI_LINE,
 		     n->top, total, rows);
@@ -1200,6 +1203,7 @@ void app_notepad(const char *name)
 	w->closed = np_closed;
 	w->data = n;
 	w->draw = notepad_draw;
+	w->app = APP_NOTEPAD;
 	w->key = notepad_key;
 	w->click = notepad_click;
 	w->wheel = notepad_wheel;
@@ -1322,7 +1326,7 @@ static void puzzle_draw(struct window *w)
 			ui_sunken(x + 3, y + 3, t - 6, t - 6);
 			continue;
 		}
-		fb_round_rect_aa(x + 3, y + 3, t - 6, t - 6, 6,
+		fb_round_rect_aa(x + 3, y + 3, t - 6, t - 6, 9,
 				 p->solved ? C_FILL : C_CHIP, 255);
 		snprintf(buf, sizeof(buf), "%d", p->cell[i]);
 		fb_text_f(x + (t - fb_text_wf(buf, FONT_TITLE)) / 2,
@@ -1435,9 +1439,16 @@ void app_puzzle(void)
  * readout underneath. It ticks once a second through the window
  * manager's tick callback rather than redrawing the whole desktop.
  * ================================================================== */
-#define CL_FOOT 62
+#define CL_FOOT 98
 
-static void clock_tick(struct window *w) { gui_damage_win(w); }
+/* The time is taken here, once a second, and not when drawing: something
+ * moving in front of the clock repaints part of it at any moment, and
+ * would paint that part with a later second than the rest. */
+static void clock_tick(struct window *w)
+{
+	rtc_read(w->data);
+	gui_damage_win(w);
+}
 
 /* Where a point at radius `r` and `num/den` of a turn clockwise from
  * twelve o'clock lands.
@@ -1494,7 +1505,7 @@ static void cl_tick(int cx, int cy, int inner, int outer, int num, int den,
 
 static void clock_draw(struct window *w)
 {
-	struct rtc_time t;
+	const struct rtc_time t = *(const struct rtc_time *)w->data;
 	int cx = w->x + w->w / 2;
 	int face = (w->w < w->h - CL_FOOT ? w->w : w->h - CL_FOOT) - 36;
 	int cy = w->y + 18 + face / 2;
@@ -1502,17 +1513,15 @@ static void clock_draw(struct window *w)
 	char buf[32];
 	int i;
 
-	rtc_read(&t);
-
-	fb_circle(cx, cy, r, C_SEP, 255);
-	fb_circle(cx, cy, r - 2, C_WIN, 255);
+	fb_circle(cx, cy, r, C_FIELD, 255);
+	fb_round_frame_aa(cx - r, cy - r, r * 2, r * 2, r, C_SEP, 255, 1);
 
 	/* Twelve marks, the quarters longer and darker. No numerals: at
 	 * this size they would be three pixels tall and read as dirt. */
 	for (i = 0; i < 12; i++) {
 		int quarter = (i % 3 == 0);
 
-		cl_tick(cx, cy, r - (quarter ? 16 : 9), r - 5, i, 12,
+		cl_tick(cx, cy, r - (quarter ? 18 : 13), r - 9, i, 12,
 			quarter ? 3 : 2,
 			quarter ? C_TEXT_2 : C_TEXT_3);
 	}
@@ -1521,13 +1530,15 @@ static void clock_draw(struct window *w)
 		C_TEXT);
 	cl_hand(cx, cy, r * 80 / 100, t.min, 60, 3, C_TEXT);
 	if (cfg(S_SECONDS))
-		cl_hand(cx, cy, r * 88 / 100, t.sec, 60, 2, C_ACCENT);
-	fb_circle(cx, cy, 4, C_TEXT, 255);
-	fb_circle(cx, cy, 2, C_WIN, 255);
+		cl_hand(cx, cy, r * 84 / 100, t.sec, 60, 2, C_ACCENT);
+	fb_circle(cx, cy, 5, cfg(S_SECONDS) ? C_ACCENT : C_TEXT, 255);
+	fb_circle(cx, cy, 2, C_FIELD, 255);
 
 	{
-		int hh = t.hour;
-		int y = w->y + w->h - CL_FOOT + 8;
+		int hh = t.hour, tw;
+		int y = w->y + w->h - CL_FOOT;
+		const char *half = cfg(S_CLOCK24) ? ""
+				 : (t.hour < 12 ? "am" : "pm");
 
 		if (!cfg(S_CLOCK24)) {
 			hh = hh % 12;
@@ -1535,33 +1546,37 @@ static void clock_draw(struct window *w)
 				hh = 12;
 		}
 		if (cfg(S_SECONDS))
-			snprintf(buf, sizeof(buf), "%02u:%02u:%02u%s",
-				 hh, t.min, t.sec,
-				 cfg(S_CLOCK24) ? ""
-				 : (t.hour < 12 ? " am" : " pm"));
+			snprintf(buf, sizeof(buf), "%u:%02u:%02u",
+				 hh, t.min, t.sec);
 		else
-			snprintf(buf, sizeof(buf), "%02u:%02u%s",
-				 hh, t.min,
-				 cfg(S_CLOCK24) ? ""
-				 : (t.hour < 12 ? " am" : " pm"));
-		fb_text_f(cx - fb_text_wf(buf, FONT_TITLE) / 2, y, buf,
-			  FONT_TITLE, C_TEXT);
+			snprintf(buf, sizeof(buf), "%u:%02u", hh, t.min);
+		tw = fb_text_wf(buf, FONT_DISPLAY);
+		if (*half)
+			tw += 6 + fb_text_wf(half, FONT_UI);
+		fb_text_f(cx - tw / 2, y, buf, FONT_DISPLAY, C_TEXT);
+		fb_text_f(cx + tw / 2 - fb_text_wf(half, FONT_UI), y + 27,
+			  half, FONT_UI, C_TEXT_3);
 
-		snprintf(buf, sizeof(buf), "%04u-%02u-%02u",
-			 t.year, t.month, t.day);
-		fb_text_f(cx - fb_text_wf(buf, FONT_UI) / 2, y + 30, buf,
+		ui_date(buf, sizeof(buf), &t);
+		fb_text_f(cx - fb_text_wf(buf, FONT_UI) / 2, y + 60, buf,
 			  FONT_UI, C_TEXT_3);
 	}
 }
 
 void app_clock(void)
 {
-	struct window *w = win_open("Clock", 0, 0, 300, 380);
+	struct window *w = win_open("Clock", 0, 0, 300, 400);
 
 	if (!w)
 		return;
-	w->min_w = 220;
-	w->min_h = 280;
+	w->data = kcalloc(1, sizeof(struct rtc_time));
+	if (!w->data) {
+		win_close(w);
+		return;
+	}
+	rtc_read(w->data);
+	w->min_w = 240;
+	w->min_h = 300;
 	w->draw = clock_draw;
 	w->tick = clock_tick;
 	w->tick_ms = 1000;
@@ -1766,6 +1781,7 @@ void app_paint(void)
  * ================================================================== */
 #define MN_SAMPLES 120
 #define MN_PAD     16
+#define MN_CARD    78
 
 struct monitor {
 	u16 heap[MN_SAMPLES];		/* KiB, one per second */
@@ -1791,72 +1807,94 @@ static void monitor_tick(struct window *w)
 	gui_damage_win(w);
 }
 
+/* One reading: what it is, the figure, and how much of the whole. */
+static void mn_card(int x, int y, int w, const char *name, const char *value,
+		    const char *of, u32 part, u32 whole)
+{
+	int bar = w - 24;
+
+	ui_card(x, y, w, MN_CARD);
+	ui_text_fit(x + 12, y + 9, bar, name, FONT_UI, C_TEXT_3);
+	fb_text_f(x + 12, y + 29, value, FONT_TITLE, C_TEXT);
+	ui_text_fit(x + 17 + fb_text_wf(value, FONT_TITLE), y + 34,
+		    bar - fb_text_wf(value, FONT_TITLE) - 5, of, FONT_UI,
+		    C_TEXT_3);
+	if (whole) {
+		int full = (int)(part * (u32)bar / whole);
+
+		fb_round_rect_aa(x + 12, y + MN_CARD - 14, bar, 4, 2, C_SEP,
+				 255);
+		fb_round_rect_aa(x + 12, y + MN_CARD - 14,
+				 full < 4 ? 4 : full, 4, 2, C_ACCENT, 255);
+	}
+}
+
 static void monitor_draw(struct window *w)
 {
 	struct monitor *m = w->data;
-	char buf[72];
+	char a[24], b[32];
 	int x = w->x + MN_PAD, cw = w->w - MN_PAD * 2;
 	int y = w->y + MN_PAD;
+	int third = (cw - 20) / 3;
 	u32 up = timer_ms() / 1000;
-	int gh, i;
+	int gh, i, top;
 
-	snprintf(buf, sizeof(buf), "Uptime  %u:%02u:%02u",
-		 up / 3600, (up / 60) % 60, up % 60);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT);
-	y += UI_LINE + 2;
-	snprintf(buf, sizeof(buf), "Heap    %u of %u KB used",
-		 heap_used() / 1024, heap_total() / 1024);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT);
-	y += UI_LINE + 2;
-	snprintf(buf, sizeof(buf), "Memory  %u of %u MB used",
-		 mem_used_kb() / 1024, mem_total_kb() / 1024);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT);
-	y += UI_LINE + 2;
-	snprintf(buf, sizeof(buf), "Packages  %d installed, %u KB",
-		 pkg_installed_count(), pkg_installed_bytes() / 1024);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT_2);
-	y += UI_LINE + 2;
-	snprintf(buf, sizeof(buf), "Files     %d of %d", fs_count(), FS_MAX_FILES);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT_2);
-	y += UI_LINE + 14;
+	snprintf(a, sizeof(a), "%u", mem_used_kb() / 1024);
+	snprintf(b, sizeof(b), "of %u MB", mem_total_kb() / 1024);
+	mn_card(x, y, third, "Memory", a, b, mem_used_kb(), mem_total_kb());
+	snprintf(a, sizeof(a), "%u", heap_used() / 1024);
+	snprintf(b, sizeof(b), "of %u KB", heap_total() / 1024);
+	mn_card(x + third + 10, y, third, "Kernel heap", a, b,
+		heap_used() / 1024, heap_total() / 1024);
+	snprintf(a, sizeof(a), "%d", fs_count());
+	snprintf(b, sizeof(b), "of %d", FS_MAX_FILES);
+	mn_card(x + (third + 10) * 2, y, cw - (third + 10) * 2, "Files", a, b,
+		(u32)fs_count(), FS_MAX_FILES);
+	y += MN_CARD + 18;
+
+	/* The scale is a round number with room above the line, so that a
+	 * steady heap is a line across the middle and not one along the
+	 * top edge. */
+	for (top = 16; top * 3 < m->peak * 4; top *= 2)
+		;
+
+	ui_eyebrow(x, y, "heap, last two minutes", C_TEXT_3);
+	snprintf(a, sizeof(a), "%d KB", top);
+	fb_text_f(x + cw - fb_text_wf(a, FONT_UI), y, a, FONT_UI, C_TEXT_3);
+	y += UI_LINE + 6;
 
 	/* The graph takes whatever vertical room is left. */
 	gh = w->y + w->h - MN_PAD - UI_LINE - 8 - y;
 	if (gh < 40)
 		gh = 40;
-	ui_sunken(x, y, cw, gh);
+	ui_card(x, y, cw, gh);
+	for (i = 1; i < 4; i++)
+		fb_fill_alpha(x + 1, y + gh * i / 4, cw - 2, 1, C_SEP, 150);
 
-	if (m->n > 1 && m->peak > 0) {
-		int scale = m->peak;
-		int step = cw > MN_SAMPLES ? cw / MN_SAMPLES : 1;
+	/* Newest at the right-hand edge, which is where it stays. */
+	for (i = 1; i < m->n; i++) {
+		int back = m->n - 1 - i, room = cw - 4;
+		int x0 = x + 2 + room - (back + 1) * room / (MN_SAMPLES - 1);
+		int x1 = x + 2 + room - back * room / (MN_SAMPLES - 1);
+		int y0 = y + gh - 2 - m->heap[i - 1] * (gh - 4) / top;
+		int y1 = y + gh - 2 - m->heap[i] * (gh - 4) / top;
 
-		/* A faint rule at the peak, so the shape has something to
-		 * be read against. */
-		fb_fill(x + 1, y + 2, cw - 2, 1, C_SEP);
-
-		for (i = 1; i < m->n; i++) {
-			int x0 = x + 1 + (i - 1) * step;
-			int x1 = x + 1 + i * step;
-			int y0 = y + gh - 2 - m->heap[i - 1] * (gh - 4) / scale;
-			int y1 = y + gh - 2 - m->heap[i] * (gh - 4) / scale;
-
-			if (x1 > x + cw - 2)
-				break;
-			fb_line(x0, y0, x1, y1, 2, C_ACCENT, 255);
-		}
-	} else {
-		fb_text_f(x + 10, y + gh / 2 - UI_LINE / 2,
-			  "sampling...", FONT_UI, C_TEXT_3);
+		fb_fill_alpha(x0, y1, x1 - x0, y + gh - 1 - y1, C_ACCENT, 34);
+		fb_line(x0, y0, x1, y1, 2, C_ACCENT, 255);
 	}
 
-	snprintf(buf, sizeof(buf), "heap, 1 sample/s   peak %d KB", m->peak);
-	fb_text_f(x, w->y + w->h - MN_PAD - UI_LINE + 4, buf, FONT_UI,
+	y = w->y + w->h - MN_PAD - UI_LINE + 4;
+	snprintf(b, sizeof(b), "Up %u:%02u:%02u", up / 3600, (up / 60) % 60,
+		 up % 60);
+	fb_text_f(x, y, b, FONT_UI, C_TEXT_3);
+	snprintf(b, sizeof(b), "Peak %d KB", m->peak);
+	fb_text_f(x + cw - GRIP - fb_text_wf(b, FONT_UI), y, b, FONT_UI,
 		  C_TEXT_3);
 }
 
 void app_monitor(void)
 {
-	struct window *w = win_open("Monitor", 0, 0, 480, 400);
+	struct window *w = win_open("Monitor", 0, 0, 500, 400);
 	struct monitor *m;
 
 	if (!w)
@@ -1867,8 +1905,9 @@ void app_monitor(void)
 		return;
 	}
 	m->peak = (int)(heap_used() / 1024);
+	m->heap[m->n++] = (u16)m->peak;
 	w->data = m;
-	w->min_w = 360;
+	w->min_w = 420;
 	w->min_h = 300;
 	w->draw = monitor_draw;
 	w->tick = monitor_tick;

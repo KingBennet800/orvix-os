@@ -63,9 +63,11 @@ Every pixel, glyph and window is drawn by Orvix itself, on the CPU, into a
 atlases of Cantarell and JetBrains Mono rendered at build time by
 `tools/mkfont.py`.
 
-**The rail** down the side holds a tile for every application, a clock, and
-at the bottom the system menu: Settings, Packages, About, Tidy up, Restart
-and Shut down.
+**The rail** down the side holds a tile for every application, in three
+groups: what you work in, what you play with, and the machine itself. The
+one you are using is filled, and one that is open elsewhere has a dot beside
+it. Below them are the system menu (Settings, Packages, About, Tidy up,
+Restart and Shut down) and the time.
 
 **Windows** drag by the title bar and resize from any edge or corner. Drag
 one against the top or a side of the screen and it snaps there. The three
@@ -101,9 +103,9 @@ controls minimise, maximise and close.
 | Calendar | A month at a time, with notes (installed by default) |
 | Notepad | Text editor; asks before closing with unsaved changes |
 | Sheet | A small spreadsheet with formulas |
-| Paint | One-bit drawing pad with pencil, eraser and brush size |
+| Paint | One-bit drawing pad with a pencil and an eraser |
 | Tones | A step sequencer for the PC speaker |
-| Monitor | Live heap graph, uptime, package and file counts |
+| Monitor | Memory, heap and files in use, and the heap over two minutes |
 | Puzzle, Snake | Two games |
 | Doom | If the build was given the engine and the game data |
 
@@ -118,6 +120,15 @@ everything else. A change takes effect on the next frame and is saved as it
 is made. `set` does the same from the shell.
 
 ![Settings](docs/settings.png)
+
+![Ink, Slate, Mono and Paper](docs/themes.jpg)
+
+The wallpaper is not a picture file. `kernel/wall.c` works it out from seven
+curves when the desktop starts, at the display's own size, as one byte of
+brightness a pixel. Colour comes from a 256-entry table on the way to the
+screen, so it follows the theme and the accent for the cost of a new table.
+Set it to Plain for a gradient, which also saves that memory if it is set
+when Orvix starts.
 
 In every theme, text on a window or a filled button has a contrast ratio of
 at least 4.5:1, the WCAG AA line. An accent is several colours for that
@@ -443,7 +454,7 @@ framebuffer came from and which font is in use.
 ### Making it fast enough
 
 A 2560x1440 desktop is 3.7 million pixels: 14.4 MB per frame, every one
-of them blended by the CPU. Three things made that workable.
+of them composited by the CPU. Four things made that workable.
 
 **The string primitives were moving bytes.** `memcpy` was a
 byte-at-a-time loop, and it is what copies the back buffer to the
@@ -480,6 +491,11 @@ changes. `gui_invalidate()` still means "I do not know what changed"
 and still costs a full frame, which is the honest answer for anything
 structural — and anything that merely sets the old `dirty` flag keeps
 its full repaint, so nothing had to be audited to stay correct.
+
+**Shapes only do arithmetic at their edges.** A rounded window is a plain
+rectangle except for four small corners, so only those are worked out a
+pixel at a time. A shadow is painted only where the window will not cover
+it.
 
 What that adds up to, measured on a 1440p desktop after idling,
 typing and dragging:
@@ -687,6 +703,7 @@ kernel/fbcon.c     text console drawn on the framebuffer
 kernel/console.c   routes kprintf to whichever console is live
 
 kernel/gui.c       window manager, rail, system menu, app registry
+kernel/wall.c      the wallpaper
 kernel/settings.c  every setting, the themes, settings.conf
 kernel/apps.c      terminal, about, files, viewer, calculator, alerts
 kernel/apps2.c     package manager, settings, notepad, puzzle, clock, paint, monitor

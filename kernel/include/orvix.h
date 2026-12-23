@@ -13,7 +13,7 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "0.1.0"
+#define ORVIX_VERSION "1.1.0"
 #define ORVIX_CODENAME "Flint"
 
 /* ------------------------------------------------------------------ *
@@ -418,7 +418,9 @@ struct font {
 	u16 size;
 };
 
-enum { FONT_UI, FONT_UI_BOLD, FONT_TITLE, FONT_MONO, FONT_COUNT };
+enum { FONT_UI, FONT_UI_BOLD, FONT_TITLE, FONT_MONO,
+       FONT_DISPLAY,			/* digits and : . - only */
+       FONT_COUNT };
 enum { FONT_SCALES = 3 };		/* 100%, 150%, 200% */
 extern const struct font fonts[FONT_SCALES][FONT_COUNT];
 
@@ -441,6 +443,7 @@ void fb_round_rect_aa(int x, int y, int w, int h, int r, u32 color, u8 alpha);
 void fb_round_frame_aa(int x, int y, int w, int h, int r, u32 color,
 		       u8 alpha, int thickness);
 void fb_shadow(int x, int y, int w, int h, int r, int spread, int dy);
+void fb_indexed(const u8 *src, const u32 *lut);	/* the whole display */
 void fb_circle(int cx, int cy, int r, u32 color, u8 alpha);
 void fb_line(int x0, int y0, int x1, int y1, int thick, u32 color, u8 alpha);
 
@@ -489,8 +492,8 @@ u8   fbcon_get_color(void);
  * next repaint without any reload step.
  * ------------------------------------------------------------------ */
 enum {					/* setting ids */
-	S_THEME, S_ACCENT, S_SCALE, S_RADIUS, S_GAP, S_RAIL_SIDE, S_RAIL_W,
-	S_DENSITY, S_RULERS, S_FOCUS_RULE, S_SHADOWS,
+	S_THEME, S_ACCENT, S_WALL, S_SCALE, S_RADIUS, S_GAP, S_RAIL_SIDE, S_RAIL_W,
+	S_DENSITY, S_SHADOWS, S_FOCUS_RULE, S_RULERS,
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
 	S_SOLO, S_OPEN_SIDE, S_SERIAL,
