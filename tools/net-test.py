@@ -36,6 +36,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "build", "net")
 GREEN, RED, OFF = "\033[32m", "\033[31m", "\033[0m"
 LOCK = threading.Lock()
+PORTS = iter(random.sample(range(20000, 32000), 12000))
 
 spec = importlib.util.spec_from_file_location(
     "crypto_test", os.path.join(ROOT, "tools", "crypto-test.py"))
@@ -56,9 +57,18 @@ PAGE = b"""<title>Links</title><h1>Links</h1><p><a href="deep/../ok?one">1</a>
 
 
 def free_port(kind=socket.SOCK_STREAM):
-    with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """One for a program that is about to be started. It is only free until
+    then, so it comes from below where the system picks its own (32768 up),
+    and is never given out twice."""
+    with LOCK:
+        for p in PORTS:
+            with socket.socket(socket.AF_INET, kind) as s:
+                try:
+                    s.bind(("127.0.0.1", p))
+                    return p
+                except OSError:
+                    pass
+    raise OSError("no free port")
 
 
 # ---- the servers ------------------------------------------------------
@@ -244,11 +254,12 @@ class Cable:
 
     def __init__(self, faults, seed):
         self.faults, self.rnd = faults, random.Random(seed)
-        self.p = [free_port(socket.SOCK_DGRAM) for _ in range(4)]
         self.vm, self.net = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                              for _ in range(2))
-        self.vm.bind(("127.0.0.1", self.p[0]))
-        self.net.bind(("127.0.0.1", self.p[1]))
+        for s in (self.vm, self.net):
+            s.bind(("127.0.0.1", 0))
+        self.p = [self.vm.getsockname()[1], self.net.getsockname()[1],
+                  free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)]
         for s in (self.vm, self.net):
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
         self.lost = 0
@@ -400,12 +411,18 @@ class Machine:
         end = time.time() + timeout
         prev = None
         while time.time() < end:
-            # Finished when the text has come and then stopped: a fetch
-            # ends in one of two ways and `prev` covers all the rest.
+            # Finished when the text has come and then stopped. A pause
+            # is not the end, though: a fetch can wait on the network and
+            # a sync on the disk, so those are done when they say so, and
+            # anything about packages when it has said something.
             t = self.log()[at:]
             busy = "http" in line and not re.search(
                 r"^fetch: |^  \d+, .* bytes in |^pkg: |^installed |yes$", t,
                 re.M)
+            if line == "sync":
+                busy = not re.search(r"^wrote \d+ file|^sync: ", t, re.M)
+            elif line.startswith("pkg ") and not busy:
+                busy = t.count("\n") < 2
             if "\n" in t and not busy and t == prev:
                 return t
             prev = t
@@ -565,8 +582,12 @@ def group_browser():
     expect("a download", "GET /life.opk",
            *["tab"] * 7, "ret", "tab", "ret", "tab", "ret")
     m.key("tab", "tab", "ret")          # Save
-    time.sleep(6)                       # the volume is written after a lull
-    have = orvixvol.read(m.path(".img"))
+    end = time.time() + 30              # the volume is written after a lull
+    while True:
+        have = orvixvol.read(m.path(".img"))
+        if "life.opk" in have or time.time() > end:
+            break
+        time.sleep(.5)
     ok &= report(have.get("life.opk") == FILES["life.opk"], "browser",
                  "which is saved", str(sorted(have)))
     ok &= report("download" not in have and "download.html" not in have,
