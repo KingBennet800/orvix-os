@@ -55,9 +55,13 @@ def copy(name, src):
 CASES = []
 
 
-def case(name, args, img, src, expect="desktop", qemu="qemu-system-i386"):
+# `storage` is what should become of the user's files: on a real ATA disk
+# they are kept, and a machine that quietly falls back to memory there has
+# failed, however well it booted.
+def case(name, args, img, src, expect="desktop", qemu="qemu-system-i386",
+         storage="volume"):
     CASES.append(dict(name=name, args=args, img=img, src=src,
-                      expect=expect, qemu=qemu))
+                      expect=expect, qemu=qemu, storage=storage))
 
 
 def img(p):
@@ -70,21 +74,24 @@ case("hard disk", lambda i: [
     "-m", "256M", "-boot", "c"], "hd.img", img("orvix.img"))
 
 case("floppy (CHS)", lambda i: [
-    "-fda", i, "-m", "256M", "-boot", "a"], "a.flp", img("orvix.flp"))
+    "-fda", i, "-m", "256M", "-boot", "a"], "a.flp", img("orvix.flp"),
+     storage="RAM only")
 
 case("CD-ROM", lambda i: [
-    "-cdrom", i, "-m", "256M", "-boot", "d"], "cd.iso", img("orvix.iso"))
+    "-cdrom", i, "-m", "256M", "-boot", "d"], "cd.iso", img("orvix.iso"),
+     storage="RAM only")
 
 # A USB stick is reached through the BIOS, not the IDE ports, so the
 # volume cannot be found on it -- RAM only is the expected answer here.
 case("USB stick", lambda i: [
     "-usb", "-drive", f"file={i},format=raw,if=none,id=stk",
     "-device", "usb-storage,drive=stk",
-    "-m", "256M", "-boot", "c"], "usb.img", img("orvix.img"))
+    "-m", "256M", "-boot", "c"], "usb.img", img("orvix.img"),
+     storage="RAM only")
 
 case("Multiboot", lambda i: [
     "-kernel", i, "-m", "256M"], "kernel.elf", img("kernel.elf"),
-    expect="text shell")
+    expect="text shell", storage="RAM only")
 
 case("Cirrus (24 bpp)", lambda i: [
     "-drive", f"file={i},format=raw,if=ide,index=0,media=disk",
@@ -148,7 +155,7 @@ case("UEFI + xHCI HID", uefi("vars4.fd", "256M", (
 # Booted from a USB stick with somebody else's disk in the machine: the
 # interlock has to leave that disk alone.
 case("UEFI + foreign disk", None, "uefi3.img", img("orvix.img"),
-     qemu="qemu-system-x86_64")
+     qemu="qemu-system-x86_64", storage="left alone")
 
 
 def make_foreign():
@@ -211,7 +218,9 @@ def run(c):
                                  txt)
            else "left alone" if "not an Orvix disk" in txt
            else "RAM only")
-    ok = got == c["expect"] and not broke(txt)
+    ok = (got == c["expect"] and vol == c["storage"] and not broke(txt))
+    if vol != c["storage"]:
+        vol += f" *** expected {c['storage']} ***"
 
     if hid:
         if all(has_hid(txt)):
@@ -229,7 +238,13 @@ def run(c):
         else:
             note = "  (foreign disk untouched)"
 
-    return report(ok, c["name"], got, vol + note)
+    ok = report(ok, c["name"], got, vol + note)
+    if not ok:
+        with LOCK:
+            for line in txt.splitlines():
+                if line.startswith("[orvix]") or broke(line):
+                    print("       | " + line)
+    return ok
 
 
 def read(log):
