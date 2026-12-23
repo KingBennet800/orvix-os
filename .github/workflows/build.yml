@@ -1,0 +1,56 @@
+# Build Orvix and boot it every way it supports, on every push.
+name: Build and boot
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential dosfstools mtools xorriso qemu-system-x86 ovmf \
+            gcc-multilib python3-cryptography python3-pil
+
+      - name: Build
+        run: make
+
+      - name: Cryptography, and reading pages, pictures and packages
+        run: |
+          python3 tools/crypto-test.py
+          python3 tools/page-test.py
+          python3 tools/picture-test.py
+
+      - name: Saving, and losing power while saving
+        run: python3 tools/volume-test.py
+
+      - name: Boot every supported way
+        run: python3 tools/boot-matrix.py
+
+      - name: Network, browser and packages
+        run: python3 tools/net-test.py
+
+      - name: The other two builds still build
+        run: |
+          make distclean && make FORCE_CHS=1
+          make distclean && make TEXTMODE=1
+
+      - name: Keep the boot logs if something failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-logs
+          path: |
+            build/matrix/*.log
+            build/net/*.log
+          if-no-files-found: ignore

@@ -7,10 +7,11 @@
  * Responsibilities:
  *   1. Collect the BIOS E820 physical memory map          -> 0x1000
  *   2. Publish a boot-info block for the kernel           -> 0x0500
- *   3. Read the kernel image off the boot disk            -> 0x10000
- *   4. Open the A20 gate
- *   5. Install a flat GDT and enter 32-bit protected mode
- *   6. Relocate the kernel to 1 MiB and jump to it
+ *   3. Open the A20 gate and enter unreal mode
+ *   4. Read the kernel image off the boot disk, by way of 0x10000,
+ *      straight to 1 MiB
+ *   5. Pick and set a VESA linear-framebuffer mode
+ *   6. Install a flat GDT, enter 32-bit protected mode and jump to it
  */
 
 	.code16
@@ -661,6 +662,7 @@ vbe_mem_have:
 
 	/* --- pick the largest mode that fits --- */
 	movl	$0, best_px
+	movb	$0, best_bpp
 	movw	$0xffff, best_mode
 	movw	$MODELIST, %si
 
@@ -686,8 +688,20 @@ vbe_mode:
 	jne	vbe_mode
 	cmpb	$6, MODE_INFO+0x1b	/* direct colour memory model */
 	jne	vbe_mode
-	cmpb	$32, MODE_INFO+0x19	/* the kernel's own pixel layout */
+
+	/* 32 bits a pixel is the kernel's own layout and always wins. 24
+	 * has to be repacked on its way to the screen, but it is a
+	 * desktop: older cards, and QEMU's Cirrus, offer nothing else at
+	 * a usable size. Once a 32-bit mode has been seen the 24-bit ones
+	 * are not looked at. */
+	movb	MODE_INFO+0x19, %al
+	cmpb	$32, %al
+	je	1f
+	cmpb	$24, %al
 	jne	vbe_mode
+	cmpb	$32, best_bpp
+	je	vbe_mode
+1:
 
 	movw	MODE_INFO+0x12, %ax	/* width  */
 	cmpw	$640, %ax
@@ -717,9 +731,13 @@ vbe_mode:
 	mull	%ebx
 	cmpl	budget_px, %eax
 	ja	vbe_mode		/* more than we can back */
+	movb	MODE_INFO+0x19, %bl
+	cmpb	best_bpp, %bl
+	jne	1f			/* the first, or 32 after 24 */
 	cmpl	best_px, %eax
 	jbe	vbe_mode		/* not an improvement */
-
+1:
+	movb	%bl, best_bpp
 	movl	%eax, best_px
 	movw	cur_mode, %ax
 	movw	%ax, best_mode
@@ -782,6 +800,7 @@ vbe_done:
 /* Working state for the mode scan. */
 budget_px:	.long 0
 best_px:	.long 0
+best_bpp:	.byte 0
 best_mode:	.word 0xffff
 
 cur_mode:	.word 0

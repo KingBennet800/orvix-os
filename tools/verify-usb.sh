@@ -29,8 +29,13 @@ bad()  { printf '  %s  %s\n' "${red}FAIL${off}" "$*"; fail=$((fail + 1)); }
 warn() { printf '  %s  %s\n' "${ylw}note${off}" "$*"; }
 die()  { printf '%s\n' "${red}error:${off} $*" >&2; exit 1; }
 
+# Fedora's names, then Debian's and Ubuntu's.
 OVMF=/usr/share/edk2/ovmf/OVMF_CODE.fd
 OVMF_VARS=/usr/share/edk2/ovmf/OVMF_VARS.fd
+if [ ! -f "$OVMF" ] && [ -f /usr/share/OVMF/OVMF_CODE_4M.fd ]; then
+    OVMF=/usr/share/OVMF/OVMF_CODE_4M.fd
+    OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.fd
+fi
 
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT

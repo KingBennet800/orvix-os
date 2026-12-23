@@ -1,18 +1,24 @@
 # ---------------------------------------------------------------------------
 # Orvix OS
 #
-#   make          build build/orvix.img
+#   make          build build/orvix.img, keeping the files saved in it
+#   make fresh    the same, but start with an empty volume
+#   make test     check saving, then boot every supported way in QEMU
 #   make run      boot the image in QEMU (graphical window)
 #   make run-tty  boot with the console on the terminal via COM1
 #   make debug    boot stopped, waiting for gdb on :1234
 #   make usb DEV=/dev/sdX   write the image to a USB stick (destructive)
 #   make verify-usb         check a written stick actually boots (read-only)
-#   make clean
+#   make clean     delete the build, keeping the files saved in the image
+#   make distclean delete everything, saved files included
 #
 # Disk layout
 #   LBA 0       stage 1 boot sector (512 bytes, 0x55AA signature)
 #   LBA 1..31   stage 2 loader
 #   LBA 32..    kernel image, flat binary, loaded to 1 MiB
+#   LBA 2048..  EFI System Partition, 32 MiB
+#   LBA 69632.. the Orvix Volume: everything the user has saved
+#   LBA 104448..  Doom's game data, when there is any
 # ---------------------------------------------------------------------------
 
 CC      := gcc
@@ -24,7 +30,6 @@ IMG     := $(BUILD)/orvix.img
 FLP     := $(BUILD)/orvix.flp
 ISO     := $(BUILD)/orvix.iso
 
-# 16 MiB image: room to grow, quick to write to a stick.
 # 64 MiB image: a megabyte of boot code and kernel, a 32 MiB EFI System
 # Partition, then the Orvix Volume, then the game data.
 IMG_SECTORS := 131072
@@ -46,7 +51,17 @@ VOL_LBA     := 69632
 WAD         ?= doom/DOOM1.WAD
 WAD_LBA     := 104448
 
-CFLAGS := -m32 -std=gnu11 -O2 \
+# The kernel has to fit between sector 32 and sector 2047, a little under a
+# megabyte, and Doom takes a good third of that. So most of it is built to be
+# small, and only what does the heavy lifting -- pixels, memory, ciphers,
+# and in Doom the renderer -- to be fast.
+FAST      := fb fbcon wall gui mem string crypto picture inflate
+FAST_DOOM := r_bsp r_data r_draw r_main r_plane r_segs r_things v_video \
+             i_video m_fixed tables doomgeneric_orvix orvix_libc
+OPT       := -Os
+$(FAST:%=$(BUILD)/%.o) $(FAST_DOOM:%=$(BUILD)/doom/%.o): OPT := -O2
+
+CFLAGS := -m32 -std=gnu11 \
           -ffreestanding -nostdlib -fno-builtin \
           -fno-pie -fno-pic -fno-stack-protector -fno-strict-aliasing \
           -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -62,7 +77,7 @@ ASFLAGS := -m32 -c -nostdlib -ffreestanding -Wa,--fatal-warnings
 # which are the small freestanding libc in doom/include; and warnings
 # turned down, because thirty-year-old source warns constantly and none
 # of it is ours to fix. The kernel's own sources keep -Wall -Wextra.
-DOOM_CFLAGS := -m32 -std=gnu11 -O2 \
+DOOM_CFLAGS := -m32 -std=gnu11 \
                -ffreestanding -nostdlib -fno-builtin \
                -fno-pie -fno-pic -fno-stack-protector -fno-strict-aliasing \
                -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -98,7 +113,7 @@ ifeq ($(TEXTMODE),1)
 ASFLAGS += -DNO_VBE
 endif
 
-KSRC := kernel/kmain.c kernel/vga.c kernel/serial.c kernel/printf.c \
+KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.c \
         kernel/string.c kernel/gdt.c kernel/idt.c kernel/timer.c \
         kernel/keyboard.c kernel/mem.c kernel/cpu.c kernel/rtc.c \
         kernel/ramfs.c kernel/shell.c kernel/divmod64.c \
@@ -108,7 +123,11 @@ KSRC := kernel/kmain.c kernel/vga.c kernel/serial.c kernel/printf.c \
         kernel/ata.c kernel/vol.c kernel/speaker.c \
         kernel/apps3.c kernel/apps4.c kernel/pci.c kernel/xhci.c \
         kernel/wadsrc.c kernel/doomapp.c kernel/usbhid.c kernel/ehci.c \
-        kernel/splash.c kernel/romfont.c
+        kernel/splash.c kernel/romfont.c \
+        kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
+        kernel/roots.c kernel/tls.c kernel/http.c \
+        kernel/html.c kernel/browser.c kernel/opk.c \
+        kernel/inflate.c kernel/picture.c
 KASM := kernel/entry.S kernel/isr.S
 
 # The UEFI loader is a 64-bit PE32+ application, so it is built with its
@@ -132,7 +151,7 @@ ESP     := $(BUILD)/esp.img
 KOBJ := $(patsubst kernel/%.c,$(BUILD)/%.o,$(KSRC)) \
         $(patsubst kernel/%.S,$(BUILD)/%.o,$(KASM))
 
-.PHONY: all clean run run-tty run-floppy run-iso debug usb size kill
+.PHONY: all fresh test packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
 .SUFFIXES:
 
 all: $(IMG) $(FLP) $(ISO)
@@ -153,7 +172,14 @@ $(BUILD):
 # That failure does not look like a build problem from the outside: it
 # looks like the window manager painting the wrong colours.
 $(BUILD)/%.o: kernel/%.c Makefile | $(BUILD)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(OPT) $(CFLAGS) -MMD -MP -c $< -o $@
+
+# The certificate authorities Orvix trusts. tools/net-test.py builds with
+# one of its own added, so that it can be every kind of website.
+ROOTS ?= kernel/roots.c
+
+$(BUILD)/roots.o: $(ROOTS) kernel/net.h Makefile | $(BUILD)
+	$(CC) $(OPT) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: kernel/%.S Makefile | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@
@@ -163,10 +189,10 @@ $(BUILD)/doom:
 	@mkdir -p $(BUILD)/doom
 
 $(BUILD)/doom/%.o: doom/engine/%.c Makefile | $(BUILD)/doom
-	$(CC) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(OPT) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/doom/%.o: doom/%.c Makefile | $(BUILD)/doom
-	$(CC) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(OPT) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/doom/%.o: doom/%.S Makefile | $(BUILD)/doom
 	$(CC) $(ASFLAGS) $< -o $@
@@ -246,25 +272,50 @@ $(ESP): $(EFI_APP) $(BUILD)/kernel.bin
 	@echo "  EFI system partition: $$(( $(ESP_SECTORS) / 2048 )) MiB"
 
 # ---- disk image -------------------------------------------------------
+# The volume is not something the build makes: it is what the person using
+# the last image saved. So it is lifted out of the old image and put back
+# into the new one, and the new image only takes the old one's place once
+# it is complete -- a build that fails half way costs nothing.
+#
+# The space after the volume's last block belongs to it too (it keeps its
+# second set of tables there), so what moves is everything up to the WAD.
+IMGVM := ^qemu-system-[^ ]* .*file=$(IMG),
+VOL_MAX := $(shell echo $$(( $(WAD_LBA) - $(VOL_LBA) )))
+has_volume = [ -f $(1) ] && [ "$$(dd if=$(1) bs=512 skip=$(VOL_LBA) count=1 \
+             status=none | head -c 4)" = "ORVX" ]
+
 $(IMG): $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin \
        $(ESP) tools/mkmbr.py
-	@ks=$$(( ( $$(stat -c%s $(BUILD)/kernel.bin) + 511 ) / 512 )); \
-	need=$$(( $(KERNEL_LBA) + ks + 1 )); \
-	if [ $$need -gt $(IMG_SECTORS) ]; then \
-	  echo "ERROR: kernel needs $$need sectors, image holds $(IMG_SECTORS)"; \
+	@if pgrep -f "$(IMGVM)" >/dev/null 2>&1; then \
+	  echo "ERROR: an Orvix VM is using $@, and anything it saved from"; \
+	  echo "       here on would be lost. Shut it down first: make kill"; \
 	  exit 1; \
 	fi
-	@dd if=/dev/zero of=$@ bs=512 count=$(IMG_SECTORS) status=none
-	@dd if=$(BUILD)/stage1.bin of=$@ conv=notrunc status=none
-	@dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=1 conv=notrunc status=none
-	@dd if=$(BUILD)/kernel.bin of=$@ bs=512 seek=$(KERNEL_LBA) \
+	@ks=$$(( ( $$(stat -c%s $(BUILD)/kernel.bin) + 511 ) / 512 )); \
+	if [ $$(( $(KERNEL_LBA) + ks )) -gt $(ESP_LBA) ]; then \
+	  echo "ERROR: the kernel is $$ks sectors and would run into the EFI"; \
+	  echo "       partition at sector $(ESP_LBA)"; \
+	  exit 1; \
+	fi
+	@rm -f $@.new
+	@dd if=/dev/zero of=$@.new bs=512 count=$(IMG_SECTORS) status=none
+	@dd if=$(BUILD)/stage1.bin of=$@.new conv=notrunc status=none
+	@dd if=$(BUILD)/stage2.bin of=$@.new bs=512 seek=1 conv=notrunc \
+	    status=none
+	@dd if=$(BUILD)/kernel.bin of=$@.new bs=512 seek=$(KERNEL_LBA) \
 	    conv=notrunc status=none
-	@dd if=$(ESP) of=$@ bs=512 seek=$(ESP_LBA) conv=notrunc status=none
-	@python3 tools/mkmbr.py $@ $(ESP_LBA) $(ESP_SECTORS) \
+	@dd if=$(ESP) of=$@.new bs=512 seek=$(ESP_LBA) conv=notrunc status=none
+	@python3 tools/mkmbr.py $@.new $(ESP_LBA) $(ESP_SECTORS) \
 	    $(VOL_LBA) $$(( $(IMG_SECTORS) - $(VOL_LBA) ))
 	@if [ -f "$(WAD)" ]; then \
-	  python3 tools/mkwad.py $@ $(WAD_LBA) "$(WAD)"; \
+	  python3 tools/mkwad.py $@.new $(WAD_LBA) "$(WAD)"; \
 	fi
+	@if $(call has_volume,$@); then \
+	  dd if=$@ of=$@.new bs=512 skip=$(VOL_LBA) seek=$(VOL_LBA) \
+	     count=$(VOL_MAX) conv=notrunc status=none || exit 1; \
+	  echo "  kept the files saved in the last image"; \
+	fi
+	@mv $@.new $@
 	@echo ""
 	@echo "  Orvix OS image ready: $@ ($$(( $(IMG_SECTORS) / 2048 )) MiB)"
 	@echo "    kernel.bin  $$(stat -c%s $(BUILD)/kernel.bin) bytes"
@@ -332,8 +383,8 @@ define check_running
 	fi
 endef
 
-# Stop any Orvix VM left running. Orvix keeps nothing on disk, so this
-# never loses data.
+# Stop any Orvix VM left running. This is pulling the plug: the volume
+# comes back as it was at the last save, about a second behind.
 kill:
 	@if pkill -f "$(VMPAT)" 2>/dev/null; then \
 	  echo "  stopped the running Orvix VM"; \
@@ -371,5 +422,33 @@ usb: $(IMG)
 verify-usb: $(IMG)
 	@tools/verify-usb.sh $(DEV)
 
+fresh:
+	rm -f $(IMG)
+	$(MAKE) all
+
+test: all
+	python3 tools/crypto-test.py
+	python3 tools/page-test.py
+	python3 tools/picture-test.py
+	python3 tools/volume-test.py
+	python3 tools/boot-matrix.py
+	python3 tools/net-test.py
+
+# The example packages, ready to install: build/packages/*.opk
+packages:
+	@mkdir -p $(BUILD)/packages
+	python3 tools/mkpkg.py sdk/examples/hello -o $(BUILD)/packages/hello.opk
+	python3 tools/mkpkg.py sdk/examples/life -o $(BUILD)/packages/life.opk
+
+# The image is the one thing in build/ that `make` cannot make again.
 clean:
+	@if $(call has_volume,$(IMG)); then \
+	  find $(BUILD) -mindepth 1 ! -path $(IMG) -delete; \
+	  echo "  kept $(IMG), which has saved files in it"; \
+	  echo "  (make distclean deletes that too)"; \
+	else \
+	  rm -rf $(BUILD); \
+	fi
+
+distclean:
 	rm -rf $(BUILD)

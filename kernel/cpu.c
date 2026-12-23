@@ -81,6 +81,8 @@ void cpu_detect(void)
 int cpu_has_pse(void) { return have_cpuid && (feat_edx & (1u << 3)); }
 int cpu_has_pat(void) { return have_cpuid && (feat_edx & (1u << 16)); }
 int cpu_has_msr(void) { return have_cpuid && (feat_edx & (1u << 5)); }
+int cpu_has_tsc(void)    { return (feat_edx >> 4) & 1; }
+int cpu_has_rdrand(void) { return (feat_ecx >> 30) & 1; }
 
 /* Doom is floating point throughout -- the renderer's whole coordinate
  * system is fixed point built on it -- so this is the one feature whose

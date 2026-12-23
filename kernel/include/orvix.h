@@ -13,7 +13,7 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "0.1.0"
+#define ORVIX_VERSION "1.3.0"
 #define ORVIX_CODENAME "Flint"
 
 /* ------------------------------------------------------------------ *
@@ -204,6 +204,7 @@ void sleep_ms(u32 ms);
 #define KEY_DELETE 0x106
 #define KEY_PGUP   0x107
 #define KEY_PGDN   0x108
+#define KEY_CAD    0x109		/* Ctrl-Alt-Del */
 
 /* A flag, not a key: ORed onto an ordinary character when Alt was held.
  * Alt-anything belongs to the desktop, so the shell can claim it before
@@ -213,6 +214,8 @@ void sleep_ms(u32 ms);
 #define KEY_ALT    0x200
 
 void keyboard_init(void);
+void sys_restart(void);		/* save, then restart; may ask instead */
+void sys_shutdown(void);	/* the same, then stop */
 int  kbd_getkey(void);		/* blocking, returns ASCII or KEY_* */
 void kbd_raw_inject(u8 scancode);	/* set-1 code, 0x80 bit = release */
 int  kbd_raw_poll(void);		/* 0 when empty */
@@ -239,6 +242,7 @@ u32  mouse_seq(void);
 int  mouse_poll(int *x, int *y, u8 *btn);
 int  mouse_take_wheel(void);
 void mouse_warp(int x, int y);
+void mouse_bounds(int w, int h);	/* the screen changed size */
 void mouse_inject(int dx, int dy, u8 buttons, int wheel);
 
 /* ------------------------------------------------------------------ *
@@ -279,7 +283,10 @@ u32    mem_limit(void);		/* one past the highest usable byte */
 u32    heap_used(void);
 u32    heap_total(void);
 void   mem_dump_map(void);
+void   pfree_contig(void *p, u32 frames);
 void  *palloc_contig(u32 frames);	/* contiguous physical run */
+void  *big_alloc(u32 bytes);	/* the same, for whoever counts in bytes */
+void   big_free(void *p, u32 bytes);	/* as many as were asked for */
 
 /* ------------------------------------------------------------------ *
  * cpu.c
@@ -291,6 +298,8 @@ void        cpu_print_features(void);
 int         cpu_has_pse(void);
 int         cpu_has_pat(void);
 int         cpu_has_msr(void);
+int         cpu_has_tsc(void);
+int         cpu_has_rdrand(void);
 int         cpu_has_fpu(void);	/* x87; Doom will not run without it */
 int         cpu_fpu_init(void);	/* clear CR0.EM, FNINIT; 0 if absent */
 __attribute__((noreturn)) void cpu_reboot(void);
@@ -314,11 +323,12 @@ struct rtc_time {
 	u16 year;
 };
 void rtc_read(struct rtc_time *t);
+int  rtc_second(void);		/* raw; -1 if it is changing */
 
 /* ------------------------------------------------------------------ *
  * ramfs.c - tiny in-memory filesystem
  * ------------------------------------------------------------------ */
-#define FS_MAX_FILES 32
+#define FS_MAX_FILES 64		/* as many as the volume has slots */
 #define FS_NAME_MAX  32
 
 struct fs_file {
@@ -335,6 +345,7 @@ struct fs_file  *fs_create(const char *name);
 int              fs_write(const char *name, const char *data, u32 len);
 int              fs_append(const char *name, const char *data, u32 len);
 int              fs_delete(const char *name);
+int              fs_full(void);		/* no slot for another file */
 int              fs_count(void);
 struct fs_file  *fs_at(int i);
 
@@ -378,8 +389,12 @@ int  fb_ready(void);
 int  fb_wc(void);		/* framebuffer is write-combining */
 u32  fb_flush_count(void);	/* regions pushed to the display */
 u64  fb_flush_pixels(void);
-int  fb_width(void);
+int  fb_width(void);		/* in layout pixels: see fb_set_scale() */
 int  fb_height(void);
+int  fb_phys_width(void);	/* what the display really has */
+int  fb_phys_height(void);
+int  fb_set_scale(int percent);	/* 0 picks one; 1 if it changed */
+int  fb_scale(void);		/* the percentage in effect */
 
 static inline u32 rgb(u8 r, u8 g, u8 b)
 {
@@ -408,8 +423,11 @@ struct font {
 	u16 size;
 };
 
-enum { FONT_UI, FONT_UI_BOLD, FONT_TITLE, FONT_MONO, FONT_COUNT };
-extern const struct font fonts[FONT_COUNT];
+enum { FONT_UI, FONT_UI_BOLD, FONT_TITLE, FONT_MONO,
+       FONT_DISPLAY,			/* digits and : . - only */
+       FONT_COUNT };
+enum { FONT_SCALES = 3 };		/* 100%, 150%, 200% */
+extern const struct font fonts[FONT_SCALES][FONT_COUNT];
 
 /* 1-bit 8x16 cells in VGA ROM font layout, for when the firmware
  * provides no ROM font of its own (which is always, under UEFI). */
@@ -424,13 +442,13 @@ int  fb_font_ascent(int font);
 int  fb_char_wf(char c, int font);
 
 /* Compositing helpers */
-void fb_blend(int x, int y, u32 color, u8 alpha);
 void fb_fill_alpha(int x, int y, int w, int h, u32 color, u8 alpha);
 void fb_gradient_v(int x, int y, int w, int h, u32 top, u32 bottom);
 void fb_round_rect_aa(int x, int y, int w, int h, int r, u32 color, u8 alpha);
 void fb_round_frame_aa(int x, int y, int w, int h, int r, u32 color,
 		       u8 alpha, int thickness);
 void fb_shadow(int x, int y, int w, int h, int r, int spread, int dy);
+void fb_indexed(const u8 *src, const u32 *lut);	/* the whole display */
 void fb_circle(int cx, int cy, int r, u32 color, u8 alpha);
 void fb_line(int x0, int y0, int x1, int y1, int thick, u32 color, u8 alpha);
 
@@ -438,27 +456,30 @@ void fb_bounds_set(int x, int y, int w, int h);	/* repaint region */
 void fb_bounds_reset(void);
 void fb_clip_set(int x, int y, int w, int h);
 void fb_clip_reset(void);
-void fb_clip_get(struct rect *r);
 
 void fb_pixel(int x, int y, u32 c);
 void fb_fill(int x, int y, int w, int h, u32 c);
-void fb_blit32(int x, int y, int w, int h, const u32 *src, int stride);
+/* Centre an image in a box at the largest whole-number size that fits. */
+void fb_blit_fit(int x, int y, int w, int h, const u32 *src, int sw, int sh,
+		 u32 border);
+/* alpha << 24 | rgb with the alpha multiplied in; any size to any size */
+void fb_image(int x, int y, int w, int h, const u32 *src, int sw, int sh);
 void fb_frame(int x, int y, int w, int h, u32 c);	/* 1px outline */
-void fb_round_rect(int x, int y, int w, int h, int r, u32 fill, long outline);
 void fb_hline(int x, int y, int w, u32 c);
 void fb_vline(int x, int y, int h, u32 c);
-void fb_dither(int x, int y, int w, int h, u32 a, u32 b);
 void fb_char(int x, int y, char ch, u32 fg, long bg, int bold);
 void fb_text(int x, int y, const char *s, u32 fg, long bg, int bold);
 int  fb_text_w(const char *s, int bold);
-void fb_mask(int x, int y, int w, int h, const u8 *bits,
-	     const u8 *mask, u32 fg, u32 bg);
+/* Round off the bottom corners of something already drawn, by putting
+ * back what was behind them: save before drawing, restore after. */
+void fb_corners_save(int x, int y, int w, int h, int r);
+void fb_corners_restore(int x, int y, int w, int h, int r);
+/* The buffer needs room for the largest scale: FB_SCALED(w) by (h). */
+#define FB_SCALED(n) ((n) * 2)
 void fb_save_rect(int x, int y, int w, int h, u32 *buf);
 void fb_restore_rect(int x, int y, int w, int h, const u32 *buf);
 void fb_scroll(int dy, u32 fill);
 void fb_flush(void);
-void fb_capture_full(u32 *dst);
-void fb_blit_full(const u32 *src);
 void fb_flush_rect(int x, int y, int w, int h);
 
 /* ------------------------------------------------------------------ *
@@ -478,8 +499,8 @@ u8   fbcon_get_color(void);
  * next repaint without any reload step.
  * ------------------------------------------------------------------ */
 enum {					/* setting ids */
-	S_THEME, S_ACCENT, S_RADIUS, S_GAP, S_RAIL_SIDE, S_RAIL_W,
-	S_DENSITY, S_RULERS, S_FOCUS_RULE, S_SHADOWS,
+	S_THEME, S_ACCENT, S_WALL, S_SCALE, S_RADIUS, S_GAP, S_RAIL_SIDE, S_RAIL_W,
+	S_DENSITY, S_SHADOWS, S_FOCUS_RULE, S_RULERS,
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
 	S_SOLO, S_OPEN_SIDE, S_SERIAL,
@@ -507,6 +528,7 @@ int         cfg_nchoices(int id);
 const char *cfg_choice(int id, int i);
 const char *cfg_value_text(int id, char *buf, int n);
 const char *cfg_cat_name(int c);
+u32         cfg_accent(int i);		/* what an accent looks like */
 void        cfg_reset_all(void);
 int         cfg_write_file(void);
 
@@ -546,7 +568,8 @@ enum {
 	PKG_EDEPTH,
 	PKG_ENOSPC,
 	PKG_EREQUIRED,
-	PKG_ESSENTIAL
+	PKG_ESSENTIAL,
+	PKG_EBAD
 };
 
 void        pkg_init(void);
@@ -618,6 +641,7 @@ int         vol_mount(void);		/* 0 restored, 1 formatted, -1 no */
 int         vol_format(const char *label);
 int         vol_load(void);		/* disk -> memory, returns files */
 int         vol_sync(void);		/* memory -> disk, returns files */
+int         vol_flush(void);		/* now, if anything is unsaved */
 int         vol_tick(void);		/* flush after a lull; 1 if wrote */
 void        vol_touch(void);		/* something changed */
 int         vol_dirty(void);

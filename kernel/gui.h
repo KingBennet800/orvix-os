@@ -7,10 +7,9 @@
 /* ------------------------------------------------------------------ *
  * Theme - "Strand"
  *
- * Warm paper on near-black, one vermilion accent, hairline rules. The
- * shell is typographic rather than glassy: no wallpaper, no gradients,
- * no translucency, because panels tile the screen and nothing shows
- * through anything else.
+ * Warm paper over folds of dark cloth, one vermilion accent, hairline
+ * rules. Everything lit is lit by the accent, so there is one colour to
+ * change and the whole desktop goes with it.
  * ------------------------------------------------------------------ */
 #define C_BLACK     RGB(0x00, 0x00, 0x00)
 #define C_WHITE     RGB(0xff, 0xff, 0xff)
@@ -21,7 +20,7 @@ enum {
 	TH_WIN, TH_HEAD, TH_HEAD_OFF, TH_SEP, TH_FIELD, TH_CHIP,
 	TH_TEXT, TH_TEXT2, TH_TEXT3,
 	TH_RAIL, TH_TRACK, TH_TRACK_TOP,
-	TH_ACCENT, TH_ACCENT_D, TH_OK, TH_WARN,
+	TH_ACCENT, TH_ACCENT_T, TH_ACCENT_D, TH_FILL, TH_FILL_D, TH_OFF, TH_OK, TH_WARN,
 	TH_DWIN, TH_DHEAD, TH_DHEAD_OFF, TH_DSEP, TH_DTEXT, TH_DTEXT2,
 	TH_COUNT
 };
@@ -41,7 +40,15 @@ extern u32 theme[TH_COUNT];
 #define C_TRACK     (theme[TH_TRACK])
 #define C_TRACK_TOP (theme[TH_TRACK_TOP])
 #define C_ACCENT    (theme[TH_ACCENT])
-#define C_ACCENT_D  (theme[TH_ACCENT_D])
+/* The accent has to do three jobs, and one colour is not legible in all
+ * of them. C_ACCENT is the accent itself, for marks and rules. C_ACCENT_T
+ * is for words in the accent colour on a window. C_FILL is for a filled
+ * control with white words on it, and C_FILL_D the same one pressed. */
+#define C_ACCENT_T  (theme[TH_ACCENT_T])
+#define C_ACCENT_D  (theme[TH_ACCENT_D])	/* the same, on dark chrome */
+#define C_FILL      (theme[TH_FILL])
+#define C_FILL_D    (theme[TH_FILL_D])
+#define C_OFF       (theme[TH_OFF])	/* words on a disabled control */
 #define C_OK        (theme[TH_OK])
 #define C_WARN      (theme[TH_WARN])
 #define C_DWIN      (theme[TH_DWIN])
@@ -97,39 +104,55 @@ struct window {
 	int  min_w, min_h;
 	char title[40];
 	int  dark;			/* dark chrome and content      */
+	int  app;			/* APP_*, if the rail needs it  */
 	int  scroll;
 	int  scroll_max;
 	void (*draw)(struct window *);
 	void (*click)(struct window *w, int x, int y, int down, int dbl);
 	void (*motion)(struct window *w, int x, int y);
 	void (*wheel)(struct window *w, int notches);
+	void (*hover)(struct window *w, int x, int y);	/* no button down */
 	void (*key)(struct window *w, int key);
 	void (*closed)(struct window *w);
+	/* Asked before the user closes the window or the machine goes
+	 * down. Returns 1 if there is nothing to lose; otherwise puts the
+	 * question on screen itself and returns 0. */
+	int  (*can_close)(struct window *w);
 	/* Animation. An app that needs to move on its own sets tick_ms to
 	 * its frame interval; the window manager calls tick() that often
 	 * and repaints, so nothing has to busy-wait or block the desktop. */
 	void (*tick)(struct window *w);
 	u32   tick_ms, tick_at;
+	int   background;		/* tick even when minimised */
 	void *data;
 };
 
 struct window *win_open(const char *title, int x, int y, int w, int h);
 void           win_close(struct window *w);
+void           win_request_close(struct window *w);	/* may ask first */
+struct window *win_named(const char *title);
 void           win_focus(struct window *w);
 struct window *win_front(void);
+void           gui_apply_scale(void);	/* the look.scale setting */
 void           gui_invalidate(void);		/* request a repaint */
 void           gui_pump(void);			/* paint one frame now */
 void           gui_repaint(struct window *w);	/* same, as a tick callback */
 void           gui_damage(int x, int y, int w, int h);
 void           gui_damage_win(struct window *w);
 
+int            wall_paint(void);		/* the wallpaper; 0 if none */
+
 /* Shared chrome helpers, so apps look like the rest of the system. */
+void ui_arrow(int x, int y, int w, int h, int dir);
+void ui_date(char *buf, int n, const struct rtc_time *t);
+const char *ui_month(int m);
 /* Buttons come in three weights: primary is filled with the accent,
  * normal is a light chip, quiet is text only. */
 enum { BTN_NORMAL, BTN_PRIMARY, BTN_QUIET };
 
 void ui_button(int x, int y, int w, int h, const char *label,
 	       int pressed, int enabled, int style);
+void ui_text_fit(int x, int y, int w, const char *s, int font, u32 color);
 int  ui_hit(int px, int py, int x, int y, int w, int h);
 void ui_shadow_frame(int x, int y, int w, int h);
 void ui_scrollbar(int x, int y, int h, int pos, int range, int page);
@@ -168,6 +191,15 @@ void app_sheet(void);
 void app_snake(void);
 void app_tones(void);
 void app_doom(void);
+void app_browser(const char *url);
+void app_open_file(const char *name);	/* with whatever suits it */
+void app_install(const void *opk, u32 n, const char *from);
+
+/* Applications that came in packages, by number */
+struct window *app_window(int app);
+void rail_add(int app, const char *name, int group);
+void rail_drop(int app);
+const char *pkg_app_title(int app);
 int  doom_app_open(void);
 int  doom_app_fps(void);
 

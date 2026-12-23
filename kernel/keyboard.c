@@ -152,7 +152,7 @@ static void on_key(struct regs *r)
 		case 0x4d: push(KEY_RIGHT  | (alt ? KEY_ALT : 0)); return;
 		case 0x47: push(KEY_HOME);   return;
 		case 0x4f: push(KEY_END);    return;
-		case 0x53: push(KEY_DELETE); return;
+		case 0x53: push(ctrl && alt ? KEY_CAD : KEY_DELETE); return;
 		case 0x49: push(KEY_PGUP);   return;
 		case 0x51: push(KEY_PGDN);   return;
 		default:                     return;
@@ -286,6 +286,15 @@ int kbd_poll(void)
 		return 0;
 	k = buf[tail];
 	tail = (tail + 1) % BUF_SIZE;
+
+	/* Taken here, where the key is read rather than where it arrives,
+	 * so that it works in the desktop and the text shell alike and the
+	 * disk is never written from inside an interrupt. It comes back if
+	 * something had unsaved work and is now asking about it. */
+	if (k == KEY_CAD) {
+		sys_restart();
+		return 0;
+	}
 	return k;
 }
 

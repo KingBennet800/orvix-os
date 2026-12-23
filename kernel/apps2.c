@@ -8,14 +8,19 @@
  * on and off, and it is useful to read the two halves together.
  */
 #include "gui.h"
+#include "opk.h"
 
 
 /* ================================================================== *
  * Package Manager
  * ================================================================== */
-#define PM_ROW   16
-#define PM_ROWS  9
-#define PM_LISTH (PM_ROW * PM_ROWS)
+#define PM_ROW   28
+#define PM_PAD   16
+#define PM_TOP   42			/* where the list starts  */
+#define PM_INFO  (UI_LINE * 4 + 22)	/* the selection, spelled out */
+#define PM_FOOT  50
+#define PM_BTN_W 84
+#define PM_BTN_H 30
 
 struct pm_state {
 	int  sel;
@@ -33,124 +38,133 @@ static void pm_say(struct pm_state *st, const char *fmt, ...)
 	__builtin_va_end(ap);
 }
 
+/* As many rows as the window has room for. */
+static int pm_rows(const struct window *w)
+{
+	int n = (w->h - PM_TOP - PM_INFO - PM_FOOT) / PM_ROW;
+
+	return n < 1 ? 1 : n;
+}
+
+static int pm_max_top(const struct window *w)
+{
+	int n = pkg_count() - pm_rows(w);
+
+	return n < 0 ? 0 : n;
+}
+
+/* "requires  a, b, c" -- or whatever it says when there is nothing. */
+static void pm_join(char *out, int size, const char *const *list, int n,
+		    const char *none)
+{
+	int i, o = 0;
+
+	if (!n)
+		strzcpy(out, none, (size_t)size);
+	for (i = 0; i < n && o < size; i++)
+		o += snprintf(out + o, (size_t)(size - o), "%s%s",
+			      i ? ", " : "", list[i]);
+}
+
+static void pm_fact(struct window *w, int y, const char *name,
+		    const char *value)
+{
+	fb_text_f(w->x + PM_PAD, y, name, FONT_UI, C_TEXT_3);
+	ui_text_fit(w->x + PM_PAD + 76, y, w->w - PM_PAD * 2 - 76, value,
+		    FONT_UI, C_TEXT_2);
+}
+
 static void pm_draw(struct window *w)
 {
 	struct pm_state *st = w->data;
-	int n = pkg_count();
-	int lx = w->x + 8, ly = w->y + 26;
-	int lw = w->w - 16 - SCROLLBAR_W;
-	char buf[96];
-	int i;
+	int n = pkg_count(), rows = pm_rows(w);
+	int ly = w->y + PM_TOP, i;
+	int right = w->x + w->w - PM_PAD - SCROLLBAR_W;
+	char buf[128];
 
-	ui_label(w->x + 8, w->y + 6, "Available packages", 1);
-	snprintf(buf, sizeof(buf), "%d installed, %u KB",
-		 pkg_installed_count(), pkg_installed_bytes() / 1024);
-	ui_label(w->x + w->w - 8 - fb_text_w(buf, 0), w->y + 6, buf, 0);
+	/* Packages come and go behind this window's back too. */
+	if (st->sel >= n)
+		st->sel = n - 1;
+	if (st->top > pm_max_top(w))
+		st->top = pm_max_top(w);
 
-	ui_sunken(lx, ly, lw, PM_LISTH);
+	ui_eyebrow(w->x + PM_PAD, w->y + 12, "PACKAGES", C_TEXT_3);
+	snprintf(buf, sizeof(buf), "%d of %d installed, %u KB",
+		 pkg_installed_count(), n, pkg_installed_bytes() / 1024);
+	fb_text_f(w->x + w->w - PM_PAD - fb_text_wf(buf, FONT_UI), w->y + 12,
+		  buf, FONT_UI, C_TEXT_2);
+	ui_hairline(w->x, ly - 1, w->w);
 
-	for (i = 0; i < PM_ROWS; i++) {
+	for (i = 0; i < rows && st->top + i < n; i++) {
 		int idx = st->top + i;
-		int ry = ly + i * PM_ROW;
-		int sel, inst;
-		u32 ink;
+		int ry = ly + i * PM_ROW, ty = ry + (PM_ROW - UI_LINE) / 2;
+		int inst = pkg_is_installed(idx);
+		const char *state = inst ? "Installed" : "Not installed";
 
-		if (idx >= n)
-			break;
-		sel  = (idx == st->sel);
-		inst = pkg_is_installed(idx);
-		ink  = sel ? C_WHITE : C_BLACK;
-
-		if (sel)
-			fb_fill(lx + 1, ry, lw - 2, PM_ROW, C_BLACK);
-
-		/* a filled box marks an installed package */
-		fb_frame(lx + 5, ry + 3, 9, 9, ink);
-		if (inst)
-			fb_fill(lx + 7, ry + 5, 5, 5, ink);
-
-		fb_text(lx + 20, ry, pkg_name(idx), ink, -1, inst);
-		fb_text(lx + 150, ry, pkg_version(idx), ink, -1, 0);
-		fb_text(lx + 215, ry, pkg_category(idx),
-			sel ? C_WHITE : C_TEXT_2, -1, 0);
-	}
-
-	ui_scrollbar(lx + lw + 1, ly, PM_LISTH, st->top, n, PM_ROWS);
-
-	/* details for the selection */
-	{
-		int dy = ly + PM_LISTH + 10;
-		const char *lst[3];
-		int ln, k;
-
-		fb_hline(w->x + 8, dy - 4, w->w - 16, C_SEP);
-
-		if (st->sel >= 0 && st->sel < n) {
-			fb_text(w->x + 8, dy, pkg_summary(st->sel),
-				C_BLACK, -1, 0);
-			dy += 17;
-
-			snprintf(buf, sizeof(buf), "%s %s   %u bytes   %s",
-				 pkg_name(st->sel), pkg_version(st->sel),
-				 pkg_size(st->sel),
-				 pkg_is_installed(st->sel) ? "INSTALLED"
-							   : "not installed");
-			fb_text(w->x + 8, dy, buf, C_TEXT_2, -1, 0);
-			dy += 17;
-
-			pkg_deps_of(st->sel, lst, &ln);
-			strcpy(buf, "requires: ");
-			if (!ln) {
-				strcpy(buf + 10, "nothing");
-			} else {
-				int o = 10;
-
-				for (k = 0; k < ln; k++) {
-					int l = (int)strlen(lst[k]);
-
-					if (k) buf[o++] = ' ';
-					memcpy(buf + o, lst[k], (size_t)l);
-					o += l;
-				}
-				buf[o] = '\0';
-			}
-			fb_text(w->x + 8, dy, buf, C_TEXT_2, -1, 0);
-			dy += 17;
-
-			pkg_files_of(st->sel, lst, &ln);
-			if (ln) {
-				int o;
-
-				strcpy(buf, "files: ");
-				o = 7;
-				for (k = 0; k < ln; k++) {
-					int l = (int)strlen(lst[k]);
-
-					if (k) buf[o++] = ' ';
-					memcpy(buf + o, lst[k], (size_t)l);
-					o += l;
-				}
-				buf[o] = '\0';
-				fb_text(w->x + 8, dy, buf, C_TEXT_2, -1, 0);
-			} else if (pkg_app(st->sel) != APP_NONE) {
-				snprintf(buf, sizeof(buf),
-					 "provides the %s application",
-					 apps_title(pkg_app(st->sel)));
-				fb_text(w->x + 8, dy, buf, C_TEXT_2, -1, 0);
-			}
+		/* The same selection Settings uses: a mark in the accent
+		 * and a tint, so the text keeps its own colours. */
+		if (idx == st->sel) {
+			fb_fill(w->x, ry, w->w, PM_ROW, C_HEAD);
+			fb_fill(w->x, ry, 3, PM_ROW, C_ACCENT);
 		}
+		fb_text_f(w->x + PM_PAD, ty, pkg_name(idx),
+			  inst ? FONT_UI_BOLD : FONT_UI, C_TEXT);
+		fb_text_f(w->x + PM_PAD + 150, ty, pkg_version(idx), FONT_UI,
+			  C_TEXT_2);
+		fb_text_f(w->x + PM_PAD + 220, ty, pkg_category(idx), FONT_UI,
+			  C_TEXT_2);
+		fb_text_f(right - fb_text_wf(state, FONT_UI), ty, state,
+			  FONT_UI, inst ? C_TEXT : C_TEXT_3);
+	}
+	ui_scrollbar(w->x + w->w - SCROLLBAR_W, ly, rows * PM_ROW, st->top, n,
+		     rows);
+
+	/* ---- the selection ---- */
+	{
+		int y = w->y + w->h - PM_FOOT - PM_INFO;
+		const char *lst[8];
+		int ln;
+
+		ui_hairline(w->x, y, w->w);
+		y += 11;
+		ui_text_fit(w->x + PM_PAD, y, w->w - PM_PAD * 2,
+			    pkg_summary(st->sel), FONT_UI_BOLD, C_TEXT);
+		y += UI_LINE;
+
+		snprintf(buf, sizeof(buf), "%u bytes", pkg_size(st->sel));
+		pm_fact(w, y, "Size", buf);
+		y += UI_LINE;
+
+		pkg_deps_of(st->sel, lst, &ln);
+		pm_join(buf, sizeof(buf), lst, ln, "nothing else");
+		pm_fact(w, y, "Needs", buf);
+		y += UI_LINE;
+
+		pkg_files_of(st->sel, lst, &ln);
+		if (!ln && pkg_app(st->sel) != APP_NONE)
+			snprintf(buf, sizeof(buf), "the %s application",
+				 apps_title(pkg_app(st->sel)));
+		else
+			pm_join(buf, sizeof(buf), lst, ln, "no files");
+		pm_fact(w, y, "Provides", buf);
 	}
 
-	/* actions */
+	/* ---- what to do with it ---- */
 	{
-		int by = w->y + w->h - 32;
-		int inst = st->sel >= 0 && pkg_is_installed(st->sel);
+		int y = w->y + w->h - PM_FOOT;
+		int by = y + (PM_FOOT - PM_BTN_H) / 2;
+		int inst = pkg_is_installed(st->sel);
+		int tx = w->x + PM_PAD + (PM_BTN_W + 8) * 2 + 8;
 
-		ui_button(w->x + 8, by, 80, 24, "Install",
-			  st->pressed == 1, !inst, !inst);
-		ui_button(w->x + 96, by, 80, 24, "Remove",
-			  st->pressed == 2, inst, 0);
-		fb_text(w->x + 188, by + 5, st->status, C_BLACK, -1, 0);
+		fb_fill(w->x, y, w->w, PM_FOOT, C_HEAD_OFF);
+		ui_hairline(w->x, y, w->w);
+		ui_button(w->x + PM_PAD, by, PM_BTN_W, PM_BTN_H, "Install",
+			  st->pressed == 1, !inst, BTN_PRIMARY);
+		ui_button(w->x + PM_PAD + PM_BTN_W + 8, by, PM_BTN_W, PM_BTN_H,
+			  "Remove", st->pressed == 2, inst, BTN_NORMAL);
+		ui_text_fit(tx, by + (PM_BTN_H - UI_LINE) / 2,
+			    w->x + w->w - GRIP - tx, st->status, FONT_UI,
+			    C_TEXT_2);
 	}
 }
 
@@ -162,7 +176,7 @@ static void pm_do_install(struct pm_state *st)
 		return;
 	r = pkg_install(pkg_name(st->sel), NULL);
 	if (r == PKG_OK)
-		pm_say(st, "installed %s %s", pkg_name(st->sel),
+		pm_say(st, "Installed %s %s", pkg_name(st->sel),
 		       pkg_version(st->sel));
 	else
 		pm_say(st, "%s: %s", pkg_name(st->sel), pkg_strerror(r));
@@ -171,24 +185,41 @@ static void pm_do_install(struct pm_state *st)
 static void pm_do_remove(struct pm_state *st)
 {
 	const char *blocker = NULL;
+	char name[24];
 	int r;
 
 	if (st->sel < 0)
 		return;
-	r = pkg_remove(pkg_name(st->sel), &blocker);
-	if (r == PKG_OK)
-		pm_say(st, "removed %s", pkg_name(st->sel));
-	else if (r == PKG_EREQUIRED && blocker)
-		pm_say(st, "%s is needed by %s", pkg_name(st->sel), blocker);
+	strzcpy(name, pkg_name(st->sel), sizeof(name));
+	r = pkg_remove(name, &blocker);
+	if (r == PKG_OK) {
+		/* One that was added is gone from the list altogether. */
+		if (st->sel >= pkg_count())
+			st->sel = pkg_count() - 1;
+		pm_say(st, "Removed %s", name);
+	} else if (r == PKG_EREQUIRED && blocker)
+		pm_say(st, "%s is needed by %s", name, blocker);
 	else
-		pm_say(st, "%s: %s", pkg_name(st->sel), pkg_strerror(r));
+		pm_say(st, "%s: %s", name, pkg_strerror(r));
+}
+
+/* Twice on a package: install it, or, if there is something to open, open
+ * it. Never remove one that would have to be found again. */
+static void pm_do_twice(struct pm_state *st)
+{
+	if (!pkg_is_installed(st->sel))
+		pm_do_install(st);
+	else if (!pkg_is_added(st->sel))
+		pm_do_remove(st);
+	else if (!pkg_launch(pkg_name(st->sel)))
+		pm_say(st, "Installed. It has no program to open");
 }
 
 static void pm_click(struct window *w, int mx, int my, int down, int dbl)
 {
 	struct pm_state *st = w->data;
-	int ly = 26, lw = w->w - 16 - SCROLLBAR_W;
-	int by = w->h - 32;
+	int by = w->h - PM_FOOT + (PM_FOOT - PM_BTN_H) / 2;
+	int rows = pm_rows(w);
 
 	if (!down) {
 		if (st->pressed == 1)
@@ -200,48 +231,27 @@ static void pm_click(struct window *w, int mx, int my, int down, int dbl)
 		return;
 	}
 
-	if (ui_hit(mx, my, 8, by, 80, 24)) {
-		if (st->sel >= 0 && !pkg_is_installed(st->sel))
+	if (ui_hit(mx, my, PM_PAD, by, PM_BTN_W, PM_BTN_H)) {
+		if (!pkg_is_installed(st->sel))
 			st->pressed = 1;
-		gui_invalidate();
-		return;
-	}
-	if (ui_hit(mx, my, 96, by, 80, 24)) {
-		if (st->sel >= 0 && pkg_is_installed(st->sel))
+	} else if (ui_hit(mx, my, PM_PAD + PM_BTN_W + 8, by, PM_BTN_W,
+			  PM_BTN_H)) {
+		if (pkg_is_installed(st->sel))
 			st->pressed = 2;
-		gui_invalidate();
-		return;
-	}
+	} else if (ui_hit(mx, my, w->w - SCROLLBAR_W, PM_TOP, SCROLLBAR_W,
+			  rows * PM_ROW)) {
+		/* Straight to that part of the list. */
+		st->top = pm_max_top(w) * (my - PM_TOP) / (rows * PM_ROW - 1);
+	} else if (ui_hit(mx, my, 0, PM_TOP, w->w, rows * PM_ROW)) {
+		int idx = st->top + (my - PM_TOP) / PM_ROW;
 
-	/* scrollbar arrows */
-	if (ui_hit(mx, my, 8 + lw + 1, ly, SCROLLBAR_W, SCROLLBAR_W)) {
-		if (st->top > 0)
-			st->top--;
-		gui_invalidate();
-		return;
-	}
-	if (ui_hit(mx, my, 8 + lw + 1, ly + PM_LISTH - SCROLLBAR_W,
-		   SCROLLBAR_W, SCROLLBAR_W)) {
-		if (st->top + PM_ROWS < pkg_count())
-			st->top++;
-		gui_invalidate();
-		return;
-	}
-
-	if (ui_hit(mx, my, 8, ly, lw, PM_LISTH)) {
-		int idx = st->top + (my - ly) / PM_ROW;
-
-		if (idx >= 0 && idx < pkg_count()) {
+		if (idx < pkg_count()) {
 			st->sel = idx;
-			if (dbl) {
-				if (pkg_is_installed(idx))
-					pm_do_remove(st);
-				else
-					pm_do_install(st);
-			}
+			if (dbl)
+				pm_do_twice(st);
 		}
-		gui_invalidate();
 	}
+	gui_invalidate();
 }
 
 static void pm_key(struct window *w, int key)
@@ -259,18 +269,15 @@ static void pm_key(struct window *w, int key)
 			st->sel++;
 		break;
 	case '\n':
-		if (pkg_is_installed(st->sel))
-			pm_do_remove(st);
-		else
-			pm_do_install(st);
+		pm_do_twice(st);
 		break;
 	default:
 		return;
 	}
 	if (st->sel < st->top)
 		st->top = st->sel;
-	if (st->sel >= st->top + PM_ROWS)
-		st->top = st->sel - PM_ROWS + 1;
+	if (st->sel >= st->top + pm_rows(w))
+		st->top = st->sel - pm_rows(w) + 1;
 	gui_invalidate();
 }
 
@@ -281,15 +288,14 @@ static void pm_wheel(struct window *w, int notches)
 	st->top -= notches * cfg(S_WHEEL);
 	if (st->top < 0)
 		st->top = 0;
-	if (st->top > pkg_count() - 1)
-		st->top = pkg_count() - 1;
+	if (st->top > pm_max_top(w))
+		st->top = pm_max_top(w);
 	gui_invalidate();
 }
 
 void app_packages(void)
 {
-	struct window *w = win_open("Package Manager", 110, 70,
-				    520, 330);
+	struct window *w = win_open("Package Manager", 0, 0, 600, 460);
 	struct pm_state *st;
 
 	if (!w)
@@ -300,7 +306,9 @@ void app_packages(void)
 		return;
 	}
 	st->sel = 0;
-	pm_say(st, "double-click a package to install or remove it");
+	pm_say(st, ".opk files install from Files or the web");
+	w->min_w = 480;
+	w->min_h = PM_TOP + PM_ROW * 3 + PM_INFO + PM_FOOT;
 	w->data = st;
 	w->draw = pm_draw;
 	w->click = pm_click;
@@ -325,13 +333,22 @@ struct settings_state {
 	int cat;
 	int sel;
 	int top;
-	int pressed;			/* -2 reset, -1 save, >=0 a row */
+	int asked;			/* Reset has been clicked once */
 	char status[72];
 };
 
 static int set_row_h(void)
 {
 	return cfg(S_DENSITY) ? SET_ROW_T : SET_ROW_C;
+}
+
+#define SET_FOOT 36			/* the status line */
+
+static int set_visible(const struct window *w)
+{
+	int n = (w->h - 14 - SET_FOOT - 4) / set_row_h();
+
+	return n < 1 ? 1 : n;
 }
 
 /* Rows currently listed, in table order, filtered by category. */
@@ -354,6 +371,67 @@ static void set_say(struct settings_state *st, const char *fmt, ...)
 	__builtin_va_end(ap);
 }
 
+/* What the setting is now, and by what name the shell and settings.conf
+ * know it. */
+static void set_report(struct settings_state *st, int id)
+{
+	char v[24];
+
+	cfg_value_text(id, v, sizeof(v));
+	if (id == S_SCALE && cfg(id) && cfg(id) * 50 + 50 != fb_scale())
+		set_say(st, "This screen only has room for %d%%", fb_scale());
+	else
+		set_say(st, "%s = %s", cfg_key(id), v);
+}
+
+/* Where a picker goes, for drawing it and for clicking on it: one place,
+ * because the two disagreeing by a few pixels is a picker that chooses
+ * the option next to the one you pointed at. Segments are as wide as the
+ * longest choice needs, not as wide as the row allows, which is what
+ * used to push them over the label. Returns the width of one. */
+#define SWATCH 34
+
+static int set_segw(int id)
+{
+	int i, widest = 0;
+
+	if (id == S_ACCENT)
+		return SWATCH;
+	for (i = 0; i < cfg_nchoices(id); i++) {
+		int cw = fb_text_wf(cfg_choice(id, i), FONT_UI);
+
+		if (cw > widest)
+			widest = cw;
+	}
+	return widest + 22;
+}
+
+/* How much of the right-hand end of a row its control takes. */
+static int set_control_w(int id)
+{
+	switch (cfg_type(id)) {
+	case ST_BOOL: return 46;
+	case ST_INT:  return 26 + 54 + 26;
+	default:      return set_segw(id) * cfg_nchoices(id);
+	}
+}
+
+/* Accents are shown rather than named. */
+static void set_swatches(int sx, int y, int h)
+{
+	int i;
+
+	for (i = 0; i < cfg_nchoices(S_ACCENT); i++) {
+		int cx = sx + i * SWATCH + SWATCH / 2, cy = y + h / 2;
+
+		if (cfg(S_ACCENT) == i) {
+			fb_circle(cx, cy, 14, C_TEXT, 255);
+			fb_circle(cx, cy, 12, C_WIN, 255);
+		}
+		fb_circle(cx, cy, 9, cfg_accent(i), 255);
+	}
+}
+
 /* The control for one row: a switch, a stepper, or a segmented picker. */
 static void set_control(int id, int x, int y, int w, int h, int active)
 {
@@ -367,12 +445,12 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 		int tx = x + w - tw, ty = y + (h - th) / 2;
 
 		fb_round_rect_aa(tx, ty, tw, th, th / 2,
-				 on ? C_ACCENT : C_CHIP, 255);
+				 on ? C_FILL : C_CHIP, 255);
 		if (!on)
-			fb_round_frame_aa(tx, ty, tw, th, th / 2, C_SEP,
+			fb_round_frame_aa(tx, ty, tw, th, th / 2, C_TEXT_3,
 					  255, 1);
 		fb_circle(on ? tx + tw - th / 2 : tx + th / 2, ty + th / 2,
-			  th / 2 - 3, C_WIN, 255);
+			  th / 2 - 4, on ? C_WHITE : C_TEXT_3, 255);
 		break;
 	}
 	case ST_INT: {
@@ -388,7 +466,7 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 		fb_text_f(rx - 46 - 4 +
 			  (46 - fb_text_wf(buf, FONT_UI_BOLD)) / 2,
 			  ty + (th - UI_LINE) / 2, buf, FONT_UI_BOLD,
-			  active ? C_ACCENT : C_TEXT);
+			  active ? C_ACCENT_T : C_TEXT);
 		break;
 	}
 	default: {				/* segmented picker */
@@ -396,13 +474,15 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 		int segw, sx;
 
 		n = cfg_nchoices(id);
-		if (n < 1) n = 1;
-		segw = w / n;
-		if (segw > 110) segw = 110;
+		segw = set_segw(id);
 		sx = x + w - segw * n;
+		if (id == S_ACCENT) {
+			set_swatches(sx, y, h);
+			break;
+		}
 
-		fb_round_rect_aa(sx, ty, segw * n, th, 3, C_CHIP, 255);
-		fb_round_frame_aa(sx, ty, segw * n, th, 3, C_SEP, 255, 1);
+		fb_round_rect_aa(sx, ty, segw * n, th, 7, C_CHIP, 255);
+		fb_round_frame_aa(sx, ty, segw * n, th, 7, C_SEP, 255, 1);
 		for (i = 0; i < n; i++) {
 			const char *c = cfg_choice(id, i);
 			int cw = fb_text_wf(c, FONT_UI);
@@ -410,11 +490,11 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 
 			if (on)
 				fb_round_rect_aa(sx + i * segw + 1, ty + 1,
-						 segw - 2, th - 2, 2,
-						 C_ACCENT, 255);
+						 segw - 2, th - 2, 6,
+						 C_FILL, 255);
 			fb_text_f(sx + i * segw + (segw - cw) / 2,
 				  ty + (th - UI_LINE) / 2, c, FONT_UI,
-				  on ? C_WIN : C_TEXT_2);
+				  on ? C_WHITE : C_TEXT_2);
 		}
 		break;
 	}
@@ -429,8 +509,7 @@ static void settings_draw(struct window *w)
 	int lx = w->x + SET_CATW;
 	int lw = w->w - SET_CATW - 16;
 	int ly = w->y + 14;
-	int visible = (w->h - 70) / rh;
-	char vbuf[24];
+	int visible = set_visible(w);
 
 	/* categories */
 	fb_fill(w->x, w->y, SET_CATW, w->h, C_HEAD);
@@ -449,11 +528,10 @@ static void settings_draw(struct window *w)
 			  on ? C_TEXT : C_TEXT_2);
 	}
 
-	/* footer actions, pinned to the category column */
-	ui_button(w->x + 12, w->y + w->h - 44, 52, 28, "Reset",
-		  st->pressed == -2, 1, BTN_NORMAL);
-	ui_button(w->x + 70, w->y + w->h - 44, 52, 28, "Save",
-		  st->pressed == -1, 1, BTN_NORMAL);
+	/* pinned to the category column */
+	ui_button(w->x + 12, w->y + w->h - 44, SET_CATW - 24, 28,
+		  st->asked ? "Reset all?" : "Reset", 0, 1,
+		  st->asked ? BTN_PRIMARY : BTN_NORMAL);
 
 	/* rows */
 	n = set_rows(st, rows, S_COUNT);
@@ -465,16 +543,21 @@ static void settings_draw(struct window *w)
 	for (i = st->top; i < n && i < st->top + visible; i++) {
 		int id = rows[i];
 		int ry = ly + (i - st->top) * rh;
-		int on = (id == st->sel);
+		int on = (id == st->sel), tw;
 
 		if (on)
 			fb_fill(lx, ry, lw + 16, rh, C_HEAD_OFF);
 
-		fb_text_f(lx + 8, ry + 8, cfg_label(id), FONT_UI_BOLD,
-			  C_TEXT);
-		if (!cfg(S_DENSITY))
-			fb_text_f(lx + 8, ry + 8 + UI_LINE - 1, cfg_help(id),
-				  FONT_UI, C_TEXT_3);
+		tw = lw - 16 - set_control_w(id) - 12;
+		if (cfg(S_DENSITY)) {
+			ui_text_fit(lx + 8, ry + (rh - UI_LINE) / 2, tw,
+				    cfg_label(id), FONT_UI_BOLD, C_TEXT);
+		} else {
+			ui_text_fit(lx + 8, ry + 9, tw, cfg_label(id),
+				    FONT_UI_BOLD, C_TEXT);
+			ui_text_fit(lx + 8, ry + 9 + UI_LINE, tw,
+				    cfg_help(id), FONT_UI, C_TEXT_3);
+		}
 
 		set_control(id, lx + 8, ry, lw - 16, rh, on);
 		ui_hairline(lx + 8, ry + rh - 1, lw);
@@ -485,12 +568,11 @@ static void settings_draw(struct window *w)
 			     visible);
 
 	/* status line */
-	fb_fill(lx, w->y + w->h - 26, w->w - SET_CATW, 26, C_WIN);
-	ui_hairline(lx, w->y + w->h - 26, w->w - SET_CATW);
-	fb_text_f(lx + 8, w->y + w->h - 22,
-		  st->status[0] ? st->status : cfg_key(st->sel),
-		  FONT_UI, C_TEXT_3);
-	(void)vbuf;
+	fb_fill(lx, w->y + w->h - SET_FOOT, w->w - SET_CATW, SET_FOOT,
+		C_WIN);
+	ui_hairline(lx, w->y + w->h - SET_FOOT, w->w - SET_CATW);
+	ui_text_fit(lx + 8, w->y + w->h - SET_FOOT + 8, lw - GRIP, st->status, FONT_UI,
+		    C_TEXT_3);
 }
 
 static void settings_click(struct window *w, int mx, int my, int down, int dbl)
@@ -500,40 +582,37 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 	int rh = set_row_h();
 	int lx = SET_CATW, lw = w->w - SET_CATW - 16;
 	int ly = 14;
-	int visible = (w->h - 70) / rh;
-	char vbuf[24];
+	int visible = set_visible(w);
+
+	int asked = st->asked;
 
 	(void)dbl;
-	if (!down) {
-		st->pressed = 0;
-		gui_invalidate();
+	if (!down)
 		return;
-	}
+	st->asked = 0;			/* anything but Reset withdraws it */
 
 	/* categories */
 	for (i = 0; i < SC_COUNT; i++) {
 		if (ui_hit(mx, my, 0, 40 + i * 34, SET_CATW, 30)) {
 			st->cat = i;
 			st->top = 0;
-			set_rows(st, rows, S_COUNT);
+			if (set_rows(st, rows, S_COUNT))
+				st->sel = rows[0];
 			gui_invalidate();
 			return;
 		}
 	}
 
-	if (ui_hit(mx, my, 12, w->h - 44, 52, 28)) {
-		cfg_reset_all();
-		st->pressed = -2;
-		set_say(st, "every setting back to its default");
-		gui_invalidate();
-		return;
-	}
-	if (ui_hit(mx, my, 70, w->h - 44, 52, 28)) {
-		st->pressed = -1;
-		if (cfg_write_file() < 0)
-			set_say(st, "could not write settings.conf");
-		else
-			set_say(st, "written to settings.conf in the ramfs");
+	/* Settings are saved as they are made, so there is no going back
+	 * from this one and it takes a second click. */
+	if (ui_hit(mx, my, 12, w->h - 44, SET_CATW - 24, 28)) {
+		if (asked) {
+			cfg_reset_all();
+			set_say(st, "Every setting is back to its default");
+		} else {
+			st->asked = 1;
+			set_say(st, "Click again to reset every setting");
+		}
 		gui_invalidate();
 		return;
 	}
@@ -563,11 +642,9 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 		}
 		default: {
 			int nc = cfg_nchoices(id);
-			int segw = (lw - 16) / (nc ? nc : 1);
-			int sx;
+			int segw = set_segw(id);
+			int sx = lx + 8 + lw - 16 - segw * nc;
 
-			if (segw > 110) segw = 110;
-			sx = lx + 8 + lw - 16 - segw * nc;
 			if (mx >= sx) {
 				int pick = (mx - sx) / segw;
 
@@ -577,8 +654,7 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 			break;
 		}
 		}
-		set_say(st, "%s = %s", cfg_key(id),
-			cfg_value_text(id, vbuf, sizeof(vbuf)));
+		set_report(st, id);
 		gui_invalidate();
 		return;
 	}
@@ -588,7 +664,6 @@ static void settings_key(struct window *w, int key)
 {
 	struct settings_state *st = w->data;
 	int rows[S_COUNT], n, i, pos = 0;
-	char vbuf[24];
 
 	n = set_rows(st, rows, S_COUNT);
 	for (i = 0; i < n; i++)
@@ -611,8 +686,18 @@ static void settings_key(struct window *w, int key)
 	default:
 		return;
 	}
-	set_say(st, "%s = %s", cfg_key(st->sel),
-		cfg_value_text(st->sel, vbuf, sizeof(vbuf)));
+	/* Follow the selection, or the arrows walk off the end of a list
+	 * that is taller than the window. */
+	n = set_rows(st, rows, S_COUNT);
+	for (i = 0; i < n; i++)
+		if (rows[i] == st->sel)
+			pos = i;
+	if (pos < st->top)
+		st->top = pos;
+	if (pos >= st->top + set_visible(w))
+		st->top = pos - set_visible(w) + 1;
+	st->asked = 0;
+	set_report(st, st->sel);
 	gui_invalidate();
 }
 
@@ -628,7 +713,7 @@ static void settings_wheel(struct window *w, int notches)
 
 void app_settings(void)
 {
-	struct window *w = win_open("Settings", 0, 0, 700, 0);
+	struct window *w = win_open("Settings", 0, 0, 720, 440);
 	struct settings_state *st;
 
 	if (!w)
@@ -640,8 +725,10 @@ void app_settings(void)
 	}
 	st->cat = SC_LOOK;
 	st->sel = S_THEME;
-	set_say(st, "arrow keys adjust, Tab changes section");
+	set_say(st, "Changes are saved as you make them");
 	w->data = st;
+	w->min_w = 600;
+	w->min_h = 300;
 	w->draw = settings_draw;
 	w->click = settings_click;
 	w->key = settings_key;
@@ -657,22 +744,26 @@ void app_settings(void)
  * have to be rebuilt on every keystroke and the files are small enough
  * that scanning for newlines costs nothing.
  * ================================================================== */
-#define NP_MAX  4096
+#define NP_MAX  (256 * 1024)		/* rescanning stays instant */
+#define NP_ROOM 4096			/* the buffer grows by this */
 #define NP_PAD  14
+#define NP_ASKH 44
 
 struct notepad {
 	char name[FS_NAME_MAX];
-	char text[NP_MAX];
+	char *text;
+	int  cap;
 	int  len;
 	int  caret;
 	int  top;			/* first line shown */
 	int  dirty;
+	int  asking;			/* the unsaved-changes bar is up */
 	char status[64];
 };
 
 static int np_rows(struct window *w)
 {
-	int n = (w->h - NP_PAD * 2 - UI_LINE - 6) / UI_LINE;
+	int n = (w->h - NP_PAD * 2 - UI_LINE - 14) / UI_LINE;
 
 	return n < 1 ? 1 : n;
 }
@@ -736,13 +827,93 @@ static void np_save(struct window *w)
 	struct notepad *n = w->data;
 	if (fs_write(n->name, n->text, (u32)n->len) < 0) {
 		snprintf(n->status, sizeof(n->status),
-			 "save failed: ramfs is full");
+			 fs_full() ? "Not saved: there is no room for"
+				     " another file"
+				   : "Not saved: out of memory");
 		return;
 	}
 	n->dirty = 0;
 	vol_touch();
-	snprintf(n->status, sizeof(n->status), "saved %d bytes to %s",
+	snprintf(n->status, sizeof(n->status), "Saved %d bytes to %s",
 		 n->len, n->name);
+}
+
+/* ------------------------------------------------------------------ *
+ * Closing with something unsaved
+ *
+ * The question goes in the window that has the answer rather than in a
+ * dialog over it: the text is still there to look at, and nothing else
+ * on the desktop has to stop.
+ * ------------------------------------------------------------------ */
+enum { NP_SAVE, NP_DISCARD, NP_CANCEL, NP_BTNS };
+static const struct { const char *label; int w; } np_btn[NP_BTNS] = {
+	{ "Save", 64 }, { "Don't save", 96 }, { "Cancel", 72 },
+};
+
+/* Right-aligned, so x for a button is the window's width less the rest. */
+static int np_btn_x(struct window *w, int b)
+{
+	int x = w->w - GRIP;
+
+	for (; b < NP_BTNS; b++)
+		x -= np_btn[b].w + (b < NP_BTNS - 1 ? 8 : 0);
+	return x;
+}
+
+static void np_ask_draw(struct window *w)
+{
+	struct notepad *n = w->data;
+	int y = w->y + w->h - NP_ASKH, b;
+
+	fb_fill(w->x, y, w->w, NP_ASKH, C_HEAD);
+	fb_fill(w->x, y, w->w, 2, C_ACCENT);
+	ui_text_fit(w->x + NP_PAD, y + (NP_ASKH - UI_LINE) / 2,
+		    np_btn_x(w, 0) - NP_PAD - 12,
+		    n->status[0] ? n->status : "Save your changes?",
+		    FONT_UI_BOLD, C_TEXT);
+	for (b = 0; b < NP_BTNS; b++)
+		ui_button(w->x + np_btn_x(w, b), y + 8, np_btn[b].w, 28,
+			  np_btn[b].label, 0, 1,
+			  b == NP_SAVE ? BTN_PRIMARY : BTN_NORMAL);
+}
+
+static int np_can_close(struct window *w)
+{
+	struct notepad *n = w->data;
+
+	/* Typed and then deleted again is not work worth asking about,
+	 * unless there is a file it would be emptying. */
+	if (!n->dirty || (!n->len && !fs_find(n->name)))
+		return 1;
+	n->asking = 1;
+	n->status[0] = '\0';
+	w->minimised = 0;
+	gui_invalidate();
+	return 0;
+}
+
+static void np_answer(struct window *w, int b)
+{
+	struct notepad *n = w->data;
+
+	if (b == NP_SAVE) {
+		np_save(w);
+		if (n->dirty)		/* it says why, in the bar */
+			return;
+	}
+	if (b == NP_CANCEL)
+		n->asking = 0;
+	else
+		win_close(w);
+	gui_invalidate();
+}
+
+static void np_closed(struct window *w)
+{
+	struct notepad *n = w->data;
+
+	if (n && n->text)
+		kfree(n->text);
 }
 
 static void notepad_draw(struct window *w)
@@ -768,7 +939,7 @@ static void notepad_draw(struct window *w)
 
 		if (line == cline)
 			fb_fill(w->x + 4, y - 2, w->w - 8, UI_LINE + 2,
-				C_FIELD);
+				C_HEAD);
 
 		memcpy(buf, n->text + start, (size_t)len);
 		buf[len] = '\0';
@@ -791,20 +962,44 @@ static void notepad_draw(struct window *w)
 		y += UI_LINE;
 	}
 
-	ui_hairline(w->x + 4, w->y + w->h - UI_LINE - 8, w->w - 8);
+	if (n->asking) {
+		np_ask_draw(w);
+		return;
+	}
+	ui_hairline(w->x + 4, w->y + w->h - UI_LINE - 17, w->w - 8);
 	snprintf(buf, sizeof(buf), "%s%s",
 		 n->status[0] ? n->status : "Ctrl-S saves",
 		 n->dirty ? "   (modified)" : "");
-	fb_text_f(x, w->y + w->h - UI_LINE - 2, buf, FONT_UI, C_TEXT_3);
+	fb_text_f(x, w->y + w->h - UI_LINE - 8, buf, FONT_UI, C_TEXT_3);
 
 	ui_scrollbar(w->x + w->w - 18, w->y + NP_PAD, rows * UI_LINE,
 		     n->top, total, rows);
 }
 
+static int np_grow(struct notepad *n)
+{
+	int cap = n->cap + NP_ROOM;
+	char *t;
+
+	if (cap > NP_MAX)
+		return 0;
+	t = kmalloc((size_t)cap);
+	if (!t)
+		return 0;
+	memcpy(t, n->text, (size_t)n->len + 1);
+	kfree(n->text);
+	n->text = t;
+	n->cap = cap;
+	return 1;
+}
+
 static void np_insert(struct notepad *n, char c)
 {
-	if (n->len >= NP_MAX - 1)
+	if (n->len >= n->cap - 1 && !np_grow(n)) {
+		snprintf(n->status, sizeof(n->status),
+			 "That is as long as a file can get here");
 		return;
+	}
 	memmove(n->text + n->caret + 1, n->text + n->caret,
 		(size_t)(n->len - n->caret));
 	n->text[n->caret++] = c;
@@ -818,6 +1013,16 @@ static void notepad_key(struct window *w, int key)
 {
 	struct notepad *n = w->data;
 	int line, start, end, col;
+
+	if (n->asking) {
+		if (key == '\n' || key == 's' || key == 'S')
+			np_answer(w, NP_SAVE);
+		else if (key == 'd' || key == 'D')
+			np_answer(w, NP_DISCARD);
+		else if (key == 27)
+			np_answer(w, NP_CANCEL);
+		return;
+	}
 
 	switch (key) {
 	case 19:				/* Ctrl-S */
@@ -910,6 +1115,16 @@ static void notepad_click(struct window *w, int x, int y, int down, int dbl)
 	(void)dbl;
 	if (!down)
 		return;
+	if (n->asking && y >= w->h - NP_ASKH) {
+		for (line = 0; line < NP_BTNS; line++) {
+			if (ui_hit(x, y, np_btn_x(w, line), w->h - NP_ASKH + 8,
+				   np_btn[line].w, 28)) {
+				np_answer(w, line);
+				return;
+			}
+		}
+		return;
+	}
 	line = n->top + (y - NP_PAD) / UI_LINE;
 	if (line < 0)
 		line = 0;
@@ -950,16 +1165,28 @@ static void notepad_wheel(struct window *w, int notches)
 
 void app_notepad(const char *name)
 {
-	static int untitled = 1;
 	struct window *w;
 	struct notepad *n;
+	struct fs_file *f = name ? fs_find(name) : NULL;
 	char title[FS_NAME_MAX];
+	int i;
 
+	if (f && f->size > NP_MAX - NP_ROOM) {
+		app_alert("Notepad", "That file is too long to edit here.",
+			  "The viewer in Files can open it.");
+		return;
+	}
 	if (name) {
 		strzcpy(title, name, sizeof(title));
 	} else {
-		snprintf(title, sizeof(title), "untitled%d.txt", untitled);
-		untitled++;
+		/* The first name nothing is using, saved or open. Counting
+		 * up from one each boot instead would hand out the name of
+		 * last week's untitled1.txt and save straight over it. */
+		for (i = 1; i < 1000; i++) {
+			snprintf(title, sizeof(title), "untitled%d.txt", i);
+			if (!fs_find(title) && !win_named(title))
+				break;
+		}
 	}
 
 	w = win_open(title, 0, 0, 520, 380);
@@ -972,22 +1199,25 @@ void app_notepad(const char *name)
 	}
 	strzcpy(n->name, title, sizeof(n->name));
 
-	if (name) {
-		struct fs_file *f = fs_find(name);
-
-		if (f) {
-			u32 len = f->size;
-
-			if (len > NP_MAX - 1)
-				len = NP_MAX - 1;
-			memcpy(n->text, f->data, len);
-			n->len = (int)len;
-		}
+	n->cap  = (f ? (int)f->size : 0) + NP_ROOM;
+	n->text = kmalloc((size_t)n->cap);
+	if (!n->text) {
+		kfree(n);
+		win_close(w);
+		return;
+	}
+	if (f) {
+		memcpy(n->text, f->data, f->size);
+		n->len = (int)f->size;
 	}
 	n->text[n->len] = '\0';
 
+	w->min_w = 420;
+	w->can_close = np_can_close;
+	w->closed = np_closed;
 	w->data = n;
 	w->draw = notepad_draw;
+	w->app = APP_NOTEPAD;
 	w->key = notepad_key;
 	w->click = notepad_click;
 	w->wheel = notepad_wheel;
@@ -1110,8 +1340,8 @@ static void puzzle_draw(struct window *w)
 			ui_sunken(x + 3, y + 3, t - 6, t - 6);
 			continue;
 		}
-		fb_round_rect_aa(x + 3, y + 3, t - 6, t - 6, 6,
-				 p->solved ? C_ACCENT : C_CHIP, 255);
+		fb_round_rect_aa(x + 3, y + 3, t - 6, t - 6, 9,
+				 p->solved ? C_FILL : C_CHIP, 255);
 		snprintf(buf, sizeof(buf), "%d", p->cell[i]);
 		fb_text_f(x + (t - fb_text_wf(buf, FONT_TITLE)) / 2,
 			  y + (t - fb_font_line(FONT_TITLE)) / 2, buf,
@@ -1123,7 +1353,7 @@ static void puzzle_draw(struct window *w)
 
 		if (p->solved)
 			fb_text_f(w->x + PZ_PAD, fy, "Solved", FONT_UI_BOLD,
-				  C_ACCENT);
+				  C_ACCENT_T);
 		else {
 			snprintf(buf, sizeof(buf), "%d moves", p->moves);
 			fb_text_f(w->x + PZ_PAD, fy, buf, FONT_UI, C_TEXT_3);
@@ -1223,9 +1453,16 @@ void app_puzzle(void)
  * readout underneath. It ticks once a second through the window
  * manager's tick callback rather than redrawing the whole desktop.
  * ================================================================== */
-#define CL_FOOT 62
+#define CL_FOOT 98
 
-static void clock_tick(struct window *w) { gui_damage_win(w); }
+/* The time is taken here, once a second, and not when drawing: something
+ * moving in front of the clock repaints part of it at any moment, and
+ * would paint that part with a later second than the rest. */
+static void clock_tick(struct window *w)
+{
+	rtc_read(w->data);
+	gui_damage_win(w);
+}
 
 /* Where a point at radius `r` and `num/den` of a turn clockwise from
  * twelve o'clock lands.
@@ -1282,7 +1519,7 @@ static void cl_tick(int cx, int cy, int inner, int outer, int num, int den,
 
 static void clock_draw(struct window *w)
 {
-	struct rtc_time t;
+	const struct rtc_time t = *(const struct rtc_time *)w->data;
 	int cx = w->x + w->w / 2;
 	int face = (w->w < w->h - CL_FOOT ? w->w : w->h - CL_FOOT) - 36;
 	int cy = w->y + 18 + face / 2;
@@ -1290,17 +1527,15 @@ static void clock_draw(struct window *w)
 	char buf[32];
 	int i;
 
-	rtc_read(&t);
-
-	fb_circle(cx, cy, r, C_SEP, 255);
-	fb_circle(cx, cy, r - 2, C_WIN, 255);
+	fb_circle(cx, cy, r, C_FIELD, 255);
+	fb_round_frame_aa(cx - r, cy - r, r * 2, r * 2, r, C_SEP, 255, 1);
 
 	/* Twelve marks, the quarters longer and darker. No numerals: at
 	 * this size they would be three pixels tall and read as dirt. */
 	for (i = 0; i < 12; i++) {
 		int quarter = (i % 3 == 0);
 
-		cl_tick(cx, cy, r - (quarter ? 16 : 9), r - 5, i, 12,
+		cl_tick(cx, cy, r - (quarter ? 18 : 13), r - 9, i, 12,
 			quarter ? 3 : 2,
 			quarter ? C_TEXT_2 : C_TEXT_3);
 	}
@@ -1309,13 +1544,15 @@ static void clock_draw(struct window *w)
 		C_TEXT);
 	cl_hand(cx, cy, r * 80 / 100, t.min, 60, 3, C_TEXT);
 	if (cfg(S_SECONDS))
-		cl_hand(cx, cy, r * 88 / 100, t.sec, 60, 2, C_ACCENT);
-	fb_circle(cx, cy, 4, C_TEXT, 255);
-	fb_circle(cx, cy, 2, C_WIN, 255);
+		cl_hand(cx, cy, r * 84 / 100, t.sec, 60, 2, C_ACCENT);
+	fb_circle(cx, cy, 5, cfg(S_SECONDS) ? C_ACCENT : C_TEXT, 255);
+	fb_circle(cx, cy, 2, C_FIELD, 255);
 
 	{
-		int hh = t.hour;
-		int y = w->y + w->h - CL_FOOT + 8;
+		int hh = t.hour, tw;
+		int y = w->y + w->h - CL_FOOT;
+		const char *half = cfg(S_CLOCK24) ? ""
+				 : (t.hour < 12 ? "am" : "pm");
 
 		if (!cfg(S_CLOCK24)) {
 			hh = hh % 12;
@@ -1323,33 +1560,37 @@ static void clock_draw(struct window *w)
 				hh = 12;
 		}
 		if (cfg(S_SECONDS))
-			snprintf(buf, sizeof(buf), "%02u:%02u:%02u%s",
-				 hh, t.min, t.sec,
-				 cfg(S_CLOCK24) ? ""
-				 : (t.hour < 12 ? " am" : " pm"));
+			snprintf(buf, sizeof(buf), "%u:%02u:%02u",
+				 hh, t.min, t.sec);
 		else
-			snprintf(buf, sizeof(buf), "%02u:%02u%s",
-				 hh, t.min,
-				 cfg(S_CLOCK24) ? ""
-				 : (t.hour < 12 ? " am" : " pm"));
-		fb_text_f(cx - fb_text_wf(buf, FONT_TITLE) / 2, y, buf,
-			  FONT_TITLE, C_TEXT);
+			snprintf(buf, sizeof(buf), "%u:%02u", hh, t.min);
+		tw = fb_text_wf(buf, FONT_DISPLAY);
+		if (*half)
+			tw += 6 + fb_text_wf(half, FONT_UI);
+		fb_text_f(cx - tw / 2, y, buf, FONT_DISPLAY, C_TEXT);
+		fb_text_f(cx + tw / 2 - fb_text_wf(half, FONT_UI), y + 27,
+			  half, FONT_UI, C_TEXT_3);
 
-		snprintf(buf, sizeof(buf), "%04u-%02u-%02u",
-			 t.year, t.month, t.day);
-		fb_text_f(cx - fb_text_wf(buf, FONT_UI) / 2, y + 30, buf,
+		ui_date(buf, sizeof(buf), &t);
+		fb_text_f(cx - fb_text_wf(buf, FONT_UI) / 2, y + 60, buf,
 			  FONT_UI, C_TEXT_3);
 	}
 }
 
 void app_clock(void)
 {
-	struct window *w = win_open("Clock", 0, 0, 300, 380);
+	struct window *w = win_open("Clock", 0, 0, 300, 400);
 
 	if (!w)
 		return;
-	w->min_w = 220;
-	w->min_h = 280;
+	w->data = kcalloc(1, sizeof(struct rtc_time));
+	if (!w->data) {
+		win_close(w);
+		return;
+	}
+	rtc_read(w->data);
+	w->min_w = 240;
+	w->min_h = 300;
 	w->draw = clock_draw;
 	w->tick = clock_tick;
 	w->tick_ms = 1000;
@@ -1554,6 +1795,7 @@ void app_paint(void)
  * ================================================================== */
 #define MN_SAMPLES 120
 #define MN_PAD     16
+#define MN_CARD    78
 
 struct monitor {
 	u16 heap[MN_SAMPLES];		/* KiB, one per second */
@@ -1579,72 +1821,94 @@ static void monitor_tick(struct window *w)
 	gui_damage_win(w);
 }
 
+/* One reading: what it is, the figure, and how much of the whole. */
+static void mn_card(int x, int y, int w, const char *name, const char *value,
+		    const char *of, u32 part, u32 whole)
+{
+	int bar = w - 24;
+
+	ui_card(x, y, w, MN_CARD);
+	ui_text_fit(x + 12, y + 9, bar, name, FONT_UI, C_TEXT_3);
+	fb_text_f(x + 12, y + 29, value, FONT_TITLE, C_TEXT);
+	ui_text_fit(x + 17 + fb_text_wf(value, FONT_TITLE), y + 34,
+		    bar - fb_text_wf(value, FONT_TITLE) - 5, of, FONT_UI,
+		    C_TEXT_3);
+	if (whole) {
+		int full = (int)(part * (u32)bar / whole);
+
+		fb_round_rect_aa(x + 12, y + MN_CARD - 14, bar, 4, 2, C_SEP,
+				 255);
+		fb_round_rect_aa(x + 12, y + MN_CARD - 14,
+				 full < 4 ? 4 : full, 4, 2, C_ACCENT, 255);
+	}
+}
+
 static void monitor_draw(struct window *w)
 {
 	struct monitor *m = w->data;
-	char buf[72];
+	char a[24], b[32];
 	int x = w->x + MN_PAD, cw = w->w - MN_PAD * 2;
 	int y = w->y + MN_PAD;
+	int third = (cw - 20) / 3;
 	u32 up = timer_ms() / 1000;
-	int gh, i;
+	int gh, i, top;
 
-	snprintf(buf, sizeof(buf), "Uptime  %u:%02u:%02u",
-		 up / 3600, (up / 60) % 60, up % 60);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT);
-	y += UI_LINE + 2;
-	snprintf(buf, sizeof(buf), "Heap    %u of %u KB used",
-		 heap_used() / 1024, heap_total() / 1024);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT);
-	y += UI_LINE + 2;
-	snprintf(buf, sizeof(buf), "Memory  %u of %u MB used",
-		 mem_used_kb() / 1024, mem_total_kb() / 1024);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT);
-	y += UI_LINE + 2;
-	snprintf(buf, sizeof(buf), "Packages  %d installed, %u KB",
-		 pkg_installed_count(), pkg_installed_bytes() / 1024);
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT_2);
-	y += UI_LINE + 2;
-	snprintf(buf, sizeof(buf), "Files     %d in ramfs", fs_count());
-	fb_text_f(x, y, buf, FONT_MONO, C_TEXT_2);
-	y += UI_LINE + 14;
+	snprintf(a, sizeof(a), "%u", mem_used_kb() / 1024);
+	snprintf(b, sizeof(b), "of %u MB", mem_total_kb() / 1024);
+	mn_card(x, y, third, "Memory", a, b, mem_used_kb(), mem_total_kb());
+	snprintf(a, sizeof(a), "%u", heap_used() / 1024);
+	snprintf(b, sizeof(b), "of %u KB", heap_total() / 1024);
+	mn_card(x + third + 10, y, third, "Kernel heap", a, b,
+		heap_used() / 1024, heap_total() / 1024);
+	snprintf(a, sizeof(a), "%d", fs_count());
+	snprintf(b, sizeof(b), "of %d", FS_MAX_FILES);
+	mn_card(x + (third + 10) * 2, y, cw - (third + 10) * 2, "Files", a, b,
+		(u32)fs_count(), FS_MAX_FILES);
+	y += MN_CARD + 18;
+
+	/* The scale is a round number with room above the line, so that a
+	 * steady heap is a line across the middle and not one along the
+	 * top edge. */
+	for (top = 16; top * 3 < m->peak * 4; top *= 2)
+		;
+
+	ui_eyebrow(x, y, "heap, last two minutes", C_TEXT_3);
+	snprintf(a, sizeof(a), "%d KB", top);
+	fb_text_f(x + cw - fb_text_wf(a, FONT_UI), y, a, FONT_UI, C_TEXT_3);
+	y += UI_LINE + 6;
 
 	/* The graph takes whatever vertical room is left. */
 	gh = w->y + w->h - MN_PAD - UI_LINE - 8 - y;
 	if (gh < 40)
 		gh = 40;
-	ui_sunken(x, y, cw, gh);
+	ui_card(x, y, cw, gh);
+	for (i = 1; i < 4; i++)
+		fb_fill_alpha(x + 1, y + gh * i / 4, cw - 2, 1, C_SEP, 150);
 
-	if (m->n > 1 && m->peak > 0) {
-		int scale = m->peak;
-		int step = cw > MN_SAMPLES ? cw / MN_SAMPLES : 1;
+	/* Newest at the right-hand edge, which is where it stays. */
+	for (i = 1; i < m->n; i++) {
+		int back = m->n - 1 - i, room = cw - 4;
+		int x0 = x + 2 + room - (back + 1) * room / (MN_SAMPLES - 1);
+		int x1 = x + 2 + room - back * room / (MN_SAMPLES - 1);
+		int y0 = y + gh - 2 - m->heap[i - 1] * (gh - 4) / top;
+		int y1 = y + gh - 2 - m->heap[i] * (gh - 4) / top;
 
-		/* A faint rule at the peak, so the shape has something to
-		 * be read against. */
-		fb_fill(x + 1, y + 2, cw - 2, 1, C_SEP);
-
-		for (i = 1; i < m->n; i++) {
-			int x0 = x + 1 + (i - 1) * step;
-			int x1 = x + 1 + i * step;
-			int y0 = y + gh - 2 - m->heap[i - 1] * (gh - 4) / scale;
-			int y1 = y + gh - 2 - m->heap[i] * (gh - 4) / scale;
-
-			if (x1 > x + cw - 2)
-				break;
-			fb_line(x0, y0, x1, y1, 2, C_ACCENT, 255);
-		}
-	} else {
-		fb_text_f(x + 10, y + gh / 2 - UI_LINE / 2,
-			  "sampling...", FONT_UI, C_TEXT_3);
+		fb_fill_alpha(x0, y1, x1 - x0, y + gh - 1 - y1, C_ACCENT, 34);
+		fb_line(x0, y0, x1, y1, 2, C_ACCENT, 255);
 	}
 
-	snprintf(buf, sizeof(buf), "heap, 1 sample/s   peak %d KB", m->peak);
-	fb_text_f(x, w->y + w->h - MN_PAD - UI_LINE + 4, buf, FONT_UI,
+	y = w->y + w->h - MN_PAD - UI_LINE + 4;
+	snprintf(b, sizeof(b), "Up %u:%02u:%02u", up / 3600, (up / 60) % 60,
+		 up % 60);
+	fb_text_f(x, y, b, FONT_UI, C_TEXT_3);
+	snprintf(b, sizeof(b), "Peak %d KB", m->peak);
+	fb_text_f(x + cw - GRIP - fb_text_wf(b, FONT_UI), y, b, FONT_UI,
 		  C_TEXT_3);
 }
 
 void app_monitor(void)
 {
-	struct window *w = win_open("Monitor", 0, 0, 480, 400);
+	struct window *w = win_open("Monitor", 0, 0, 500, 400);
 	struct monitor *m;
 
 	if (!w)
@@ -1655,8 +1919,9 @@ void app_monitor(void)
 		return;
 	}
 	m->peak = (int)(heap_used() / 1024);
+	m->heap[m->n++] = (u16)m->peak;
 	w->data = m;
-	w->min_w = 360;
+	w->min_w = 420;
 	w->min_h = 300;
 	w->draw = monitor_draw;
 	w->tick = monitor_tick;

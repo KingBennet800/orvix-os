@@ -52,6 +52,14 @@ void console_restore_color(u8 attr)
  * straight on the framebuffer, which needs no event loop to show up. */
 void console_panic_mode(void)
 {
+	static int entered;
+
+	/* A fault reports itself and then calls panic(), and both come
+	 * through here. The second time must not clear the screen, or it
+	 * wipes the registers that were just printed. */
+	if (entered)
+		return;
+	entered = 1;
 	if (fb_ready()) {
 		console_set(&console_fb);
 		fbcon_set_color(VGA_WHITE, VGA_RED);

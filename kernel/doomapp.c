@@ -74,51 +74,7 @@ static void doom_draw(struct window *w)
 #endif
 
 	if (frame && fw > 0 && fh > 0) {
-		/* Integer scaling only. The engine renders 640x400 and
-		 * there is no filtering here; a non-integer scale would
-		 * drop or double whole rows of pixels and the result looks
-		 * considerably worse than a smaller picture. */
-		int scale = w->w / fw;
-		int sv = w->h / fh;
-		int ox, oy, y;
-
-		if (sv < scale)
-			scale = sv;
-		if (scale < 1)
-			scale = 1;
-
-		ox = w->x + (w->w - fw * scale) / 2;
-		oy = w->y + (w->h - fh * scale) / 2;
-
-		/* The letterbox, so a resized window does not keep the
-		 * previous frame's edges around the picture. */
-		if (fw * scale < w->w || fh * scale < w->h)
-			fb_fill(w->x, w->y, w->w, w->h, C_BLACK);
-
-		if (scale == 1) {
-			fb_blit32(ox, oy, fw, fh, frame, fw);
-		} else {
-			/* One source row expanded across `scale` rows. A
-			 * per-pixel loop at 1280x800 is four times the work
-			 * of a row blit and shows up as dropped frames. */
-			static u32 row[DOOM_W * 4];
-			int x, k;
-
-			if (fw * scale > (int)(sizeof(row) / sizeof(row[0])))
-				scale = (int)(sizeof(row) / sizeof(row[0]))
-					/ fw;
-			for (y = 0; y < fh; y++) {
-				const u32 *src = frame + (u32)y * fw;
-
-				for (x = 0; x < fw; x++)
-					for (k = 0; k < scale; k++)
-						row[x * scale + k] = src[x];
-				for (k = 0; k < scale; k++)
-					fb_blit32(ox, oy + y * scale + k,
-						  fw * scale, 1, row,
-						  fw * scale);
-			}
-		}
+		fb_blit_fit(w->x, w->y, w->w, w->h, frame, fw, fh, C_BLACK);
 		return;
 	}
 

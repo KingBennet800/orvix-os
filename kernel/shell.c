@@ -4,6 +4,8 @@
  * and tab completion over the builtin table.
  */
 #include "include/orvix.h"
+#include "net.h"
+#include "opk.h"
 
 #define CMD_MAX   72
 #define EDIT_MAX  70
@@ -215,6 +217,16 @@ static void join_args(char *out, size_t cap, int argc, char **argv, int from)
 	out[n] = '\0';
 }
 
+/* Two different problems with two different answers. */
+static void no_room(const char *cmd, const char *name)
+{
+	if (fs_full() && !fs_find(name))
+		kprintf("%s: %s: there are already %d files, which is as many "
+			"as Orvix keeps; rm one first\n", cmd, name, fs_count());
+	else
+		kprintf("%s: %s: out of memory\n", cmd, name);
+}
+
 static void cmd_write(int argc, char **argv)
 {
 	char text[CMD_MAX + 2];
@@ -229,7 +241,7 @@ static void cmd_write(int argc, char **argv)
 	text[n++] = '\n';
 	text[n] = '\0';
 	if (fs_write(argv[1], text, (u32)n) < 0)
-		kprintf("write: %s: out of space\n", argv[1]);
+		no_room("write", argv[1]);
 	else
 		kprintf("wrote %d bytes to %s\n", n, argv[1]);
 }
@@ -248,7 +260,7 @@ static void cmd_append(int argc, char **argv)
 	text[n++] = '\n';
 	text[n] = '\0';
 	if (fs_append(argv[1], text, (u32)n) < 0)
-		kprintf("append: %s: out of space\n", argv[1]);
+		no_room("append", argv[1]);
 }
 
 static void cmd_rm(int argc, char **argv)
@@ -350,17 +362,26 @@ static void cmd_history(int argc, char **argv)
 
 static void cmd_reboot(int argc, char **argv)
 {
-	(void)argc; (void)argv;
+	if (argc >= 2 && strcmp(argv[1], "now") == 0) {
+		vol_flush();
+		cpu_reboot();
+	}
 	kprintf("Rebooting...\n");
-	sleep_ms(300);
-	cpu_reboot();
+	sys_restart();
+	kprintf("Not yet: a window has unsaved changes and is asking about\n"
+		"them. 'reboot now' restarts anyway and discards them.\n");
 }
 
 static void cmd_halt(int argc, char **argv)
 {
-	(void)argc; (void)argv;
-	kprintf("\nIt is now safe to turn off your computer.\n");
-	cpu_halt();
+	if (argc >= 2 && strcmp(argv[1], "now") == 0) {
+		vol_flush();
+		kprintf("\nIt is now safe to turn off your computer.\n");
+		cpu_halt();
+	}
+	sys_shutdown();
+	kprintf("Not yet: a window has unsaved changes and is asking about\n"
+		"them. 'halt now' stops anyway and discards them.\n");
 }
 
 static void cmd_crash(int argc, char **argv)
@@ -380,6 +401,257 @@ static void cmd_crash(int argc, char **argv)
 
 		kprintf("%d\n", 1 / z);
 	}
+}
+
+/* ------------------------------------------------------------------ *
+ * The network
+ *
+ * These wait for their answers, unlike the browser, because a command
+ * has nowhere else to be. Ctrl-C or Esc gives up.
+ * ------------------------------------------------------------------ */
+static int gave_up(void)
+{
+	int k;
+
+	usb_poll();
+	while ((k = kbd_poll()) != 0)
+		if (k == 3 || k == 27)
+			return 1;
+	return 0;
+}
+
+static int need_net(const char *who)
+{
+	if (net_wait_up(8000))
+		return 1;
+	kprintf("%s: no network: %s\n", who, net_state_text());
+	return 0;
+}
+
+static void cmd_net(int argc, char **argv)
+{
+	char a[20];
+
+	if (argc > 1 && strcmp(argv[1], "renew") == 0) {
+		net_renew();
+		net_wait_up(8000);
+	} else if (argc > 1) {
+		kprintf("usage: net [renew]\n");
+		return;
+	}
+	kprintf("  card       %s\n", e1000_status());
+	kprintf("  state      %s\n", net_state_text());
+	if (net_state() == NET_UP) {
+		ip_text(net_ip(), a, sizeof(a));
+		kprintf("  address    %s", a);
+		ip_text(net_mask(), a, sizeof(a));
+		kprintf("  mask %s\n", a);
+		ip_text(net_gateway(), a, sizeof(a));
+		kprintf("  gateway    %s\n", a);
+		ip_text(net_dns(), a, sizeof(a));
+		kprintf("  names      %s\n", a);
+		kprintf("  lease      %u minutes left\n", net_lease() / 60);
+	}
+	kprintf("  received   %u packets, %u KiB\n", net_rx_packets(),
+		net_rx_bytes() / 1024);
+	kprintf("  sent       %u packets, %u KiB\n", net_tx_packets(),
+		net_tx_bytes() / 1024);
+}
+
+static void cmd_ping(int argc, char **argv)
+{
+	char a[20];
+	u32 ip, end;
+	int i, r, got = 0;
+
+	if (argc < 2) {
+		kprintf("usage: ping <name or address>\n");
+		return;
+	}
+	if (!need_net("ping"))
+		return;
+	while (!(r = dns_lookup(argv[1], &ip))) {
+		net_poll();
+		if (gave_up())
+			return;
+		hlt();
+	}
+	if (r < 0) {
+		kprintf("ping: nobody is called %s\n", argv[1]);
+		return;
+	}
+	ip_text(ip, a, sizeof(a));
+	for (i = 1; i <= 4; i++) {
+		u32 ms = 0;
+		u16 seq;
+		u8 ttl = 0;
+
+		ping_send(ip, (u16)i);
+		end = timer_ms() + 1000;
+		while (!(r = ping_reply(&seq, &ms, &ttl)) &&
+		       (s32)(timer_ms() - end) < 0) {
+			if (gave_up())
+				return;
+			hlt();
+			net_poll();
+		}
+		if (r) {
+			got++;
+			kprintf("  %s answered in %u ms, ttl %u\n", a, ms,
+				ttl);
+		} else {
+			kprintf("  %s: no answer\n", a);
+		}
+		while (i < 4 && r && (s32)(timer_ms() - end) < -500) {
+			hlt();
+			net_poll();
+		}
+	}
+	kprintf("  %d of 4 came back\n", got);
+}
+
+#define FETCH_MAX (1024u * 1024)
+
+/* Get a URL into memory. Returns the bytes, which the caller frees. */
+static u8 *fetch(const char *url, struct http **out)
+{
+	struct http *h = kmalloc(sizeof(*h));
+	u8 *body = kmalloc(FETCH_MAX);
+	int step = -1;
+
+	if (!h || !body) {
+		kprintf("fetch: out of memory\n");
+		goto bad;
+	}
+	http_start(h, url, NULL, body, FETCH_MAX);
+	while (http_poll(h) == HTTP_BUSY) {
+		if (h->step != step) {
+			step = h->step;
+			kprintf("  %s %s\n", http_doing(h), h->u.host);
+		}
+		if (gave_up()) {
+			kprintf("^C\n");
+			http_stop(h);
+			goto bad;
+		}
+		hlt();
+		net_poll();
+	}
+	if (h->state == HTTP_DONE) {
+		*out = h;
+		return body;
+	}
+	kprintf("fetch: %s\n", h->error);
+bad:
+	kfree(h);
+	kfree(body);
+	return NULL;
+}
+
+static void cmd_fetch(int argc, char **argv)
+{
+	struct http *h;
+	const char *name;
+	u8 *b;
+	u32 i, ms = timer_ms();
+
+	if (argc < 2) {
+		kprintf("usage: fetch <url> [file]\n");
+		return;
+	}
+	b = fetch(argv[1], &h);
+	if (!b)
+		return;
+	ms = timer_ms() - ms;
+	kprintf("  %d, %s, %u bytes in %u ms, %s%s\n", h->status,
+		h->type[0] ? h->type : "no type given", h->len, ms,
+		h->secure ? "secure" : "not encrypted",
+		h->cut ? ", CUT SHORT" : "");
+	name = argc > 2 ? argv[2] : NULL;
+	if (name) {
+		if (fs_write(name, (char *)b, h->len) < 0)
+			kprintf("fetch: no room for %s\n", name);
+		else
+			kprintf("  saved as %s\n", name);
+	} else {
+		for (i = 0; i < h->len && i < 2000; i++)
+			console_putc((char)((b[i] >= ' ' && b[i] < 127) ||
+					    b[i] == '\n' || b[i] == '\t' ?
+					    b[i] : b[i] == '\r' ? ' ' : '.'));
+		if (h->len > 2000)
+			kprintf("\n  (the first 2000 bytes; "
+				"fetch <url> <file> keeps all of it)");
+		kprintf("\n");
+	}
+	kfree(b);
+	kfree(h);
+}
+
+/* Install a package from a file or an address. One with a program in it
+ * is only described, until it is asked for a second time with "yes". */
+static void pkg_from(const char *what, int yes)
+{
+	struct http *h = NULL;
+	struct opk *o = kmalloc(sizeof(*o));
+	u8 *d = NULL;
+	u32 n = 0;
+	const char *bad;
+	char why[128];
+	int i;
+
+	if (!o)
+		return;
+	if (strstr_ci(what, "://")) {
+		d = fetch(what, &h);
+		if (!d)
+			goto out;
+		n = h->len;
+		if (h->status != 200 || h->cut) {
+			kprintf("pkg: the site answered %d%s\n", h->status,
+				h->cut ? ", and not all of it came" : "");
+			goto out;
+		}
+	} else {
+		struct fs_file *f = fs_find(what);
+
+		if (!f) {
+			kprintf("pkg: no file called %s\n", what);
+			goto out;
+		}
+		d = kmalloc(f->size);
+		if (!d)
+			goto out;
+		n = f->size;
+		memcpy(d, f->data, n);
+	}
+	bad = opk_read(d, n, o);
+	if (bad) {
+		kprintf("pkg: %s\n", bad);
+		goto out;
+	}
+	kprintf("  %s %s: %s\n", o->name, o->version, o->summary);
+	for (i = 0; i < o->nfiles; i++)
+		kprintf("  file     %s, %u bytes\n", o->files[i].name,
+			o->files[i].n);
+	kprintf("  sha-256  ");
+	for (i = 0; i < 32; i++)
+		kprintf("%02x", o->sha[i]);
+	kprintf("\n");
+	if (o->prog && !yes) {
+		kprintf("  It contains a program. Programs have full control of "
+			"this computer,\n  and nobody has checked this one. If "
+			"you trust where it came from:\n    pkg install %s "
+			"yes\n", what);
+		goto out;
+	}
+	if (pkg_add(d, n, why, sizeof(why)) == PKG_OK)
+		kprintf("installed %s\n", o->name);
+	else
+		kprintf("pkg: %s\n", why);
+out:
+	kfree(o);
+	kfree(d);
+	kfree(h);
 }
 
 static void cmd_pkg(int argc, char **argv)
@@ -435,7 +707,7 @@ static void cmd_pkg(int argc, char **argv)
 	}
 
 	if (strcmp(argv[1], "info") == 0) {
-		const char *lst[3];
+		const char *lst[8];
 		int ln, k;
 
 		if (argc < 3) {
@@ -479,7 +751,11 @@ static void cmd_pkg(int argc, char **argv)
 		int r;
 
 		if (argc < 3) {
-			kprintf("usage: pkg install <name>\n");
+			kprintf("usage: pkg install <name, file.opk or url>\n");
+			return;
+		}
+		if (strstr_ci(argv[2], "://") || strstr_ci(argv[2], ".opk")) {
+			pkg_from(argv[2], argc > 3 && !strcmp(argv[3], "yes"));
 			return;
 		}
 		r = pkg_install(argv[2], kprintf);
@@ -519,12 +795,12 @@ static void cmd_about(int argc, char **argv)
 	kprintf("Orvix is a hobby operating system: no Linux, no BSD, no\n");
 	kprintf("libc. Everything from the 512-byte boot sector up to this\n");
 	kprintf("prompt is purpose-built.\n\n");
-	kprintf("  bootloader   two-stage BIOS, INT 13h LBA with CHS fallback\n");
+	kprintf("  bootloader   two-stage BIOS, and its own UEFI loader\n");
 	kprintf("  cpu mode     32-bit protected mode, flat segmentation\n");
 	kprintf("  interrupts   own IDT, 8259 PIC remapped to 0x20-0x2f\n");
-	kprintf("  drivers      VGA text, PS/2 keyboard, PIT, CMOS RTC, UART\n");
+	kprintf("  drivers      PS/2, xHCI and EHCI USB, ATA, PIT, RTC, UART\n");
 	kprintf("  memory       E820 parsing, 4 KiB frame bitmap, kmalloc\n");
-	kprintf("  storage      ramfs (volatile)\n");
+	kprintf("  storage      ATA PIO, and a filesystem of its own\n");
 }
 
 static void cmd_usb(int argc, char **argv)
@@ -686,8 +962,9 @@ static void cmd_df(int argc, char **argv)
 		vol_used_kb(), vol_blocks_used(),
 		vol_blocks() ? vol_blocks_used() * 100 / vol_blocks() : 0);
 	kprintf("  files      %d of %d slots\n", fs_count(), vol_max_files());
-	kprintf("  state      %s, %u syncs over %u mounts\n",
-		vol_status(), vol_syncs(), vol_mounts());
+	kprintf("  state      %s, %u syncs over %u mount%s\n",
+		vol_status(), vol_syncs(), vol_mounts(),
+		vol_mounts() == 1 ? "" : "s");
 	if (vol_stamp()) {
 		vol_unpack(vol_stamp(), &y, &mo, &d, &h, &mi);
 		kprintf("  last sync  %04d-%02d-%02d %02d:%02d\n",
@@ -742,12 +1019,12 @@ static void cmd_format(int argc, char **argv)
 		return;
 	}
 	if (argc < 2 || strcmp(argv[1], "confirm") != 0) {
-		kprintf("This erases every saved file on %s.\n",
+		kprintf("This erases %s and writes the files now in memory back.\n",
 			vol_mounted() ? vol_label() : ata_model());
 		kprintf("Run 'format confirm' if that is what you want.\n");
 		return;
 	}
-	if (vol_format("ORVIX") < 0) {
+	if (vol_format("Orvix") < 0 || vol_sync() < 0) {
 		kprintf("format: failed\n");
 		return;
 	}
@@ -801,11 +1078,13 @@ static void cmd_fb(int argc, char **argv)
 		kprintf("  text console, 80x25: no linear framebuffer\n");
 		return;
 	}
-	kprintf("  mode       %dx%d, %u bpp\n", fb_width(), fb_height(),
-		g_boot ? g_boot->fb_bpp : 32);
+	kprintf("  mode       %dx%d, %u bpp\n", fb_phys_width(),
+		fb_phys_height(), g_boot ? g_boot->fb_bpp : 32);
+	kprintf("  scale      %d%%, laid out as %dx%d\n", fb_scale(),
+		fb_width(), fb_height());
 	if (g_boot) {
 		kprintf("  memory     %u KiB at 0x%x, %u bytes per line\n",
-			g_boot->fb_pitch * (u32)fb_height() / 1024,
+			g_boot->fb_pitch * (u32)fb_phys_height() / 1024,
 			g_boot->fb_addr, g_boot->fb_pitch);
 		kprintf("  channels   r at %u, g at %u, b at %u\n",
 			g_boot->fb_rpos, g_boot->fb_gpos, g_boot->fb_bpos);
@@ -826,7 +1105,7 @@ static void cmd_fb(int argc, char **argv)
 		kprintf("  average    %u pixels, %u%% of the screen\n",
 			(u32)(fb_flush_pixels() / fb_flush_count()),
 			(u32)(fb_flush_pixels() / fb_flush_count() * 100
-			      / ((u32)fb_width() * (u32)fb_height())));
+			      / ((u32)fb_phys_width() * (u32)fb_phys_height())));
 
 	kprintf("  Both loaders take the largest mode the display\n");
 	kprintf("  offers, bounded by how much memory there is to\n");
@@ -859,7 +1138,7 @@ static void cmd_bench(int argc, char **argv)
 		kprintf("  no framebuffer to measure\n");
 		return;
 	}
-	bytes = (u32)fb_width() * (u32)fb_height() * 4;
+	bytes = (u32)fb_phys_width() * (u32)fb_phys_height() * 4;
 
 	t0 = timer_ms();
 	for (i = 0; i < reps; i++)
@@ -872,7 +1151,7 @@ static void cmd_bench(int argc, char **argv)
 	clear_us = (timer_ms() - t0) * 1000 / (u32)reps;
 
 	kprintf("  surface    %dx%d, %u KiB per frame\n",
-		fb_width(), fb_height(), bytes / 1024);
+		fb_phys_width(), fb_phys_height(), bytes / 1024);
 	kprintf("  blit       %u.%02u ms per frame", blit_us / 1000,
 		blit_us % 1000 / 10);
 	if (blit_us)
@@ -1005,9 +1284,6 @@ static void cmd_set(int argc, char **argv)
 		cfg_reset_all();
 		gui_invalidate();
 		kprintf("all settings reset\n");
-		if (cfg_write_file() >= 0)
-			kprintf("wrote settings.conf to %s\n",
-				vol_mounted() ? vol_label() : "the ramfs");
 		return;
 	}
 
@@ -1067,9 +1343,8 @@ static void cmd_set(int argc, char **argv)
 	gui_invalidate();
 	kprintf("  %s = %s\n", cfg_key(id),
 		cfg_value_text(id, vbuf, sizeof(vbuf)));
-	if (cfg_write_file() >= 0)
-		kprintf("wrote settings.conf to %s\n",
-			vol_mounted() ? vol_label() : "the ramfs");
+	if (id == S_SCALE && v && v * 50 + 50 != fb_scale())
+		kprintf("  this screen only has room for %d%%\n", fb_scale());
 }
 
 /* ------------------------------------------------------------------ *
@@ -1201,8 +1476,9 @@ static const struct cmd cmds[] = {
 	{ "doom",    "run Doom; `doom info` just reports",    cmd_doom    },
 	{ "echo",    "print the arguments",                   cmd_echo    },
 	{ "fb",      "the framebuffer and where it came from", cmd_fb     },
-	{ "format",  "erase the volume (asks first)",         cmd_format  },
-	{ "halt",    "stop the CPU",                          cmd_halt    },
+	{ "fetch",   "get a page or a file: fetch <url> [file]", cmd_fetch },
+	{ "format",  "lay the volume down afresh",            cmd_format  },
+	{ "halt",    "save, then stop the machine",           cmd_halt    },
 	{ "help",    "list these commands",                   cmd_help    },
 	{ "hexdump", "dump memory at an address",             cmd_hexdump },
 	{ "history", "show the command history",              cmd_history },
@@ -1211,9 +1487,11 @@ static const struct cmd cmds[] = {
 	{ "lspci",   "list the devices on the PCI bus",       cmd_lspci   },
 	{ "mem",     "physical and heap memory usage",        cmd_mem     },
 	{ "meminfo", "raw BIOS E820 memory map",              cmd_meminfo },
+	{ "net",     "the network card, and our address",    cmd_net     },
+	{ "ping",    "see if a machine answers",             cmd_ping    },
 	{ "pkg",     "package manager: list/install/remove",  cmd_pkg     },
 	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },
-	{ "reboot",  "restart the machine",                   cmd_reboot  },
+	{ "reboot",  "save, then restart the machine",        cmd_reboot  },
 	{ "rm",      "delete a file",                         cmd_rm      },
 	{ "sector",  "hex dump one disk sector",              cmd_sector  },
 	{ "set",     "configure look and behaviour",          cmd_set     },

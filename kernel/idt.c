@@ -163,7 +163,6 @@ void fault_handler(struct regs *r)
 	console_set_color(VGA_WHITE, VGA_RED);
 	kprintf("\n*** ORVIX FAULT: %s (int %u, err 0x%x) ***\n",
 		name, r->int_no, r->err_code);
-	console_set_color(VGA_LRED, VGA_BLACK);
 	kprintf("  eax=%p ebx=%p ecx=%p edx=%p\n",
 		(void *)r->eax, (void *)r->ebx, (void *)r->ecx, (void *)r->edx);
 	kprintf("  esi=%p edi=%p ebp=%p esp=%p\n",

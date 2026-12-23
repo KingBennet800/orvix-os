@@ -214,6 +214,21 @@ void mouse_warp(int x, int y)
 	pos_y = y;
 }
 
+/* The desktop lays out in fewer, larger pixels at a higher display
+ * scale, and the pointer lives in the same units. Keep it over the same
+ * spot on the glass. */
+void mouse_bounds(int w, int h)
+{
+	int ow = max_x + 1, oh = max_y + 1;
+
+	max_x = w - 1;
+	max_y = h - 1;
+	if (ow > 1 && oh > 1) {
+		pos_x = pos_x * w / ow;
+		pos_y = pos_y * h / oh;
+	}
+}
+
 void mouse_init(int screen_w, int screen_h)
 {
 	u8 cfg;

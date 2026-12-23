@@ -4,8 +4,9 @@
  * and key. The window manager handles chrome, focus, dragging and closing.
  */
 #include "gui.h"
+#include "picture.h"
 
-#define T_PAD 8
+#define T_PAD 14
 
 /* ================================================================== *
  * Terminal
@@ -146,7 +147,7 @@ static void term_draw(struct window *w)
 	int x0 = w->x + T_PAD, y0 = w->y + T_PAD / 2;
 	u32 ink = C_DTEXT;
 	char one[2] = { 0, 0 };
-	int first, r, c, caret_row;
+	int first, r, c, caret_row, prompt;
 
 	/* The window shows a window onto the grid: the last `vis` lines,
 	 * less however far the reader has scrolled back. */
@@ -160,6 +161,9 @@ static void term_draw(struct window *w)
 
 		if (line < 0 || line >= T_LINES)
 			continue;
+		/* The prompt in the accent, so that scrolling back through
+		 * a screenful it is plain where each command began. */
+		prompt = strncmp(t->cell[line], "orvix> ", 7) == 0 ? 6 : 0;
 		for (c = 0; c < cols; c++) {
 			char ch = t->cell[line][c];
 
@@ -167,7 +171,7 @@ static void term_draw(struct window *w)
 				continue;
 			one[0] = ch;
 			fb_text_f(x0 + c * cw, y0 + r * chh, one, FONT_MONO,
-				  ink);
+				  c < prompt ? C_ACCENT_D : ink);
 		}
 	}
 
@@ -614,8 +618,8 @@ static void about_draw(struct window *w)
 		n++;
 
 		rows[n].k = "Display";
-		snprintf(rows[n].v, sizeof(rows[n].v), "%d x %d",
-			 fb_width(), fb_height());
+		snprintf(rows[n].v, sizeof(rows[n].v), "%d x %d at %d%%",
+			 fb_phys_width(), fb_phys_height(), fb_scale());
 		n++;
 
 		rows[n].k = "Graphics";
@@ -663,7 +667,7 @@ void app_about(void)
  * navigate and no path to show.
  * ================================================================== */
 #define FL_HEAD 44
-#define FL_FOOT 30
+#define FL_FOOT 38
 #define FL_ROW  26
 
 struct files_state { int sel; int top; };
@@ -726,8 +730,8 @@ static void files_draw(struct window *w)
 			break;
 
 		if (sel)
-			fb_round_rect_aa(x - 6, y, lw + 12, FL_ROW - 2, 4,
-					 C_ACCENT, 255);
+			fb_round_rect_aa(x - 8, y, lw + 16, FL_ROW - 2, 7,
+					 C_FILL, 255);
 		ink = sel ? C_WHITE : C_TEXT;
 
 		fl_icon(x, y + (FL_ROW - 18) / 2, sel ? C_WHITE : C_TEXT_3);
@@ -750,7 +754,7 @@ static void files_draw(struct window *w)
 	ui_hairline(x, w->y + w->h - FL_FOOT + 4, w->w - 32);
 	snprintf(buf, sizeof(buf), "%d item%s%s", n, n == 1 ? "" : "s",
 		 vol_mounted() ? "" : "   -   no volume: nothing is being saved");
-	fb_text_f(x, w->y + w->h - FL_FOOT + 10, buf, FONT_UI, C_TEXT_3);
+	fb_text_f(x, w->y + w->h - FL_FOOT + 12, buf, FONT_UI, C_TEXT_3);
 }
 
 static void files_click(struct window *w, int x, int y, int down, int dbl)
@@ -769,7 +773,7 @@ static void files_click(struct window *w, int x, int y, int down, int dbl)
 		struct fs_file *f = fs_at(idx);
 
 		if (f)
-			app_viewer(f->name);
+			app_open_file(f->name);
 	}
 	gui_invalidate();
 }
@@ -793,7 +797,7 @@ static void files_key(struct window *w, int key)
 			struct fs_file *f = fs_at(st->sel);
 
 			if (f)
-				app_viewer(f->name);
+				app_open_file(f->name);
 		}
 		return;
 	default:
@@ -817,9 +821,27 @@ static void files_wheel(struct window *w, int notches)
 	gui_invalidate();
 }
 
+/* Whatever shows this kind of file best. */
+void app_open_file(const char *name)
+{
+	int n = (int)strlen(name), w, h;
+	char url[FS_NAME_MAX + 8];
+	struct fs_file *f = fs_find(name);
+
+	if (f && n > 4 && !strcasecmp(name + n - 4, ".opk")) {
+		app_install(f->data, f->size, "this volume");
+	} else if (f && ((n > 5 && !strcasecmp(name + n - 5, ".html")) ||
+			 pic_size((const u8 *)f->data, f->size, &w, &h))) {
+		snprintf(url, sizeof(url), "file:%s", name);
+		app_browser(url);
+	} else {
+		app_viewer(name);
+	}
+}
+
 void app_files(void)
 {
-	struct window *w = win_open("Files", 0, 0, 460, 340);
+	struct window *w = win_open("Files", 0, 0, 460, 348);
 	struct files_state *st;
 
 	if (!w)
@@ -990,11 +1012,11 @@ static const char *const calc_keys[20] = {
 	"0", "", ".", ""
 };
 
-#define CALC_BW  54
-#define CALC_BH  40
-#define CALC_PAD 12
+#define CALC_BW  56
+#define CALC_BH  44
+#define CALC_PAD 14
 #define CALC_GAP 7
-#define CALC_TOP 72
+#define CALC_TOP 96
 
 static void calc_rect(int i, int *x, int *y, int *w, int *h)
 {
@@ -1005,7 +1027,7 @@ static void calc_rect(int i, int *x, int *y, int *w, int *h)
 	*w = CALC_BW;
 	*h = CALC_BH;
 	if (i == 11)			/* the tall "=" key */
-		*h = CALC_BH * 2 + CALC_GAP;
+		*h = CALC_BH * 3 + CALC_GAP * 2;
 	if (i == 16)			/* the wide "0" key */
 		*w = CALC_BW * 2 + CALC_GAP;
 }
@@ -1015,53 +1037,86 @@ static int calc_is_op(int i)
 	return i == 1 || i == 2 || i == 3 || i == 7 || i == 11;
 }
 
+/* The arithmetic signs, drawn: the font only has the ones a keyboard
+ * has, and a slash and an asterisk are not what a calculator says. */
+static void calc_sign(char c, int cx, int cy, int r, u32 ink)
+{
+	switch (c) {
+	case '/':
+		fb_line(cx - r, cy, cx + r, cy, 2, ink, 255);
+		fb_circle(cx, cy - r + 1, 2, ink, 255);
+		fb_circle(cx, cy + r, 2, ink, 255);
+		break;
+	case '*':
+		fb_line(cx - r + 1, cy - r + 1, cx + r - 1, cy + r - 1, 2,
+			ink, 255);
+		fb_line(cx + r - 1, cy - r + 1, cx - r + 1, cy + r - 1, 2,
+			ink, 255);
+		break;
+	case '+':
+		fb_line(cx, cy - r, cx, cy + r, 2, ink, 255);
+		fb_line(cx - r, cy, cx + r, cy, 2, ink, 255);
+		break;
+	case '=':
+		fb_line(cx - r, cy - 3, cx + r, cy - 3, 2, ink, 255);
+		fb_line(cx - r, cy + 3, cx + r, cy + 3, 2, ink, 255);
+		break;
+	default:
+		fb_line(cx - r, cy, cx + r, cy, 2, ink, 255);
+		break;
+	}
+}
+
 static void calc_draw(struct window *w)
 {
 	struct calc_state *st = w->data;
 	char buf[24];
-	int i, tw;
+	int i, tw, font = FONT_DISPLAY;
+	int room = w->w - CALC_PAD * 2 - 28;
 
-	/* readout */
-	fb_round_rect_aa(w->x + CALC_PAD, w->y + 14,
-			 w->w - CALC_PAD * 2, 46, 10, C_DWIN, 255);
+	/* readout: as large as the number allows */
+	fb_round_rect_aa(w->x + CALC_PAD, w->y + CALC_PAD,
+			 w->w - CALC_PAD * 2, CALC_TOP - CALC_PAD * 2, 10,
+			 C_DWIN, 255);
 	snprintf(buf, sizeof(buf), "%d", st->cur);
-	tw = fb_text_wf(buf, FONT_TITLE);
-	fb_text_f(w->x + w->w - CALC_PAD - 14 - tw, w->y + 26, buf,
-		  FONT_TITLE, C_WHITE);
-	if (st->op) {
-		char o[2] = { st->op, 0 };
-
-		fb_text_f(w->x + CALC_PAD + 14, w->y + 30, o, FONT_UI_BOLD,
-			  C_ACCENT);
-	}
+	if (fb_text_wf(buf, font) > room - (st->op ? 18 : 0))
+		font = FONT_TITLE;
+	tw = fb_text_wf(buf, font);
+	fb_text_f(w->x + w->w - CALC_PAD - 14 - tw,
+		  w->y + CALC_TOP / 2 - fb_font_line(font) / 2, buf, font,
+		  C_WHITE);
+	if (st->op)
+		calc_sign(st->op, w->x + CALC_PAD + 18, w->y + CALC_TOP / 2,
+			  5, C_ACCENT);
 
 	for (i = 0; i < 20; i++) {
-		int x, y, bw, bh, op, pressed = (st->pressed == i);
-		u32 bg, fg;
+		int x, y, bw, bh, pressed = (st->pressed == i);
 
 		if (!calc_keys[i][0] || i == 15 || i == 17 || i == 19)
 			continue;
 		calc_rect(i, &x, &y, &bw, &bh);
 		x += w->x;
 		y += w->y;
-		op = calc_is_op(i);
 
-		if (i == 0) {
-			bg = pressed ? RGB(0xe0, 0x50, 0x48) : RGB(0xc8, 0x3c, 0x32);
-			fg = C_WHITE;
-		} else if (op) {
-			bg = pressed ? C_ACCENT_D : C_ACCENT;
-			fg = C_WHITE;
-		} else {
-			bg = pressed ? RGB(0xd8, 0xd8, 0xe0) : C_CHIP;
-			fg = C_TEXT;
+		/* One filled key, the one that gives the answer. */
+		if (calc_is_op(i)) {
+			int eq = (i == 11);
+
+			fb_round_rect_aa(x, y, bw, bh, 10,
+					 eq ? (pressed ? C_FILL_D : C_FILL)
+					    : C_ACCENT,
+					 eq ? 255 : (pressed ? 60 : 22));
+			calc_sign(calc_keys[i][0], x + bw / 2, y + bh / 2, 6,
+				  eq ? C_WHITE : C_ACCENT_T);
+			continue;
 		}
-
-		fb_round_rect_aa(x, y, bw, bh, 10, bg, 255);
-		tw = fb_text_wf(calc_keys[i], FONT_UI_BOLD);
+		fb_round_rect_aa(x, y, bw, bh, 10,
+				 pressed ? C_SEP : C_CHIP, 255);
+		tw = fb_text_wf(calc_keys[i], FONT_TITLE);
 		fb_text_f(x + (bw - tw) / 2,
-			  y + (bh - fb_font_line(FONT_UI_BOLD)) / 2,
-			  calc_keys[i], FONT_UI_BOLD, fg);
+			  y + (bh - fb_font_line(FONT_TITLE)) / 2,
+			  calc_keys[i], FONT_TITLE,
+			  C_TEXT);
 	}
 }
 
@@ -1161,7 +1216,7 @@ void app_calc(void)
 
 	w = win_open("Calculator", 120, 80,
 		     CALC_PAD * 2 + 4 * CALC_BW + 3 * CALC_GAP,
-		     CALC_TOP + 5 * (CALC_BH + CALC_GAP) + 6);
+		     CALC_TOP + 5 * (CALC_BH + CALC_GAP) - CALC_GAP + CALC_PAD);
 	if (!w)
 		return;
 	st = kcalloc(1, sizeof(*st));
