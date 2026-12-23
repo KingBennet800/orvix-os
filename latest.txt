@@ -1,0 +1,6 @@
+orvix-update 1
+version 1.5.0
+file orvix-1.5.0.bin
+size 705536
+sha256 b7775e969c0a4b17b1480fc6d7b7c85fc40931020d784d010552395b9fb12d80
+notes Several times faster in UTM, and it keeps itself up to date
