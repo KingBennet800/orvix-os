@@ -428,7 +428,7 @@ fresh:
 
 # A machine for UTM and UTM SE, with a copy of the disk as it is now.
 utm: $(IMG)
-	@python3 tools/make-utm.py $(IMG) $(BUILD)/Orvix.utm.zip
+	@python3 tools/make-utm.py $(IMG) $(BUILD)/Orvix-for-UTM.zip
 
 test: all
 	python3 tools/crypto-test.py

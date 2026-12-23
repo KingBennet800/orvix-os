@@ -692,7 +692,7 @@ UEFI
 make                      # build/orvix.img (64 MiB), orvix.flp (1.44 MB), orvix.iso
 make fresh                # the same, with an empty volume
 make test                 # everything under Tests
-make utm                  # build/Orvix.utm.zip, for UTM on a Mac, iPad or iPhone
+make utm                  # build/Orvix-for-UTM.zip, for UTM on a Mac, iPad or iPhone
 make packages             # the example packages, in build/packages
 make run                  # boot the hard-disk image, console mirrored to stdio
 make run-tty              # boot with the console on your terminal only
@@ -756,8 +756,9 @@ skips them entirely.
 Orvix runs in [UTM SE](https://getutm.app), which emulates a PC without the
 need to unlock anything. Tapping and typing both work.
 
-The short way: `make utm`, copy `build/Orvix.utm.zip` to the device, tap it
-in Files to unpack it, and open `Orvix.utm`. Every setting is made.
+The short way: `make utm`, copy `build/Orvix-for-UTM.zip` to the device, and
+tap it in Files to unpack it. Move the `Orvix.utm` that comes out to On My
+iPad, UTM SE, and it is in the list with every setting made.
 
 By hand, with `build/orvix.img` on the device, press + and choose:
 

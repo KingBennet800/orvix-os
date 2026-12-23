@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Pack the disk image as a machine for UTM and UTM SE, all settings made.
 
-  tools/make-utm.py build/orvix.img build/Orvix.utm.zip
+  tools/make-utm.py build/orvix.img build/Orvix-for-UTM.zip
 
 A .utm is a folder: config.plist, and the disk in Data. The keys are those
 of UTM's own configuration version 4. Everything is what UTM would choose
 for a PC of 1996 by itself, but for the network card.
+
+The zip is not called .utm.zip: an iPad can save that as plain .utm, and
+then it is neither a zip to Files nor a machine to UTM.
 """
 import plistlib
 import sys
+import time
 import uuid
 import zipfile
 
@@ -57,7 +61,11 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("Orvix.utm/config.plist", plistlib.dumps(config()))
+        info = zipfile.ZipInfo("Orvix.utm/config.plist",
+                               time.localtime()[:6])
+        info.external_attr = 0o100644 << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(info, plistlib.dumps(config()))
         z.write(sys.argv[1], "Orvix.utm/Data/orvix.img")
     print(f"  {sys.argv[2]}")
 
