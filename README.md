@@ -1,10 +1,11 @@
 # Orvix OS
 
 A small, genuinely bootable 32-bit x86 operating system written from scratch,
-with a graphical desktop inspired by classic Mac OS.
+with a graphical desktop of its own.
 
 No Linux, no BSD, no GRUB, no libc, no graphics library. Every byte from the
-512-byte boot sector up to the window manager is in this repository.
+512-byte boot sector up to the window manager is in this repository. It
+starts on both BIOS and UEFI machines.
 
 ![The Orvix desktop](docs/desktop.png)
 
@@ -26,87 +27,121 @@ Without them everything else still builds, and the Doom window says so
 when you open it.
 
 `make run` opens a QEMU window and mirrors the console to your terminal over
-COM1. The desktop comes up after the boot log; type `help` in the Terminal
-window.
+COM1. The desktop opens a Terminal; type `help` in it for the commands, or
+`keys` for the keyboard shortcuts.
+
+Whatever you save inside Orvix stays in `build/orvix.img` and is still
+there after the next `make`. See [Building without losing
+anything](#building-without-losing-anything).
 
 ## What it actually does
 
 | Area | Implementation |
 |---|---|
-| Boot | Two-stage BIOS bootloader; INT 13h LBA reads with a full CHS fallback |
+| Boot | Two-stage BIOS bootloader, INT 13h LBA reads with a full CHS fallback; a separate UEFI loader |
 | CPU mode | Real mode → 32-bit protected mode, flat segmentation |
 | Memory | BIOS E820 parsing, 4 KiB physical frame bitmap, `kmalloc`/`kfree` heap |
 | Paging | Identity-mapped, 4 MiB PSE pages (4 KiB fallback), `CR0.PG` enabled |
 | Interrupts | Own IDT, all 32 exceptions, 8259 PIC remapped to `0x20`–`0x2f` |
-| Drivers | VGA text 80×25, PS/2 keyboard and mouse, PIT timer, CMOS RTC, 16550 UART |
-| USB | PCI enumeration, xHCI host controller, HID boot keyboard and mouse |
-| Graphics | VESA linear framebuffer set from real mode, double-buffered |
-| Input | PS/2 keyboard and mouse (IRQ12, IntelliMouse wheel), and USB keyboard and mouse over xHCI |
-| Desktop | Window manager, menu bar, dragging, zoom, icons, scrollbars |
+| Drivers | VGA text 80×25, PS/2 keyboard and mouse, ATA disk, PIT timer, CMOS RTC, 16550 UART |
+| USB | PCI enumeration, xHCI and EHCI host controllers, HID boot keyboard and mouse |
+| Graphics | Linear framebuffer from VESA or UEFI GOP, up to 2560×1600, double-buffered |
+| Input | PS/2 keyboard and mouse (IRQ12, IntelliMouse wheel), and USB |
+| Desktop | Window manager with resizing and snapping, anti-aliased text, themes, display scaling to 200% |
 | Packages | Local package manager with versions and dependency resolution |
 | Storage | ATA PIO disk driver and its own on-disk filesystem; files, settings and packages survive a reboot |
 | Sound | PC speaker, PIT channel 2 |
 | Userland | A shell with history, cursor editing and tab completion |
 
-It also understands Multiboot 1, so GRUB can boot `build/kernel.bin` directly
+It also understands Multiboot 1, so GRUB can boot `build/kernel.elf` directly
 if you would rather not use the included bootloader.
 
 ## The desktop
 
-Stage 2 asks the BIOS for a linear-framebuffer VESA mode (1024x768x32 by
-preference, down to 640x480x24) before leaving real mode, and copies the VGA
-ROM's 8x16 character generator somewhere the kernel can reach. From then on
-every pixel, glyph and window is drawn by Orvix itself.
+Every pixel, glyph and window is drawn by Orvix itself, on the CPU, into a
+32-bit back buffer. Shapes and lines are anti-aliased, and text comes from
+atlases of Cantarell and JetBrains Mono rendered at build time by
+`tools/mkfont.py`.
 
-Rendering is immediate-mode into a 32-bit back buffer. The whole scene is
-recomposed only when something changes; moving the mouse on its own saves,
-redraws and flushes just the two 16x16 rectangles involved, so tracking the
-pointer costs nothing.
+**The rail** down the side holds a tile for every application, a clock, and
+at the bottom the system menu: Settings, Packages, About, Tidy up, Restart
+and Shut down.
 
-**Menus** — click a title to drop it, move to highlight, click to choose.
-Greyed items are genuinely disabled.
+**Windows** drag by the title bar and resize from any edge or corner. Drag
+one against the top or a side of the screen and it snaps there. The three
+controls minimise, maximise and close.
 
-**Windows** — pinstriped title bars, a close box on the active window only, a
-hard one-pixel drop shadow. Drag by the title bar; clicking a background
-window raises it without passing the click through.
+| Keys | |
+|---|---|
+| Alt-Tab | the next window |
+| Alt-1 … Alt-9 | the first nine tiles on the rail |
+| Alt-Space | the system menu |
+| Alt-M, Alt-H, Alt-W | maximise, hide, close |
+| Alt-←, Alt-→, Alt-↑, Alt-↓ | left half, right half, fill, put back |
+| Ctrl-Alt-Del | restart |
+
+`keys` in the Terminal prints the full list.
 
 **Applications**
 
 | Always present | |
 |---|---|
 | Terminal | The full shell, in a window. Several can run at once. |
-| About This Computer | Live memory bars, CPU, display and mouse status |
-| Orvix (Files) | The ramfs; double-click a file to open it |
-| Text viewer | Scroll with the arrow keys |
-| Calculator | Four-function, mouse or keyboard |
+| Files | Everything on the volume; double-click a file to open it |
 | Package Manager | Browse, install and remove packages |
+| Calculator | Four-function, mouse or keyboard |
+| Disks | The volume, the drive under it, and what is stored |
+| Disk Sectors | Any sector of the disk, in hex |
+| About | Live memory bars, CPU, display and pointer |
+| Settings | Appearance, layout, behaviour |
 
 | Installed by package | |
 |---|---|
 | Clock | Analogue face driven by the CMOS RTC (installed by default) |
-| Puzzle | The sliding fifteen |
-| Notepad | Text editor; Ctrl-S writes back to the ramfs |
+| Calendar | A month at a time, with notes (installed by default) |
+| Notepad | Text editor; asks before closing with unsaved changes |
+| Sheet | A small spreadsheet with formulas |
 | Paint | One-bit drawing pad with pencil, eraser and brush size |
+| Tones | A step sequencer for the PC speaker |
 | Monitor | Live heap graph, uptime, package and file counts |
+| Puzzle, Snake | Two games |
+| Doom | If the build was given the engine and the game data |
 
-![Puzzle, Monitor and Clock](docs/apps.png)
+![Sheet, Clock and Notepad](docs/apps.png)
 
-Windows have a close box on the left of the title bar and a zoom box on
-the right; double-clicking the title bar zooms too. Buttons, dialogs and
-tiles are drawn as rounded rects, and lists get a proper scrollbar with
-arrows and a proportional thumb.
+![Files and the viewer](docs/files.png)
 
-Double-clicking the disk icon opens the file list; double-clicking a file
-opens a viewer:
+### Settings
 
-![Files and viewer](docs/files.png)
+Four themes (Paper, Ink, Slate and Mono), six accents, and the shape of
+everything else. A change takes effect on the next frame and is saved as it
+is made. `set` does the same from the shell.
+
+![Settings](docs/settings.png)
+
+In every theme, text on a window or a filled button has a contrast ratio of
+at least 4.5:1, the WCAG AA line. An accent is several colours for that
+reason: the one you picked, a darker one that white text is legible on, and
+one that can be read as text on the window.
+
+### Display scale
+
+**Settings → Appearance → Display scale**, or `set look.scale 150%`. Auto
+uses 150% on screens 1440 lines tall and up, and 100% below that. A scale
+that would leave less room than about 1024×720 steps down to one that fits.
+
+Applications know nothing about it. They lay out and draw in *layout
+pixels*, and `kernel/fb.c` converts to the display's own before anything is
+rasterised, not after, so curves and text are drawn at full sharpness
+instead of being enlarged. There is a separate font atlas for each scale.
 
 ## The package manager
 
 Orvix has no network, so "local" is literal: the repository is a read-only
 catalogue compiled into the kernel image. Installing copies a package's
 payload onto the volume and switches on any application it provides, which
-appears on the rail immediately.
+appears on the rail immediately. The application's code was in the kernel
+all along; a package cannot bring a new program with it.
 
 What makes it a package manager rather than a file copier is the
 bookkeeping — versions, recursive dependency resolution before install, and
@@ -146,8 +181,8 @@ resynchronises if a byte is ever dropped.
 
 Files, settings and the installed package set are kept on the disk the
 machine booted from, and come back on their own at the next boot. Nothing
-in the system has a save button: the applications write to files, and the
-volume decides when those files reach the disk.
+needs telling to write to the disk: applications write to files, and the
+volume decides when those files reach it.
 
 ![Disks](docs/disks.png)
 
@@ -162,34 +197,45 @@ cannot be written to. Every write is followed by an explicit `FLUSH CACHE`
 
 ### The volume
 
-On top of that sits a small FAT-style filesystem, laid down 2 MiB into the
-disk so it can never collide with the kernel image. The build refuses to
-produce an image whose kernel would reach that far.
+On top of that sits a small FAT-style filesystem, 34 MiB into the disk, past
+the kernel and the EFI partition. It holds up to 64 files.
 
-| Offset from LBA 4096 | Contents |
+| Offset from LBA 69632 | Contents |
 |---|---|
-| sector 0 | Superblock: magic, block size, block count, label, sync count |
-| sectors 1–16 | Allocation table, one 16-bit entry per block |
-| sectors 17–24 | Directory, 64 entries of 64 bytes |
+| sector 0 | Superblock: magic, block size, block count, label, which table is current |
+| sectors 1–16 | Allocation table A, one 16-bit entry per block |
+| sectors 17–24 | Directory A, 64 entries of 64 bytes |
 | sectors 32+ | Data, in 4 KiB blocks |
+| after the data | Allocation table B and directory B |
 
-The allocation table is also the free map: `0` is a free block, `0xffff`
+An allocation table is also the free map: `0` is a free block, `0xffff`
 ends a file, anything else is the next block of it. One structure rather
 than a bitmap plus an extent list means there is a single thing to keep
 consistent, which matters more here than packing density.
 
-A sync rebuilds the table and the directory from the files in memory and
-lays the data out again from block zero. At this scale that costs a few
-hundred kilobytes of I/O and removes every incremental allocation path,
-and with it every way for the two copies to drift apart. Data goes down
-first and the superblock last, so losing power midway leaves the previous
-consistent volume rather than a table pointing at rubble.
-
 You can see it for yourself: **Disk Sectors** reads any LBA on the drive
-and names the region it falls in. LBA 4096 is the superblock, with `ORVX`
+and names the region it falls in. LBA 69632 is the superblock, with `ORVX`
 in the first four bytes and the volume label in plain text.
 
 ![Disk Sectors on the superblock](docs/sectors.png)
+
+### Losing power half way
+
+A save never touches anything the last save wrote. The files go into blocks
+the current table marks free; the new table and directory go into whichever
+of A and B is not in use; and then one write, the superblock, says which
+copy is current. A disk either completes a one-sector write or does not, so
+at every moment there is one whole save on the disk, the old one or the new
+one.
+
+`tools/volume-test.py` checks that rather than trusting it. It compiles
+`vol.c` for the host, runs it against a disk made of memory, and cuts the
+power after every single sector of every save.
+
+The volume used to overwrite its data in place, and called that safe
+because the table went down last. It was not: the old table then described
+blocks holding somebody else's bytes. Volumes from then still mount, and
+move to the new layout the first time they are saved.
 
 ### When it writes
 
@@ -199,14 +245,17 @@ everything out once about a second has passed with no further changes --
 so typing into Notepad is a memory copy per keystroke, not a disk write
 per keystroke, and the file is on the disk a moment after you stop.
 
-`halt` and `reboot` flush first. `sync` writes immediately.
+`halt`, `reboot`, Restart, Shut down and Ctrl-Alt-Del all save first. If a
+Notepad window has changes that were never saved, it asks about them and
+the machine stays up. `reboot now` and `halt now` skip the question.
+`sync` writes immediately.
 
 ```
 df        how full the volume is, how many syncs, when it last wrote
 disk      the drive: model, capacity, sectors read and written, errors
 sync      write it out now
 sector N  hex dump one sector
-format    erase the volume (asks first; 'format confirm' does it)
+format    lay the volume down afresh ('format confirm' does it)
 ```
 
 ### It will not write to a disk that is not its own
@@ -214,8 +263,8 @@ format    erase the volume (asks first; 'format confirm' does it)
 The driver talks to the IDE ports directly, and on a real machine those
 lead to whatever disk is bolted inside it — not necessarily the one the
 BIOS booted from. Boot Orvix off a USB stick on a laptop and the first
-ATA disk is the laptop's own; laying a filesystem 2 MiB into that would
-land on somebody's EFI partition.
+ATA disk is the laptop's own; laying a filesystem into the middle of that
+would land on somebody's data.
 
 So the boot sector carries a signature, pinned by the linker at offset
 430 in the dead space before the partition table, and nothing is mounted
@@ -223,8 +272,8 @@ or formatted unless sector 0 of the ATA disk carries it. A disk Orvix was
 never installed on is left alone:
 
 ```
-[orvix] disk: QEMU HARDDISK, 16 MiB
-[orvix] the ATA disk is not an Orvix disk; leaving it alone, files stay in RAM
+[orvix] ATA disk: QEMU HARDDISK, 64 MiB
+[orvix] no Orvix volume (not an Orvix disk): files are kept in RAM
 ```
 
 That is also why booting the stick on a real machine usually gives you no
@@ -251,8 +300,22 @@ boot log and `df` both say so.
 All of them are plain text you can `cat`, and the formats are the obvious
 ones, so the calendar file is readable without the calendar.
 
-A rebuild keeps the volume: `make` lifts the region out of the old image
-and puts it back afterwards. `make fresh` throws it away instead.
+### Building without losing anything
+
+The volume lives inside `build/orvix.img`, which is also what `make`
+builds. So the build lifts it out of the old image and puts it back into
+the new one.
+
+| | |
+|---|---|
+| `make` | keeps your files |
+| `make clean` | deletes the build, keeps the image if it has files in it |
+| `make fresh` | starts again with an empty volume |
+| `make distclean` | deletes everything |
+
+It also means the image carries your files with it. Run `make fresh` before
+giving `orvix.img` to somebody else, or give them `orvix.iso`, which never
+has a volume in it.
 
 ## USB
 
@@ -269,6 +332,9 @@ out is to drive the controller.
 `kernel/pci.c` is configuration mechanism 1 — the 0xCF8/0xCFC port pair
 — with a blind scan of all 256 buses. No ACPI, no bridge recursion;
 8192 config reads take microseconds and every machine answers.
+
+`kernel/ehci.c` drives USB 2.0 controllers, for machines from before about
+2012 and for the many Intel chipsets that put a hub behind one.
 
 `kernel/xhci.c` drives the controller every machine built since about
 2012 has, including for the ports labelled USB 2.0. xHCI is ring-based
@@ -298,9 +364,14 @@ path re-entrant.
 
 ```
 orvix> usb
-  controller  xHCI, 8 ports, 8 slots, 32-byte contexts (moved to 0xfebe0000)
-  high keyboard on port 5, 0627:0001             7 reports
-  high mouse on port 6, 0627:0001               12 reports
+  00:04.0  USB xHCI controller      Red Hat 000d
+
+  controller  1b36:000d, 8 ports, 8 slots, 32-byte contexts
+
+  devices
+    high-speed keyboard on port 5, 0627:0001     78 reports
+    high-speed mouse on port 6, 0627:0001        12 reports
+
   1 keyboard, 1 mouse/mice
 ```
 
@@ -333,11 +404,11 @@ record the transitions while the software is elsewhere.
 
 ### What is not here
 
-Only the HID boot protocol, so: keyboards and mice. Not USB mass
-storage (which is why a stick has no persistence), not hubs — a device
-behind an external hub is not enumerated — and not UHCI, OHCI or EHCI,
-the pre-xHCI controllers. On a machine old enough to have only those,
-firmware PS/2 emulation is reliable anyway.
+Only the HID boot protocol, so: keyboards and mice. Not USB mass storage,
+which is why a stick has no persistence. Not hubs on xHCI: a device behind
+an external hub is only found on an EHCI controller. And not UHCI or OHCI,
+the USB 1 controllers; on a machine old enough to have only those, firmware
+PS/2 emulation is reliable anyway.
 
 ## The display
 
@@ -348,30 +419,25 @@ and there is not going to be one — modesetting on an Intel, AMD or
 NVIDIA part means gigabytes of reverse-engineered register knowledge
 per generation, which is not a thing one kernel can carry.
 
-What that leaves is choosing the mode at boot. The UEFI loader prints
-every mode the firmware offers:
+What that leaves is choosing the mode at boot. Both loaders take the
+largest one with a sensible shape, up to 2560×1600, that memory can back:
+the desktop is composited into a buffer of four bytes a pixel, and a sixth
+of RAM is as much as that may use. 32-bit modes are preferred, and a 24-bit
+one is used if there is nothing else.
 
-```
-Modes: 1920x1080 640x480 800x480 800x600 832x624 960x640 1024x600 1024x768 ...
-Graphics: 1024x768 at 0x0000000080000000
-```
-
-`EFI/BOOT/display.cfg` on the EFI partition chooses the mode; the
-first `WIDTHxHEIGHT` line in it wins, and comments are ignored. With
-no setting, or one the firmware does not offer, it falls back to
-1024x768 and then to the largest sensible mode it can find. To change
-it:
+Under UEFI you can choose for yourself. The first `WIDTHxHEIGHT` line in
+`EFI/BOOT/display.cfg` on the EFI partition wins, and one the firmware does
+not offer is reported and ignored:
 
 ```bash
 sudo mount /dev/sdX1 /mnt
 sudo nano /mnt/EFI/BOOT/display.cfg      # one line: 1920x1080
 ```
 
-The desktop is fully responsive, so it lays out correctly at any size;
-the cost of a larger one is paid in compositing time, since every frame
-is blended by the CPU.
+The desktop is laid out afresh for any size; the cost of a larger one is
+paid in compositing time, since every frame is blended by the CPU.
 
-`display` in the shell reports the mode, the pixel layout, where the
+`fb` in the shell reports the mode, the pixel layout, where the
 framebuffer came from and which font is in use.
 
 ### Making it fast enough
@@ -445,22 +511,45 @@ Line editing is real: ← → Home End to move, Delete and Backspace to edit,
 Ctrl-L to clear, Ctrl-C to abandon, Ctrl-Alt-Del to reboot.
 
 ```
-about     what Orvix is and what is inside it      hexdump   dump memory at an address
-append    append a line to a file                  history   show the command history
-banner    redraw the Orvix banner                  ls        list the files on the volume
-beep      sound the speaker: beep [hz] [ms]        mem       physical and heap memory usage
-cat       print a file                             meminfo   raw BIOS E820 memory map
-clear     clear the screen                         pkg       package manager
-color     set foreground/background colour         reboot    restart the machine
-cpu       CPU vendor, model and feature flags      rm        delete a file
-crash     fault on purpose: crash [page|opcode]    sector    hex dump one disk sector
-date      read the hardware clock                  set       configure look and behaviour
-df        how full the on-disk volume is           sleep     pause for N milliseconds
-disk      the ATA disk the volume lives on         sync      write the volume out now
-echo      print the arguments                      uname     one-line system identification
-format    erase the volume (asks first)            uptime    time since boot
-halt      stop the CPU                             ver       version and build information
-help      list these commands                      write     write a line to a file
+about     what Orvix is and what is inside it
+append    append a line to a file
+banner    redraw the Orvix banner
+beep      sound the speaker: beep [hz] [ms]
+bench     time the blit and the screen clear
+cat       print a file
+clear     clear the screen
+color     set foreground/background colour
+cpu       CPU vendor, model and feature flags
+crash     fault on purpose: crash [page|opcode]
+date      read the hardware clock
+df        how full the on-disk volume is
+disk      the ATA disk the volume lives on
+doom      run Doom; `doom info` just reports
+echo      print the arguments
+fb        the framebuffer and where it came from
+format    lay the volume down afresh
+halt      save, then stop the machine
+help      list these commands
+hexdump   dump memory at an address
+history   show the command history
+keys      keyboard shortcuts and editing keys
+ls        list the files on the volume
+lspci     list the devices on the PCI bus
+mem       physical and heap memory usage
+meminfo   raw BIOS E820 memory map
+pkg       package manager: list/install/remove
+redraw    force a full repaint of the screen
+reboot    save, then restart the machine
+rm        delete a file
+sector    hex dump one disk sector
+set       configure look and behaviour
+sleep     pause for N milliseconds
+sync      write the volume out now
+uname     one-line system identification
+usb       USB controller and attached devices
+uptime    time since boot
+ver       version and build information
+write     write a line to a file (overwrites)
 ```
 
 `crash page` writes to an unmapped address so you can watch the page-fault
@@ -469,8 +558,6 @@ itself straight on the framebuffer, because a panic cannot rely on an event
 loop that may be the thing that died:
 
 ![kernel panic](docs/panic.png)
-
-![The Orvix desktop](docs/desktop.png)
 
 ## Boot sequence
 
@@ -484,15 +571,23 @@ BIOS
     ├─ stage 2  (boot/stage2.S)
     │    collects the E820 memory map        -> 0x1000
     │    publishes a boot-info block         -> 0x0500
-    │    reads the kernel in 16 KiB chunks   -> 0x10000
-    │    copies the VGA ROM 8x16 font        -> 0x2000
     │    opens the A20 gate (BIOS, then 8042, then port 0x92)
+    │    enters unreal mode, to write above 1 MiB
+    │    reads the kernel in 16 KiB chunks   -> 0x100000
+    │    copies the VGA ROM 8x16 font        -> 0x2000
     │    selects a VESA linear-framebuffer mode
-    │    installs a flat GDT, sets CR0.PE
-    │    relocates the kernel to 1 MiB and jumps
+    │    installs a flat GDT, sets CR0.PE and jumps
     │
     └─ kernel   (kernel/, loaded at 0x100000)
          zeroes .bss, builds a stack, runs kmain()
+
+UEFI
+ └─ loads EFI/BOOT/BOOTX64.EFI from the EFI partition
+      (boot/uefi.c, 64-bit)
+      reads kernel.bin from the same partition -> 0x100000
+      converts the memory map, picks a GOP mode
+      leaves long mode for 32-bit protected mode and jumps to the
+      same kernel, with the same boot-info block
 ```
 
 ### Disk layout
@@ -501,32 +596,29 @@ BIOS
 |---|---|
 | 0 | Stage 1 boot sector, `0x55AA` signature, MBR partition table at 446 |
 | 1–31 | Stage 2 loader (reserved region; the build fails if it overflows) |
-| 32–4095 | Kernel, flat binary, loaded to 1 MiB |
-| 4096+ | The Orvix Volume: superblock, allocation table, directory, data |
+| 32–2047 | Kernel, flat binary, loaded to 1 MiB (the build fails if it overflows) |
+| 2048–67583 | EFI System Partition, 32 MiB, FAT16 |
+| 69632–104447 | The Orvix Volume |
+| 104448+ | Doom's game data, when there is any |
 
-The hard-disk image carries a one-entry MBR partition table marked active.
-Orvix does not need it — the bootloader reads absolute LBAs and the volume
-is found at a fixed offset — but some BIOSes refuse to boot a USB stick
-without one.
-
-`VOL_LBA` in the Makefile and `OV_BASE` in `kernel/vol.c` have to agree;
-the image rule fails the build if the kernel ever grows far enough to reach
-the volume.
+`VOL_LBA` in the Makefile and `OV_BASE` in `kernel/vol.c` have to agree.
 
 ## Build targets
 
 ```bash
-make                      # build/orvix.img (16 MiB), orvix.flp (1.44 MB), orvix.iso
-                          #   keeps whatever the volume already holds
+make                      # build/orvix.img (64 MiB), orvix.flp (1.44 MB), orvix.iso
+make fresh                # the same, with an empty volume
+make test                 # check saving, then boot every supported way
 make run                  # boot the hard-disk image, console mirrored to stdio
 make run-tty              # boot with the console on your terminal only
 make run-floppy           # boot the floppy image
-make run-iso              # boot the El Torito CD image
+make run-iso              # boot the CD image
 make debug                # boot stopped, waiting for gdb on :1234
 make size                 # section sizes and the largest symbols
 make FORCE_CHS=1          # build a bootloader that ignores LBA, to test CHS
 make TEXTMODE=1           # skip VESA; boot the 80x25 text shell instead
-make clean
+make clean                # delete the build, keep saved files
+make distclean            # delete everything
 ```
 
 For `make debug`:
@@ -535,55 +627,98 @@ For `make debug`:
 gdb build/kernel.elf -ex 'target remote :1234' -ex 'break kmain'
 ```
 
+## Tests
+
+```bash
+make test                          # everything below
+python3 tools/volume-test.py       # saving, and losing power while saving
+python3 tools/boot-matrix.py       # every way of booting, in QEMU
+python3 tools/boot-matrix.py uefi  # only the cases whose name matches
+```
+
+The boot tests cover hard disk, floppy, CD and USB stick under BIOS, UEFI,
+Multiboot, 64 MB of memory, 24-bit video, and USB keyboards and mice on both
+kinds of controller. One checks that somebody else's disk is left alone, and
+one that a file written just before a restart survives the restart, the next
+boot and a rebuild. GitHub runs all of it on every push.
+
 ## Running on real hardware
 
 ```bash
-make usb DEV=/dev/sdX     # asks for confirmation, then dd's the image
+make usb                  # lists removable disks and asks which
+make usb DEV=/dev/sdX     # or name it
+make verify-usb           # read it back and boot the copy in QEMU
 ```
 
 **This erases the target device.** Check `lsblk` first and pass the whole
 disk (`/dev/sdb`), not a partition (`/dev/sdb1`).
 
-Orvix is a **BIOS/legacy** operating system. On a modern machine you must
-enable CSM / Legacy Boot in firmware; it will not start from pure UEFI.
-It also assumes a PS/2 keyboard controller, which most firmware still
-emulates for USB keyboards and trackpads, but not all. If the mouse does not
-move, the desktop still works from the keyboard, and `make TEXTMODE=1`
-builds an image that skips graphics entirely.
+The stick starts on both BIOS and UEFI machines. Under UEFI, turn Secure
+Boot off, since the loader is not signed. Files saved while running from a
+stick stay in memory only; see [It will not write to a disk that is not its
+own](#it-will-not-write-to-a-disk-that-is-not-its-own).
+
+If graphics fail on a BIOS machine, `make TEXTMODE=1` builds an image that
+skips them entirely.
 
 ## Source map
 
 ```
 boot/stage1.S      512-byte boot sector: find and load stage 2
-boot/stage2.S      E820, A20, kernel load, GDT, protected mode
-boot/*.ld          flat-binary linker scripts with size assertions
+boot/stage2.S      E820, A20, kernel load, VESA mode, GDT, protected mode
+boot/uefi.c        UEFI loader; uefi_enter.S leaves long mode for the kernel
+boot/*.ld          linker scripts with size assertions
 
 kernel/entry.S     kernel entry, .bss zeroing, gdt_flush/idt_flush
 kernel/isr.S       48 interrupt stubs funnelled into two trampolines
 kernel/kmain.c     bring-up, Multiboot/Orvix boot-info handling
+kernel/splash.c    the loading screen
 kernel/gdt.c       permanent GDT
 kernel/idt.c       IDT, PIC remap, exception reporting
-kernel/paging.c    identity map, CR0.PG
+kernel/paging.c    identity map, write-combining, CR0.PG
 kernel/mem.c       E820 parsing, frame bitmap, heap allocator
+kernel/cpu.c       CPUID, reset, halt
+
+kernel/fb.c        drawing: scaling, clipping, shapes, text, scanout
+kernel/fonts.c     font atlases, generated by tools/mkfont.py
+kernel/romfont.c   8x16 font for when the firmware has none
 kernel/vga.c       80x25 text console with a hardware cursor
-kernel/fb.c        linear framebuffer: clipping, glyphs, blits, scanout
 kernel/fbcon.c     text console drawn on the framebuffer
 kernel/console.c   routes kprintf to whichever console is live
-kernel/gui.c       window manager, menu bar, desktop, app registry
+
+kernel/gui.c       window manager, rail, system menu, app registry
+kernel/settings.c  every setting, the themes, settings.conf
 kernel/apps.c      terminal, about, files, viewer, calculator, alerts
-kernel/apps2.c     puzzle, clock, notepad, paint, monitor, package manager
+kernel/apps2.c     package manager, settings, notepad, puzzle, clock, paint, monitor
+kernel/apps3.c     disks, disk sectors
+kernel/apps4.c     calendar, sheet, snake, tones
+kernel/doomapp.c   the Doom window; wadsrc.c finds its data, doom/ is the port
+kernel/shell.c     line editor and builtins
 kernel/pkg.c       local package manager: catalogue, deps, install/remove
+
+kernel/ata.c       ATA PIO disk driver
+kernel/vol.c       the on-disk volume
+kernel/ramfs.c     the working copy of its files, in memory
+kernel/pci.c       PCI enumeration
+kernel/xhci.c      USB 3 host controller
+kernel/ehci.c      USB 2 host controller
+kernel/usbhid.c    USB keyboards and mice
 kernel/keyboard.c  PS/2 scancode set 1
 kernel/mouse.c     PS/2 mouse on IRQ12, IntelliMouse wheel
-kernel/timer.c     PIT at 100 Hz
+kernel/speaker.c   PC speaker
+kernel/timer.c     PIT
 kernel/rtc.c       CMOS clock
-kernel/cpu.c       CPUID, reset, halt
 kernel/serial.c    COM1 debug mirror
 kernel/printf.c    vsnprintf, kprintf, panic
 kernel/divmod64.c  64-bit division helpers, so no 32-bit libgcc is needed
-kernel/ramfs.c     volatile in-memory filesystem
-kernel/shell.c     line editor and builtins
-tools/mkmbr.py     stamps the MBR partition table
+
+tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
+tools/boot-matrix.py   boot tests
+tools/mkfont.py        bakes the font atlases
+tools/mkiso.sh         builds the CD image
+tools/mkmbr.py         stamps the MBR partition table
+tools/make-usb.sh      writes a stick; verify-usb.sh checks it
+tools/backup.sh        the whole repository in one file
 ```
 
 ## Deliberate limitations
@@ -595,17 +730,15 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
   desktop included.
 - **No scheduler.** One thread of control. The desktop is a single event
   loop, so a shell command that blocks also blocks the UI until it returns.
-- **Windows zoom but do not resize** by dragging: there is a zoom box, no
-  grow box.
-- **Packages cannot add code.** There is no loader and no writable storage,
-  so a package can ship files and switch on an application that is already
-  compiled into the kernel. It cannot introduce a new binary.
-- **No persistence.** `ramfs` lives in the heap and dies on reboot. There is
-  no disk driver beyond the BIOS calls the bootloader makes.
+- **Packages cannot add code.** There is no loader, so a package can ship
+  files and switch on an application that is already compiled into the
+  kernel. It cannot introduce a new binary.
+- **Small storage.** One flat list of up to 64 files, held in memory while
+  the machine runs, on ATA disks only. No SATA in AHCI mode, no NVMe, no USB
+  sticks.
 - **No SMP, no ACPI, no network.** PCI is enumerated, but only to find
-  the USB controller.
-- **USB is keyboards and mice only**, over xHCI, using the HID boot
-  protocol. No mass storage, no hubs, no pre-xHCI controllers.
+  the USB controllers.
+- **USB is keyboards and mice only**, using the HID boot protocol.
 - **No graphics driver.** The framebuffer comes from firmware and its
   size is fixed at boot.
 - **Identity mapping only.** Paging is enabled for protection, not for
@@ -613,7 +746,19 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
 
 ## Requirements
 
-`gcc` (with a working `-m32`), GNU `ld`, `make`, `python3`. `qemu-system-i386`
-to run it, `xorriso` for the ISO target. No cross-compiler is needed: the
-kernel is built freestanding and supplies its own division helpers, so a
-32-bit libgcc does not have to be installed.
+`gcc` (with a working `-m32`), GNU `ld`, `make`, `python3`, `dosfstools`,
+`mtools` and `xorriso` to build. `qemu-system-i386` to run it, and
+`qemu-system-x86_64` with OVMF for the UEFI tests. No cross-compiler is
+needed: the kernel is built freestanding and supplies its own division
+helpers, so a 32-bit libgcc does not have to be installed.
+
+```bash
+# Debian, Ubuntu
+sudo apt install build-essential dosfstools mtools xorriso \
+                 qemu-system-x86 ovmf
+# Fedora
+sudo dnf install gcc make python3 dosfstools mtools xorriso \
+                 qemu-system-x86 edk2-ovmf
+```
+
+`kernel/fonts.c` is checked in, so the fonts are only needed to change it.
