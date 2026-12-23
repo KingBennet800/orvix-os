@@ -25,11 +25,12 @@ jobs:
       - name: Build
         run: make
 
-      - name: Cryptography, and reading pages, pictures and packages
+      - name: Cryptography, and reading pages, pictures, packages and USB devices
         run: |
           python3 tools/crypto-test.py
           python3 tools/page-test.py
           python3 tools/picture-test.py
+          python3 tools/hid-test.py
 
       - name: Saving, and losing power while saving
         run: python3 tools/volume-test.py
@@ -54,3 +55,56 @@ jobs:
             build/matrix/*.log
             build/net/*.log
           if-no-files-found: ignore
+
+  # When master has a new version number, put it where Orvix looks for
+  # updates: the branch `updates`, which holds nothing else. Anybody has to
+  # be able to read it, so it is of no use while the repository is private.
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential dosfstools mtools xorriso gcc-multilib
+
+      - name: Build
+        run: make update
+
+      - name: Publish, if the version is new
+        run: |
+          set -eu
+          new=$(sed -n 's/^version //p' build/update/latest.txt)
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth 1 origin updates; then
+            git worktree add -B updates ../updates FETCH_HEAD
+          else
+            git worktree add --detach ../updates
+            git -C ../updates checkout --orphan updates
+            git -C ../updates rm -rfq --ignore-unmatch .
+          fi
+          cd ../updates
+          old=$(sed -n 's/^version //p' latest.txt 2>/dev/null || true)
+          if [ "$new" = "$old" ]; then
+            echo "Version $new is already published"
+            exit 0
+          fi
+          # The one before stays a while: somebody may have just read the
+          # old latest.txt.
+          for f in orvix-*.bin; do
+            [ "$f" = "orvix-$old.bin" ] || rm -f "$f"
+          done
+          cp "$GITHUB_WORKSPACE"/build/update/* .
+          git add -A
+          git commit -qm "Orvix $new"
+          git push origin HEAD:updates

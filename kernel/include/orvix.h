@@ -13,8 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.3.0"
+#define ORVIX_VERSION "1.5.0"
 #define ORVIX_CODENAME "Flint"
+/* What the Updates window of the version before says about this one. */
+#define ORVIX_NEWS "Several times faster in UTM, and it keeps itself up to date"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -45,6 +47,10 @@ struct boot_info {
 	 * ExitBootServices and leaves it here. Both zero otherwise. */
 	u32 wad_addr;		/* 48 */
 	u32 wad_size;		/* 52 */
+	/* From stage 2 only, so look at `loader` first: where on the disk
+	 * it was, and whether this start is a trial (update.c). */
+	u32 slot_lba;		/* 56 */
+	u32 trial;		/* 60 */
 } __attribute__((packed));
 
 enum { BOOT_BIOS = 0, BOOT_UEFI = 1 };
@@ -114,6 +120,8 @@ static inline void hlt(void) { __asm__ volatile("hlt"); }
 void  *memset(void *d, int c, size_t n);
 void  *memcpy(void *d, const void *s, size_t n);
 void  *memmove(void *d, const void *s, size_t n);
+void   fill32(u32 *d, u32 v, u32 n);
+void   copy32(u32 *d, const u32 *s, u32 n);	/* must not overlap */
 int    memcmp(const void *a, const void *b, size_t n);
 size_t strlen(const char *s);
 int    strcmp(const char *a, const char *b);
@@ -244,6 +252,8 @@ int  mouse_take_wheel(void);
 void mouse_warp(int x, int y);
 void mouse_bounds(int w, int h);	/* the screen changed size */
 void mouse_inject(int dx, int dy, u8 buttons, int wheel);
+/* The same from something that knows where it is: 0 to 65535 each way. */
+void mouse_place(int x, int y, u8 buttons, int wheel);
 
 /* ------------------------------------------------------------------ *
  * xhci.c - USB on every machine built since about 2012
@@ -301,6 +311,10 @@ int         cpu_has_msr(void);
 int         cpu_has_tsc(void);
 int         cpu_has_rdrand(void);
 int         cpu_has_fpu(void);	/* x87; Doom will not run without it */
+int         cpu_is_qemu(void);		/* UTM is QEMU too */
+void        cpu_measure(void);		/* interrupts on; takes 30 ms */
+u32         cpu_speed(void);		/* million instructions a second */
+int         cpu_light(void);		/* slow: spare it the trimmings */
 int         cpu_fpu_init(void);	/* clear CR0.EM, FNINIT; 0 if absent */
 __attribute__((noreturn)) void cpu_reboot(void);
 __attribute__((noreturn)) void cpu_halt(void);
@@ -448,6 +462,7 @@ void fb_round_rect_aa(int x, int y, int w, int h, int r, u32 color, u8 alpha);
 void fb_round_frame_aa(int x, int y, int w, int h, int r, u32 color,
 		       u8 alpha, int thickness);
 void fb_shadow(int x, int y, int w, int h, int r, int spread, int dy);
+void fb_backdrop(const u32 *src);			/* likewise, in colour */
 void fb_indexed(const u8 *src, const u32 *lut);	/* the whole display */
 void fb_circle(int cx, int cy, int r, u32 color, u8 alpha);
 void fb_line(int x0, int y0, int x1, int y1, int thick, u32 color, u8 alpha);
@@ -503,7 +518,7 @@ enum {					/* setting ids */
 	S_DENSITY, S_SHADOWS, S_FOCUS_RULE, S_RULERS,
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
-	S_SOLO, S_OPEN_SIDE, S_SERIAL,
+	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE,
 	S_COUNT
 };
 
@@ -645,6 +660,7 @@ int         vol_flush(void);		/* now, if anything is unsaved */
 int         vol_tick(void);		/* flush after a lull; 1 if wrote */
 void        vol_touch(void);		/* something changed */
 int         vol_dirty(void);
+u32         vol_changes(void);		/* goes up with every change */
 int         vol_mounted(void);
 int         vol_disk_is_ours(void);
 u32         vol_blocks(void);
@@ -715,6 +731,22 @@ void        ehci_dump(void);
  * usbhid.c - the HID boot protocol, shared by every controller driver
  * ------------------------------------------------------------------ */
 int         usbhid_report(int slot, int proto, const u8 *buf, int len);
+/* For a device with no boot protocol: its report descriptor. What it is,
+ * as usbhid_report() would say, or 0 for nothing Orvix has a use for. */
+#define HID_TABLET 3
+int         usbhid_describe(int slot, const u8 *desc, int len);
+
+/* uhci.c - USB 1.1 */
+int         uhci_init(void);			/* and find the devices */
+int         uhci_present(void);
+void        uhci_poll(void);
+int         uhci_device_count(void);
+int         uhci_unusable(void);		/* there, but no use */
+const char *uhci_status(void);
+const char *uhci_device_name(int i);
+u32         uhci_device_reports(int i);
+int         uhci_keyboards(void);
+int         uhci_mice(void);
 void        usb_poll(void);	/* drain whichever controller is here */
 
 /* ------------------------------------------------------------------ *

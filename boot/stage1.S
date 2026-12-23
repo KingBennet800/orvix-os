@@ -57,8 +57,9 @@ _start:
 	jmp	launch
 
 	/* ---- CHS fallback ----
-	 * Ask the BIOS for the geometry, then convert LBA 1 -> C/H/S.
-	 * Stage 2 always lives in the first track, so a single read suffices.
+	 * Ask the BIOS for the geometry, then convert the LBA -> C/H/S.
+	 * Stage 2 is a few sectors that never straddle a track, in either
+	 * slot, so a single read suffices.
 	 */
 use_chs:
 	movb	$0x08, %ah
@@ -80,17 +81,19 @@ use_chs:
 
 	/* sector = (LBA % spt) + 1 ; temp = LBA / spt
 	 * head   = temp % heads   ; cyl  = temp / heads   */
-	movw	$STAGE2_LBA, %ax
-	xorw	%dx, %dx
-	movzbw	spt, %bx
-	divw	%bx
+	movl	stage2_lba, %eax
+	xorl	%edx, %edx
+	movzbl	spt, %ebx
+	divl	%ebx
 	incw	%dx
-	movb	%dl, %cl		/* CL = sector */
-	xorw	%dx, %dx
-	movzbw	heads, %bx
-	divw	%bx
+	movb	%dl, %cl		/* CL[5:0] = sector */
+	xorl	%edx, %edx
+	movzbl	heads, %ebx
+	divl	%ebx
 	movb	%dl, %dh		/* DH = head */
-	movb	%al, %ch		/* CH = cylinder (low 8 bits) */
+	movb	%al, %ch		/* CH = cylinder, low 8 bits */
+	shlb	$6, %ah
+	orb	%ah, %cl		/* CL[7:6] = and the high two */
 
 	movw	$STAGE2_OFF, %bx
 	movb	$0x02, %ah
@@ -125,21 +128,39 @@ puts16:
 	popw	%ax
 	ret
 
-	.align 4
-dap:
-	.byte	0x10			/* packet size */
-	.byte	0
-	.word	STAGE2_SECTORS		/* sectors to read */
-	.word	STAGE2_OFF		/* target offset */
-	.word	0x0000			/* target segment */
-	.quad	STAGE2_LBA		/* starting LBA */
-
 boot_drive:	.byte 0x80
 spt:		.byte 18
 heads:		.byte 2
 
 msg_boot:	.asciz "Orvix: loading...\r\n"
 msg_err:	.asciz "Orvix: disk error\r\n"
+
+/* Slots.
+ *
+ * There are two places on the disk for the system, so that an update can
+ * be written while the one in use stays whole. This says which is started:
+ * by where its stage 2 is, with the kernel 31 sectors after that. Changing
+ * from one to the other is writing this one sector, which a disk does
+ * entirely or not at all. The linker pins it at offset 404, for the kernel
+ * (update.c) and stage 2 to find.
+ *
+ * `trial` is set by an update that has yet to show that it works. Stage 2
+ * then puts the previous sector 0 back before anything else, so that the
+ * next start is the old system again unless the new one gets far enough to
+ * say otherwise.
+ */
+	.section .slot, "a"
+	.ascii	"SLT1"
+trial:		.byte 0
+	.byte	0, 0, 0
+dap:
+	.byte	0x10			/* packet size */
+	.byte	0
+	.word	STAGE2_SECTORS		/* sectors to read */
+	.word	STAGE2_OFF		/* target offset */
+	.word	0x0000			/* target segment */
+stage2_lba:
+	.quad	STAGE2_LBA		/* starting LBA */
 
 /* Volume interlock.
  *

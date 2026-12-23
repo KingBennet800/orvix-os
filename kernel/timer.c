@@ -14,7 +14,7 @@ static void on_tick(struct regs *r)
 }
 
 u64 timer_ticks(void) { return ticks; }
-u32 timer_ms(void)    { return (u32)(ticks * 1000u / TIMER_HZ); }
+u32 timer_ms(void)    { return (u32)ticks * (1000 / TIMER_HZ); }
 
 void sleep_ms(u32 ms)
 {

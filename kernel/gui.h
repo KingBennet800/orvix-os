@@ -139,6 +139,7 @@ void           gui_pump(void);			/* paint one frame now */
 void           gui_repaint(struct window *w);	/* same, as a tick callback */
 void           gui_damage(int x, int y, int w, int h);
 void           gui_damage_win(struct window *w);
+void           gui_damage_body(struct window *w);	/* without the chrome */
 
 int            wall_paint(void);		/* the wallpaper; 0 if none */
 

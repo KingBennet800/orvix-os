@@ -6,6 +6,7 @@
 #include "include/orvix.h"
 #include "net.h"
 #include "opk.h"
+#include "update.h"
 
 #define CMD_MAX   72
 #define EDIT_MAX  70
@@ -153,6 +154,9 @@ static void cmd_cpu(int argc, char **argv)
 	kprintf("CPU\n");
 	kprintf("  brand      %s\n", cpu_brand());
 	kprintf("  vendor     %s\n", cpu_vendor());
+	kprintf("  speed      %u million steps a second%s\n", cpu_speed(),
+		cpu_is_qemu() ? ", in QEMU or UTM" : "");
+	kprintf("  effects    %s\n", cpu_light() ? "light" : "full");
 	cpu_print_features();
 }
 
@@ -358,6 +362,68 @@ static void cmd_history(int argc, char **argv)
 	(void)argc; (void)argv;
 	for (i = 0; i < hist_count; i++)
 		kprintf("  %3d  %s\n", i + 1, hist[i]);
+}
+
+static int gave_up(void);
+
+static void cmd_update(int argc, char **argv)
+{
+	const char *what = argc > 1 ? argv[1] : "";
+	char was[112] = "";
+	int pc = -1;
+
+	if (strcmp(what, "status") == 0) {
+		kprintf("  version    %s\n  updates    %s\n  address    %s\n",
+			ORVIX_VERSION, update_line(), update_address());
+		return;
+	}
+	if (strcmp(what, "back") == 0) {
+		if (update_back() < 0)
+			kprintf("update: there is no version to go back to\n");
+		else
+			kprintf("  %s: type reboot\n", update_line());
+		return;
+	}
+	if (strcmp(what, "from") == 0 && argc > 2) {
+		if (update_from(argv[2]) < 0)
+			kprintf("update: that is not an https address\n");
+		else
+			kprintf("  updates come from %s\n", update_address());
+		return;
+	}
+	if (what[0]) {
+		kprintf("usage: update            fetch and install the latest\n"
+			"       update status\n"
+			"       update back       the version before this one\n"
+			"       update from <https address, or default>\n");
+		return;
+	}
+	if (!net_wait_up(8000)) {
+		kprintf("update: %s\n", net_state_text());
+		return;
+	}
+	if (!update_busy())
+		update_check(1);
+	while (update_busy()) {
+		if (strcmp(was, update_line())) {
+			strzcpy(was, update_line(), sizeof(was));
+			kprintf("  %s\n", was);
+		}
+		if (update_percent() / 25 > pc / 25 && update_percent() < 100) {
+			pc = update_percent();
+			kprintf("  %d%%\n", pc);
+		}
+		if (gave_up()) {
+			kprintf("  it goes on in the background\n");
+			return;
+		}
+		hlt();
+		net_poll();
+		update_poll();
+	}
+	kprintf("  %s\n", update_line());
+	if (update_note()[0])
+		kprintf("  %s\n", update_note());
 }
 
 static void cmd_reboot(int argc, char **argv)
@@ -798,7 +864,7 @@ static void cmd_about(int argc, char **argv)
 	kprintf("  bootloader   two-stage BIOS, and its own UEFI loader\n");
 	kprintf("  cpu mode     32-bit protected mode, flat segmentation\n");
 	kprintf("  interrupts   own IDT, 8259 PIC remapped to 0x20-0x2f\n");
-	kprintf("  drivers      PS/2, xHCI and EHCI USB, ATA, PIT, RTC, UART\n");
+	kprintf("  drivers      PS/2, USB 1 to 3, ATA, PIT, RTC, UART\n");
 	kprintf("  memory       E820 parsing, 4 KiB frame bitmap, kmalloc\n");
 	kprintf("  storage      ATA PIO, and a filesystem of its own\n");
 }
@@ -1497,6 +1563,7 @@ static const struct cmd cmds[] = {
 	{ "set",     "configure look and behaviour",          cmd_set     },
 	{ "sleep",   "pause for N milliseconds",              cmd_sleep   },
 	{ "sync",    "write the volume out now",              cmd_sync    },
+	{ "update",  "get the latest version: update [status|back]", cmd_update },
 	{ "uname",   "one-line system identification",        cmd_uname   },
 	{ "usb",     "USB controller and attached devices",   cmd_usb     },
 	{ "uptime",  "time since boot",                       cmd_uptime  },
@@ -1584,8 +1651,13 @@ static void readline(char *out)
 	buf[0] = '\0';
 
 	for (;;) {
-		int k = kbd_getkey();
+		int k;
 
+		while (!(k = kbd_poll())) {
+			net_poll();
+			update_poll();
+			hlt();
+		}
 		switch (k) {
 		case '\n':
 			vga_move(srow, scol + len);

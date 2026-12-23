@@ -174,6 +174,19 @@ void mouse_inject(int dx, int dy, u8 btn, int dz)
 	moved++;
 }
 
+/* A tablet or a touch screen says where, not how far. No pointer speed:
+ * the finger is already on the spot. */
+void mouse_place(int x, int y, u8 btn, int dz)
+{
+	pos_x = (int)((u32)x * (u32)(max_x + 1) >> 16);
+	pos_y = (int)((u32)y * (u32)(max_y + 1) >> 16);
+	buttons = (u8)(btn & 0x07);
+	wheel += dz;
+	present = 1;
+	mq_push((s16)pos_x, (s16)pos_y, buttons);
+	moved++;
+}
+
 static void on_irq(struct regs *r)
 {
 	u8 status = inb(KBD_STATUS);

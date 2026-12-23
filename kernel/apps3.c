@@ -221,7 +221,7 @@ static void dk_click(struct window *w, int mx, int my, int down, int dbl)
 				app_viewer(f->name);
 		}
 	}
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void dk_wheel(struct window *w, int notches)
@@ -229,7 +229,7 @@ static void dk_wheel(struct window *w, int notches)
 	struct disks *d = w->data;
 
 	d->top -= notches * cfg(S_WHEEL);
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_disks(void)
@@ -254,7 +254,7 @@ void app_disks(void)
 	w->min_h  = 320;
 	/* The counters move on their own, so the window refreshes itself
 	 * rather than only when something is clicked. */
-	w->tick    = gui_damage_win;
+	w->tick    = gui_damage_body;
 	w->tick_ms = 500;
 	win_focus(w);
 }
@@ -320,8 +320,14 @@ static void sc_draw(struct window *w)
 		what = "boot sector";
 	else if (s->lba < 32)
 		what = "stage 2 loader";
+	else if (s->lba < 2048)
+		what = "system, first slot";
+	else if (s->lba < 67584)
+		what = "EFI partition";
+	else if (s->lba == 67584)
+		what = "the boot sector before";
 	else if (s->lba < vol_base_lba())
-		what = "kernel image";
+		what = "system, second slot";
 	else if (s->lba == vol_base_lba())
 		what = "volume superblock";
 	else if (s->lba < vol_base_lba() + 17)
@@ -400,7 +406,7 @@ static void sc_click(struct window *w, int mx, int my, int down, int dbl)
 		sc_goto(s, 0);
 	else if (ui_hit(mx, my, 152, 8, 72, 28))
 		sc_goto(s, vol_base_lba());
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void sc_key(struct window *w, int key)
@@ -418,7 +424,7 @@ static void sc_key(struct window *w, int key)
 	case 'v': case 'V': sc_goto(s, vol_base_lba()); break;
 	default: return;
 	}
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void sc_wheel(struct window *w, int notches)
@@ -429,7 +435,7 @@ static void sc_wheel(struct window *w, int notches)
 		sc_goto(s, s->lba - (u32)notches);
 	else if (notches < 0)
 		sc_goto(s, s->lba + (u32)(-notches));
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_sectors(void)

@@ -3,7 +3,9 @@
  * Shared by every host controller driver. The whole point of the boot
  * protocol is that the report layout is fixed by the specification, so
  * there is no report descriptor to parse: a keyboard sends eight bytes,
- * a mouse sends three or four.
+ * a mouse sends three or four. A tablet or a touch screen has no boot
+ * protocol, and for those the descriptor is read, but only as far as it
+ * takes to find the pointer in it.
  *
  * This used to live inside xhci.c, which was fine while xHCI was the
  * only controller Orvix could drive. It is here now so that the EHCI
@@ -17,7 +19,7 @@
  */
 #include "include/orvix.h"
 
-#define HID_SLOTS 16
+#define HID_SLOTS 24
 
 /* HID usage ID -> the character the PS/2 driver would have produced.
  * Index is the usage code; two columns, unshifted and shifted. */
@@ -225,8 +227,178 @@ static void hid_mouse(const u8 *r, int len)
 	mouse_inject(dx, dy, (u8)(r[0] & 7), dz);
 }
 
+/* ------------------------------------------------------------------ *
+ * Reports that describe themselves
+ * ------------------------------------------------------------------ */
+struct field {
+	u16 at;				/* bits from the start of the report */
+	u8  bits;			/* 0 when there is none */
+	s32 min, max;
+};
+
+static struct layout {
+	u8 id;				/* 0 when reports have none */
+	u8 absolute, buttons;
+	struct field x, y, wheel;
+	u16 button_at;
+} layout[HID_SLOTS];
+
+int usbhid_describe(int slot, const u8 *d, int len)
+{
+	struct layout *l = &layout[slot];
+	u32 page = 0, size = 0, count = 0, id = 0, at = 0;
+	u32 use[8], nuse = 0, low = 0;
+	s32 min = 0, max = 0;
+	int i = 0, k;
+
+	if (slot < 0 || slot >= HID_SLOTS)
+		return 0;
+	memset(l, 0, sizeof(*l));
+	while (i < len) {
+		int n = d[i] & 3, tag = d[i] & 0xfc;
+		u32 v = 0;
+		s32 sv;
+
+		if (n == 3)
+			n = 4;
+		if (d[i] == 0xfe || i + 1 + n > len)
+			break;		/* a long item: nothing uses them */
+		for (k = 0; k < n; k++)
+			v |= (u32)d[i + 1 + k] << (8 * k);
+		sv = n == 1 ? (s8)v : n == 2 ? (s16)v : (s32)v;
+		i += 1 + n;
+
+		switch (tag) {
+		case 0x04: page = v; break;
+		case 0x14: min = sv; break;
+		case 0x24: max = sv < min ? (s32)v : sv; break;
+		case 0x74: size = v; break;
+		case 0x94: count = v; break;
+		case 0x84:
+			/* A second kind of report. If the pointer was in
+			 * the first, that is all there is to know. */
+			if (l->x.bits && l->y.bits)
+				i = len;
+			id = v;
+			at = 8;
+			memset(l, 0, l->x.bits && l->y.bits ? 0 : sizeof(*l));
+			break;
+		case 0x08:
+			if (nuse < 8)
+				use[nuse++] = n == 4 ? v : page << 16 | v;
+			break;
+		case 0x18: low = n == 4 ? v : page << 16 | v; break;
+		case 0x80:				/* input */
+			if (size > 32 || count > 512 || at > 4096)
+				return 0;
+			if (!(v & 1) && page == 9 && !l->buttons) {
+				l->button_at = (u16)at;
+				l->buttons = (u8)(count > 3 ? 3 : count);
+				if (size != 1)
+					l->buttons = 1;
+			}
+			for (k = 0; !(v & 1) && k < (int)count; k++) {
+				u32 u = !nuse ? low + (u32)k :
+					use[k < (int)nuse ? k : (int)nuse - 1];
+				struct field *f = u == 0x10030 ? &l->x :
+						  u == 0x10031 ? &l->y :
+						  u == 0x10038 ? &l->wheel :
+						  NULL;
+
+				if (u == 0xd0042 && !l->buttons) {
+					/* A finger on the glass. */
+					l->button_at = (u16)(at + (u32)k *
+							     size);
+					l->buttons = 1;
+				}
+				if (!f || f->bits)
+					continue;
+				f->at = (u16)(at + (u32)k * size);
+				f->bits = (u8)size;
+				f->min = min;
+				f->max = max;
+				if (f == &l->x) {
+					l->absolute = !(v & 4);
+					l->id = (u8)id;
+				}
+			}
+			at += size * count;
+			/* fall through */
+		case 0x90: case 0xb0: case 0xa0: case 0xc0:
+			nuse = 0;
+			low = 0;
+			break;
+		}
+	}
+	if (!l->x.bits || !l->y.bits ||
+	    (l->absolute && (l->x.max <= l->x.min || l->y.max <= l->y.min))) {
+		memset(l, 0, sizeof(*l));
+		return 0;
+	}
+	return l->absolute ? HID_TABLET : 2;
+}
+
+static s32 bits_at(const u8 *r, int len, const struct field *f)
+{
+	u32 v = 0;
+	int i;
+
+	for (i = 0; i < f->bits; i++) {
+		int b = f->at + i;
+
+		if (b / 8 < len && (r[b / 8] >> (b & 7) & 1))
+			v |= 1u << i;
+	}
+	/* Signed, if it can be less than nothing. */
+	if (f->min < 0 && f->bits < 32 && f->bits && (v >> (f->bits - 1) & 1))
+		v |= ~0u << f->bits;
+	return (s32)v;
+}
+
+/* Where in its range, in 65536ths. */
+static int part_of(s32 v, const struct field *f)
+{
+	u32 range = (u32)f->max - (u32)f->min, in;
+
+	if (v < f->min)
+		v = f->min;
+	if (v > f->max)
+		v = f->max;
+	in = (u32)v - (u32)f->min;
+	while (range > 0xffff) {
+		range >>= 1;
+		in >>= 1;
+	}
+	in = in * 65535 / range;
+	return (int)(in > 65535 ? 65535 : in);
+}
+
+static void hid_pointer(const struct layout *l, const u8 *r, int len)
+{
+	struct field b = { l->button_at, l->buttons, 0, 0 };
+	u8 btn = (u8)bits_at(r, len, &b);
+	s32 x, y, z = 0;
+
+	/* All of it or none: half a position is somewhere else. */
+	if ((l->id && r[0] != l->id) || l->x.at + l->x.bits > len * 8 ||
+	    l->y.at + l->y.bits > len * 8)
+		return;
+	x = bits_at(r, len, &l->x);
+	y = bits_at(r, len, &l->y);
+	if (l->wheel.bits)
+		z = bits_at(r, len, &l->wheel);
+	if (l->absolute)
+		mouse_place(part_of(x, &l->x), part_of(y, &l->y), btn, z);
+	else
+		mouse_inject(x, y, btn, z);
+}
+
 int usbhid_report(int slot, int proto, const u8 *buf, int len)
 {
+	if (slot >= 0 && slot < HID_SLOTS && layout[slot].x.bits) {
+		hid_pointer(&layout[slot], buf, len);
+		return proto;
+	}
 	/* A device that declared itself is taken at its word. One that
 	 * did not is judged by its reports: the boot keyboard report is
 	 * eight bytes of modifiers and keycodes, the boot mouse report
@@ -246,11 +418,12 @@ int usbhid_report(int slot, int proto, const u8 *buf, int len)
  * The poll
  *
  * One call for every caller, so the idle paths do not have to know
- * which controller this machine turned out to have. Both drivers are
+ * which controller this machine turned out to have. All of them are
  * cheap when absent: each returns immediately if it found nothing.
  * ------------------------------------------------------------------ */
 void usb_poll(void)
 {
 	xhci_poll();
 	ehci_poll();
+	uhci_poll();
 }

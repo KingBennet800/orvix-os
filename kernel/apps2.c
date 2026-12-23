@@ -290,7 +290,7 @@ static void pm_wheel(struct window *w, int notches)
 		st->top = 0;
 	if (st->top > pm_max_top(w))
 		st->top = pm_max_top(w);
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_packages(void)
@@ -708,7 +708,7 @@ static void settings_wheel(struct window *w, int notches)
 	st->top -= notches * cfg(S_WHEEL);
 	if (st->top < 0)
 		st->top = 0;
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_settings(void)
@@ -1104,7 +1104,7 @@ static void notepad_key(struct window *w, int key)
 		break;
 	}
 	np_scroll_to_caret(w);
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void notepad_click(struct window *w, int x, int y, int down, int dbl)
@@ -1148,7 +1148,7 @@ static void notepad_click(struct window *w, int x, int y, int down, int dbl)
 			break;
 	}
 	n->caret = start + col;
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void notepad_wheel(struct window *w, int notches)
@@ -1160,7 +1160,7 @@ static void notepad_wheel(struct window *w, int notches)
 		n->top = np_lines(n) - 1;
 	if (n->top < 0)
 		n->top = 0;
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_notepad(const char *name)
@@ -1376,7 +1376,7 @@ static void puzzle_click(struct window *w, int x, int y, int down, int dbl)
 
 	if (ui_hit(x, y, w->w - PZ_PAD - 92, w->h - PZ_FOOT + 4, 92, 30)) {
 		pz_shuffle(p);
-		gui_invalidate();
+		gui_damage_body(w);
 		return;
 	}
 
@@ -1387,7 +1387,7 @@ static void puzzle_click(struct window *w, int x, int y, int down, int dbl)
 	if (pz_move(p, gy * PZ_N + gx)) {
 		p->moves++;
 		p->solved = pz_check(p);
-		gui_invalidate();
+		gui_damage_body(w);
 	}
 }
 
@@ -1407,7 +1407,7 @@ static void puzzle_key(struct window *w, int key)
 	case KEY_DOWN:  ny = by - 1; break;
 	case ' ':
 		pz_shuffle(p);
-		gui_invalidate();
+		gui_damage_body(w);
 		return;
 	default:
 		return;
@@ -1417,7 +1417,7 @@ static void puzzle_key(struct window *w, int key)
 	if (pz_move(p, ny * PZ_N + nx)) {
 		p->moves++;
 		p->solved = pz_check(p);
-		gui_invalidate();
+		gui_damage_body(w);
 	}
 }
 
@@ -1461,7 +1461,7 @@ void app_puzzle(void)
 static void clock_tick(struct window *w)
 {
 	rtc_read(w->data);
-	gui_damage_win(w);
+	gui_damage_body(w);
 }
 
 /* Where a point at radius `r` and `num/den` of a turn clockwise from
@@ -1722,11 +1722,11 @@ static void paint_click(struct window *w, int x, int y, int down, int dbl)
 		return;
 	}
 
-	if (ui_hit(x, y, 12, by, 84, 30))   { p->tool = 0; gui_invalidate(); return; }
-	if (ui_hit(x, y, 102, by, 84, 30))  { p->tool = 1; gui_invalidate(); return; }
+	if (ui_hit(x, y, 12, by, 84, 30))   { p->tool = 0; gui_damage_body(w); return; }
+	if (ui_hit(x, y, 102, by, 84, 30))  { p->tool = 1; gui_damage_body(w); return; }
 	if (ui_hit(x, y, w->w - 96, by, 84, 30)) {
 		memset(p->bits, 0, sizeof(p->bits));
-		gui_invalidate();
+		gui_damage_body(w);
 		return;
 	}
 
@@ -1741,7 +1741,7 @@ static void paint_click(struct window *w, int x, int y, int down, int dbl)
 	p->last_x = (x - ax) / scale;
 	p->last_y = (y - ay) / scale;
 	pt_stroke(p, p->last_x, p->last_y, p->last_x, p->last_y);
-	gui_damage_win(w);
+	gui_damage_body(w);
 }
 
 static void paint_motion(struct window *w, int x, int y)
@@ -1761,7 +1761,7 @@ static void paint_motion(struct window *w, int x, int y)
 	pt_stroke(p, p->last_x, p->last_y, bx, by);
 	p->last_x = bx;
 	p->last_y = by;
-	gui_damage_win(w);
+	gui_damage_body(w);
 }
 
 void app_paint(void)
@@ -1818,7 +1818,7 @@ static void monitor_tick(struct window *w)
 	m->heap[m->n++] = (u16)kb;
 	if (kb > m->peak)
 		m->peak = kb;
-	gui_damage_win(w);
+	gui_damage_body(w);
 }
 
 /* One reading: what it is, the figure, and how much of the whole. */

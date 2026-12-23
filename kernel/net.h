@@ -186,8 +186,8 @@ struct http {
 	u32   ip, deadline;
 	char *out;
 	u32   outlen, outpos;
-	char  head[8192];
-	u32   headlen;
+	char  head[4096];		/* a line of the headers */
+	u32   headlen, headall;
 	int   chunked, chunk_state;
 	u32   chunk_left;
 	int   hops, posting, bodiless;

@@ -120,6 +120,62 @@ int cpu_fpu_init(void)
 	return 1;
 }
 
+/* ------------------------------------------------------------------ *
+ * How fast is this, and is it real?
+ *
+ * On an iPad there is no processor of the right kind: UTM SE is QEMU
+ * reading each instruction and doing what it says, thirty times slower
+ * than one would. QEMU says so when asked, but it says the same where it
+ * may translate the program first, which is fast enough. So the speed is
+ * measured as well, and that is what the decision rests on.
+ * ------------------------------------------------------------------ */
+/* Million steps a second. A program that is translated does thousands, one
+ * that is interpreted a hundred or a few; and so did real processors once,
+ * but those had no more pixels to draw than they could. */
+#define SLOW_QEMU 700
+#define SLOW_REAL 150
+
+static u32 speed;
+
+int cpu_is_qemu(void)
+{
+	u32 a, b, c, d;
+
+	if (!have_cpuid || !(feat_ecx >> 31))
+		return 0;
+	cpuid(0x40000000u, &a, &b, &c, &d);
+	return b == 0x54474354 && c == 0x43544743 && d == 0x47435447;
+}
+
+/* Twenty milliseconds of the simplest loop there is. Needs the timer. */
+void cpu_measure(void)
+{
+	u32 rounds = 0, n;
+	u64 t = timer_ticks();
+
+	while (timer_ticks() == t)
+		;
+	t = timer_ticks();
+	while (timer_ticks() - t < 2) {
+		n = 1000;
+		__asm__ volatile("1: addl $1, %%eax\n\t"
+				 "subl $1, %0\n\t"
+				 "jnz 1b" : "+r"(n) :: "eax", "cc");
+		rounds++;
+	}
+	speed = rounds * 3 / 20;	/* thousands in 20 ms, to millions */
+}
+
+u32 cpu_speed(void) { return speed; }
+
+/* Leave out what only looks nice while something is moving? */
+int cpu_light(void)
+{
+	return cfg(S_SPEED) == 2 ||
+	       (cfg(S_SPEED) == 0 && speed &&
+		speed < (cpu_is_qemu() ? SLOW_QEMU : SLOW_REAL));
+}
+
 const char *cpu_vendor(void) { return vendor; }
 const char *cpu_brand(void)  { return brand; }
 

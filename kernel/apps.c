@@ -255,6 +255,7 @@ static void term_recall(struct term *t, const char *s)
 static void term_key(struct window *w, int key)
 {
 	struct term *t = w->data;
+	int cy = t->cy, cx = t->cx, view = t->view, rows = t->rows;
 
 	switch (key) {
 	case '\n':
@@ -397,7 +398,17 @@ static void term_key(struct window *w, int key)
 		break;
 	}
 	t->input[t->ilen] = '\0';
-	gui_invalidate();
+	/* Typing changes one line of it. */
+	if (key != '\n' && key != 12 && cy == t->cy && cx == t->cx &&
+	    rows == t->rows && !view && !t->view) {
+		int vis = term_vis_rows(w);
+		int at = cy + 1 > vis ? vis - 1 : cy;
+
+		gui_damage(w->x, w->y + T_PAD / 2 + at * term_ch(), w->w,
+			   term_ch());
+	} else {
+		gui_damage_body(w);
+	}
 }
 
 static void term_wheel(struct window *w, int notches)
@@ -409,7 +420,7 @@ static void term_wheel(struct window *w, int notches)
 		t->view = t->cy;
 	if (t->view < 0)
 		t->view = 0;
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 /* Shared by app_terminal() and app_terminal_command(). */
@@ -609,7 +620,9 @@ static void about_draw(struct window *w)
 		int n = 0, i;
 
 		rows[n].k = "Processor";
-		snprintf(rows[n].v, sizeof(rows[n].v), "%s", cpu_brand());
+		snprintf(rows[n].v, sizeof(rows[n].v), "%s%s", cpu_brand(),
+			 !cpu_is_qemu() ? "" : cpu_light() ?
+			 " (emulated, light effects)" : " (emulated)");
 		n++;
 
 		rows[n].k = "Memory";
@@ -630,12 +643,13 @@ static void about_draw(struct window *w)
 		n++;
 
 		rows[n].k = "Pointer";
-		if (xhci_keyboards() || ehci_keyboards())
+		if (xhci_keyboards() || ehci_keyboards() || uhci_keyboards())
 			snprintf(rows[n].v, sizeof(rows[n].v),
 				 "USB, and a USB keyboard");
 		else
 			snprintf(rows[n].v, sizeof(rows[n].v), "%s",
-				 mouse_present()
+				 uhci_mice() || xhci_mice() || ehci_mice()
+				 ? "USB" : mouse_present()
 				 ? (mouse_has_wheel()
 				    ? "PS/2 mouse with wheel" : "PS/2 mouse")
 				 : "none detected");
@@ -818,7 +832,7 @@ static void files_wheel(struct window *w, int notches)
 
 	st->top -= notches * cfg(S_WHEEL);
 	fl_clamp(w, st);
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 /* Whatever shows this kind of file best. */
@@ -958,7 +972,7 @@ static void viewer_key(struct window *w, int key)
 	}
 	if (st->top < 0)
 		st->top = 0;
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 static void viewer_wheel(struct window *w, int notches)
@@ -968,7 +982,7 @@ static void viewer_wheel(struct window *w, int notches)
 	st->top -= notches * cfg(S_WHEEL);
 	if (st->top < 0)
 		st->top = 0;
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_viewer(const char *name)
@@ -1174,7 +1188,7 @@ static void calc_click(struct window *w, int mx, int my, int down, int dbl)
 		if (st->pressed >= 0) {
 			calc_input(st, calc_keys[st->pressed][0]);
 			st->pressed = -1;
-			gui_invalidate();
+			gui_damage_body(w);
 		}
 		return;
 	}
@@ -1186,7 +1200,7 @@ static void calc_click(struct window *w, int mx, int my, int down, int dbl)
 		calc_rect(i, &x, &y, &bw, &bh);
 		if (ui_hit(mx, my, x, y, bw, bh)) {
 			st->pressed = i;
-			gui_invalidate();
+			gui_damage_body(w);
 			return;
 		}
 	}
@@ -1202,11 +1216,11 @@ static void calc_key(struct window *w, int key)
 		key = 'C';
 	if (key == '\b') {
 		st->cur /= 10;
-		gui_invalidate();
+		gui_damage_body(w);
 		return;
 	}
 	calc_input(st, (char)key);
-	gui_invalidate();
+	gui_damage_body(w);
 }
 
 void app_calc(void)

@@ -37,6 +37,7 @@ static const struct fold folds[FOLDS] = {
 };
 
 static u8 *light;			/* one byte a pixel; NULL if not made */
+static u32 *ready;			/* and coloured, if there is room */
 static int failed;			/* no memory: do not keep asking */
 
 /* Sine of a/65536 of a turn, as -4096..4096: a parabola, corrected. */
@@ -159,7 +160,8 @@ static u32 mix(u32 a, u32 b, int n, int d)
 int wall_paint(void)
 {
 	static u32 lut[256], from, to;
-	int i;
+	static int asked;
+	int i, n;
 
 	if (failed || (!light && !make()))
 		return 0;
@@ -174,7 +176,18 @@ int wall_paint(void)
 		for (i = 0; i < 256; i++)
 			lut[i] = i < 110 ? mix(from, mid, i, 110)
 					 : mix(mid, top, i - 110, 145);
+		n = fb_phys_width() * fb_phys_height();
+		/* Four times the memory, but painting it is then a copy. */
+		if (!ready && !asked && mem_free_kb() / 16 > (u32)n / 256)
+			ready = palloc_contig(((u32)n * 4 + PAGE_SIZE - 1) /
+					      PAGE_SIZE);
+		asked = 1;
+		for (i = 0; ready && i < n; i++)
+			ready[i] = lut[light[i]];
 	}
-	fb_indexed(light, lut);
+	if (ready)
+		fb_backdrop(ready);
+	else
+		fb_indexed(light, lut);
 	return 1;
 }

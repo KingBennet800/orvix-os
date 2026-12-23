@@ -18,6 +18,7 @@
 #include "gui.h"
 #include "net.h"
 #include "opk.h"
+#include "update.h"
 
 /* ------------------------------------------------------------------ *
  * Pointer
@@ -226,6 +227,7 @@ static int sheet_hot = -1;
 
 enum { DRAG_NONE, DRAG_MOVE, DRAG_SIZE };
 static int drag_mode;
+static struct window *bare_win;	/* being dragged, without its shadow */
 static struct window *drag_win;
 static int drag_dx, drag_dy;
 
@@ -256,8 +258,10 @@ static int last_click_x, last_click_y;
  * strip, which is how a focus change landing on the same tick as the
  * clock left the old window's edge on screen.
  */
-static struct rect damage;
-static int damage_full;
+#define DAMAGES 6
+static struct rect damage[DAMAGES];
+static int ndamage;
+static int damage_full = 1;		/* nothing has been painted yet */
 
 void gui_invalidate(void)
 {
@@ -265,34 +269,67 @@ void gui_invalidate(void)
 	damage_full = 1;
 }
 
+static struct rect both(const struct rect *a, const struct rect *b)
+{
+	struct rect u;
+	int x2 = a->x + a->w > b->x + b->w ? a->x + a->w : b->x + b->w;
+	int y2 = a->y + a->h > b->y + b->h ? a->y + a->h : b->y + b->h;
+
+	u.x = a->x < b->x ? a->x : b->x;
+	u.y = a->y < b->y ? a->y : b->y;
+	u.w = x2 - u.x;
+	u.h = y2 - u.y;
+	return u;
+}
+
+/* What repainting them as one costs over painting them apart. */
+static int waste(const struct rect *a, const struct rect *b)
+{
+	struct rect u = both(a, b);
+
+	return u.w * u.h - a->w * a->h - b->w * b->h;
+}
+
+/* Several places at once, because the clock and a line of text are at
+ * opposite ends of the screen and what lies between is most of it. */
 void gui_damage(int x, int y, int w, int h)
 {
-	int x2, y2;
+	struct rect r;
+	int i, best = 0;
 
+	if (x < 0)                 { w += x; x = 0; }
+	if (y < 0)                 { h += y; y = 0; }
+	if (x + w > fb_width())    w = fb_width() - x;
+	if (y + h > fb_height())   h = fb_height() - y;
+	if (w <= 0 || h <= 0)
+		return;
 	dirty = 1;
 	if (damage_full)
 		return;
-	if (w <= 0 || h <= 0)
-		return;
-
-	if (!damage.w || !damage.h) {
-		damage.x = x; damage.y = y; damage.w = w; damage.h = h;
-		return;
+	r.x = x; r.y = y; r.w = w; r.h = h;
+again:
+	for (i = 0; i < ndamage; i++)
+		if (waste(&damage[i], &r) <= 2000) {
+			r = both(&damage[i], &r);
+			damage[i] = damage[--ndamage];
+			goto again;
+		}
+	if (ndamage == DAMAGES) {
+		for (i = 1; i < ndamage; i++)
+			if (waste(&damage[i], &r) < waste(&damage[best], &r))
+				best = i;
+		r = both(&damage[best], &r);
+		damage[best] = damage[--ndamage];
+		goto again;
 	}
-
-	x2 = damage.x + damage.w > x + w ? damage.x + damage.w : x + w;
-	y2 = damage.y + damage.h > y + h ? damage.y + damage.h : y + h;
-	if (x < damage.x) damage.x = x;
-	if (y < damage.y) damage.y = y;
-	damage.w = x2 - damage.x;
-	damage.h = y2 - damage.y;
+	damage[ndamage++] = r;
 }
 
 /* A window and everything the chrome draws around it: the header above,
  * the grip below, and room for the shadow when one is enabled. */
 void gui_damage_win(struct window *w)
 {
-	int pad = cfg(S_SHADOWS) ? 40 : 8;
+	int pad = cfg(S_SHADOWS) && !(w && w == bare_win) ? 40 : 8;
 
 	if (!w || !w->visible || w->minimised) {
 		gui_invalidate();
@@ -302,7 +339,14 @@ void gui_damage_win(struct window *w)
 		   w->w + pad * 2, w->h + HEADER_H + GRIP + pad * 2);
 }
 
-void gui_repaint(struct window *w) { gui_damage_win(w); }
+/* Only what the application itself draws. */
+void gui_damage_body(struct window *w)
+{
+	if (w && w->visible && !w->minimised)
+		gui_damage(w->x, w->y, w->w, w->h);
+}
+
+void gui_repaint(struct window *w) { gui_damage_body(w); }
 
 struct window *win_front(void)
 {
@@ -1022,6 +1066,11 @@ static int logo_tick(void)
 {
 	if (!logo_running)
 		return 0;
+	if (cpu_light()) {		/* at rest from the start */
+		logo_step = LOGO_STEPS - 1;
+		logo_running = 0;
+		return 0;
+	}
 	if ((s32)(timer_ms() - logo_next) < 0)
 		return 0;
 
@@ -1269,6 +1318,8 @@ static void draw_rail(void)
 		fb_circle(rx + rw / 2 - 6, sy + RAIL_TILE / 2, 2, ink, 255);
 		fb_circle(rx + rw / 2,     sy + RAIL_TILE / 2, 2, ink, 255);
 		fb_circle(rx + rw / 2 + 6, sy + RAIL_TILE / 2, 2, ink, 255);
+		if (update_pending())	/* something new in there */
+			fb_circle(rx + rw / 2 + 14, sy + 9, 3, C_ACCENT, 255);
 	}
 
 	rtc_read(&t);
@@ -1413,7 +1464,7 @@ static void draw_window(struct window *w, int focused, int hotc)
 
 	frame_of(w, &fx, &fy, &fw, &fh);
 
-	if (cfg(S_SHADOWS))
+	if (cfg(S_SHADOWS) && w != bare_win)
 		fb_shadow(fx, fy, fw, fh, WIN_RADIUS, focused ? 28 : 16,
 			  focused ? 10 : 5);
 
@@ -1527,6 +1578,7 @@ struct sheet_item {
 };
 
 static void sh_pkg(void)   { sheet_open = 0; app_packages(); }
+static void sh_updates(void) { sheet_open = 0; app_updates(); }
 static void sh_about(void) { sheet_open = 0; app_about(); }
 static void sh_set(void)   { sheet_open = 0; app_settings(); }
 
@@ -1622,6 +1674,7 @@ static void off_screen(void)
 static const struct sheet_item sheet[] = {
 	{ "Settings",     "appearance, layout, behaviour", sh_set   },
 	{ "Packages",     "install and remove software", sh_pkg     },
+	{ "Updates",      NULL,				 sh_updates },
 	{ "About Orvix",  "version and hardware",        sh_about   },
 	{ "Tidy up",      "restore and cascade every window", sh_tidy },
 	{ "Restart",      "saves first",                 sys_restart },
@@ -1666,9 +1719,13 @@ static void draw_sheet(void)
 			ink = C_ACCENT_T;
 		}
 		fb_text_f(x + 18, ry + 6, sheet[i].label, FONT_UI_BOLD, ink);
-		if (sheet[i].note)
-			fb_text_f(x + 18, ry + 24, sheet[i].note, FONT_UI,
-				  C_TEXT_3);
+		ui_text_fit(x + 18, ry + 24, w - 36,
+			    sheet[i].note ? sheet[i].note : update_line(),
+			    FONT_UI, C_TEXT_3);
+		if (!sheet[i].note && update_pending())
+			fb_circle(x + 18 + fb_text_wf(sheet[i].label,
+						      FONT_UI_BOLD) + 12,
+				  ry + 15, 3, C_ACCENT, 255);
 	}
 }
 
@@ -1704,8 +1761,14 @@ static int usb_input_missing(void)
 {
 	if (!pci_find_class(0x0c, 0x03, -1, 0))
 		return 0;		/* no USB hardware on this machine */
-	if (xhci_keyboards() || ehci_keyboards())
+	if (xhci_keyboards() || ehci_keyboards() || uhci_keyboards())
 		return 0;		/* a USB keyboard is working */
+	if (uhci_device_count())
+		return 0;		/* a tablet, beside a PS/2 keyboard */
+	if (uhci_unusable())
+		return 1;
+	if (!xhci_present() && !ehci_present() && uhci_present())
+		return 0;		/* an old machine using PS/2 */
 	if (!xhci_present() && !ehci_present())
 		return 1;		/* hardware here, driver did not take it */
 	if (xhci_ports_connected() > 0 || ehci_ports_connected() > 0)
@@ -1923,44 +1986,94 @@ static void draw_idle(void)
 		  FONT_UI, RGB(0xa8, 0xa4, 0xa4));
 }
 
-static void compose(void)
+static int meets(const struct rect *r, int x, int y, int w, int h)
 {
-	int i, W = fb_width(), H = fb_height();
+	return x < r->x + r->w && r->x < x + w &&
+	       y < r->y + r->h && r->y < y + h;
+}
 
-	fb_clip_reset();
+/* What is under window `top`, within r.
+ *
+ * Nothing shows through a window but at its rounded corners, so what
+ * would be behind one is not painted: the wallpaper and whatever else is
+ * down there are only asked for the four pieces around it. */
+static void paint_under(int top, struct rect r, int depth)
+{
+	int i, x2 = r.x + r.w, y2 = r.y + r.h;
 
-	/* The desktop runs edge to edge, underneath the rail. Without the
-	 * wallpaper it is a gradient rather than a flat fill, because a
-	 * shadow on a single flat colour reads as a smudge. */
-	if (cfg(S_WALL) || !wall_paint())
-		fb_gradient_v(0, 0, W, H, C_TRACK_TOP, C_TRACK);
-	if (cfg(S_RULERS)) {
-		int x, y;
-
-		for (y = 24; y < H; y += 48)
-			for (x = 24; x < W; x += 48)
-				fb_fill_alpha(x, y, 1, 1, C_WHITE, 30);
-	}
-
-	draw_snap_preview(0);		/* the wash, under the windows */
-
-	for (i = 0; i < wcount; i++) {
+	if (r.w <= 0 || r.h <= 0)
+		return;
+	for (i = top - 1; i >= 0 && depth; i--) {
 		struct window *w = zorder[i];
+		int fx, fy, fw, fh, cx2, cy2;
 
 		if (!w->visible || w->minimised)
+			continue;
+		frame_of(w, &fx, &fy, &fw, &fh);
+		fy += WIN_RADIUS + 2;
+		fh -= WIN_RADIUS * 2 + 4;
+		fx++;
+		fw -= 2;
+		cx2 = fx + fw < x2 ? fx + fw : x2;
+		cy2 = fy + fh < y2 ? fy + fh : y2;
+		if (fx < r.x) fx = r.x;
+		if (fy < r.y) fy = r.y;
+		if (cx2 <= fx || cy2 <= fy ||
+		    (cx2 - fx) * (cy2 - fy) < r.w * r.h / 4)
+			continue;
+		paint_under(i, (struct rect){ r.x, r.y, r.w, fy - r.y },
+			    depth - 1);
+		paint_under(i, (struct rect){ r.x, cy2, r.w, y2 - cy2 },
+			    depth - 1);
+		paint_under(i, (struct rect){ r.x, fy, fx - r.x, cy2 - fy },
+			    depth - 1);
+		paint_under(i, (struct rect){ cx2, fy, x2 - cx2, cy2 - fy },
+			    depth - 1);
+		break;
+	}
+	fb_bounds_set(r.x, r.y, r.w, r.h);
+	if (i < 0 || !depth) {
+		int W = fb_width(), H = fb_height();
+
+		/* The desktop runs edge to edge, underneath the rail.
+		 * Without the wallpaper it is a gradient rather than a flat
+		 * fill, because a shadow on a single flat colour reads as a
+		 * smudge. */
+		if (cfg(S_WALL) || !wall_paint())
+			fb_gradient_v(0, 0, W, H, C_TRACK_TOP, C_TRACK);
+		if (cfg(S_RULERS)) {
+			int x, y;
+
+			for (y = 24; y < H; y += 48)
+				for (x = 24; x < W; x += 48)
+					fb_fill_alpha(x, y, 1, 1, C_WHITE, 30);
+		}
+		draw_snap_preview(0);	/* the wash, under the windows */
+		i = 0;
+	}
+	for (; i < top; i++) {
+		struct window *w = zorder[i];
+
+		if (!w->visible || w->minimised ||
+		    !meets(&r, w->x - 40, w->y - HEADER_H - 40, w->w + 80,
+			   w->h + HEADER_H + 80))
 			continue;
 		draw_window(w, w == win_front(),
 			    (w == (hot_win >= 0 && hot_win < wcount
 				   ? zorder[hot_win] : NULL)) ? hot_ctl : 0);
 	}
+}
 
+static void compose(struct rect r)
+{
+	paint_under(wcount, r, 2);
 	if (!win_front())
 		draw_idle();
-
-
 	draw_snap_preview(1);		/* the outline, over them */
-
-	draw_rail();
+	/* With a name showing beside it, there is no saying how wide it is. */
+	if (rail_hot >= 0 || meets(&r, RAIL_X - 30, 0, RAIL_W + 60,
+				   fb_height()))
+		draw_rail();
 	draw_sheet();
 }
 
@@ -2021,6 +2134,20 @@ static int edges_at(struct window *w, int mx, int my)
 }
 
 
+static void damage_header(struct window *w)
+{
+	gui_damage(w->x, w->y - HEADER_H, w->w, HEADER_H);
+}
+
+/* A tile of the rail and the name that shows beside it. */
+static void damage_tile(int r)
+{
+	if (r >= 0)
+		gui_damage(RAIL_X - 240, (r < NRAIL ? rail[r].y :
+					  RAIL_Y + RAIL_H - 104) - 4,
+			   RAIL_W + 480, RAIL_TILE + 8);
+}
+
 static void update_hover(int mx, int my)
 {
 	int r = rail_at(mx, my);
@@ -2070,32 +2197,25 @@ static void update_hover(int mx, int my)
 		win_focus(zorder[idx]);
 
 	if (r != rail_hot || hw != hot_win || hc != hot_ctl) {
-		int any = 0;
-
-		if (hot_win >= 0 && hot_win < wcount) {
-			gui_damage_win(zorder[hot_win]);
-			any = 1;
-		}
-		if (hw >= 0 && hw < wcount) {
-			gui_damage_win(zorder[hw]);
-			any = 1;
-		}
+		/* All a window shows of the pointer is which of the three
+		 * controls in its header it is on. */
+		if (hot_ctl && hot_win >= 0 && hot_win < wcount)
+			damage_header(zorder[hot_win]);
+		if (hc && hw >= 0 && hw < wcount)
+			damage_header(zorder[hw]);
 		/* The hover label sits outside the rail, on whichever side
 		 * the rail is not: to its right with the rail on the left,
 		 * and to its left with the rail on the right. Damaging
 		 * only rightwards left the label smeared on a right-hand
 		 * rail. */
-		if (r >= 0 || rail_hot >= 0) {
-			gui_damage(RAIL_X - 240, 0, RAIL_W + 480,
-				   fb_height());
-			any = 1;
+		if (r != rail_hot) {
+			damage_tile(rail_hot);
+			damage_tile(r);
 		}
 
 		rail_hot = r;
 		hot_win = hw;
 		hot_ctl = hc;
-		if (!any)
-			gui_invalidate();
 	}
 }
 
@@ -2252,6 +2372,13 @@ static void handle_release(int mx, int my)
 	}
 	snap_zone = SNAP_NONE;
 
+	if (bare_win) {
+		struct window *b = bare_win;
+
+		bare_win = NULL;
+		if (b->used)
+			gui_damage_win(b);
+	}
 	drag_mode = DRAG_NONE;
 	drag_win = NULL;
 	if (w && !w->minimised && w->click && my >= w->y &&
@@ -2272,6 +2399,10 @@ static void handle_motion(int mx, int my)
 	}
 
 	gui_damage_win(drag_win);		/* where it was */
+	/* The shadow is most of the work of moving a window, and nobody
+	 * misses it on the way. It is back when the window is let go. */
+	if (cpu_light())
+		bare_win = drag_win;
 
 	if (drag_mode == DRAG_MOVE) {
 		int was = snap_zone;
@@ -2345,20 +2476,22 @@ void gui_pump(void)
 		 * over wherever it used to be. */
 		cursor_hide();
 
-		if (damage_full || !damage.w || !damage.h) {
+		if (damage_full) {
+			compose((struct rect){ 0, 0, fb_width(),
+					       fb_height() });
 			fb_bounds_reset();
-			compose();
 			cursor_show(mouse_x(), mouse_y());
 			fb_flush();
 		} else {
-			fb_bounds_set(damage.x, damage.y,
-				      damage.w, damage.h);
-			compose();
+			int i;
+
+			for (i = 0; i < ndamage; i++)
+				compose(damage[i]);
 			fb_bounds_reset();
 			cursor_show(mouse_x(), mouse_y());
-
-			fb_flush_rect(damage.x, damage.y,
-				      damage.w, damage.h);
+			for (i = 0; i < ndamage; i++)
+				fb_flush_rect(damage[i].x, damage[i].y,
+					      damage[i].w, damage[i].h);
 			/* The cursor moved pixels of its own, in both its
 			 * old place and its new one. */
 			if (ox >= 0)
@@ -2368,7 +2501,7 @@ void gui_pump(void)
 
 		dirty = 0;
 		damage_full = 0;
-		damage.w = damage.h = 0;
+		ndamage = 0;
 		draw_x = mouse_x();
 		draw_y = mouse_y();
 	} else if (mouse_x() != draw_x || mouse_y() != draw_y ||
@@ -2391,7 +2524,8 @@ void gui_run(void)
 {
 	u8  last_btn = 0;
 	int last_mx = -1, last_my = -1;
-	u32 last_clock = 0;
+	u32 last_clock = 0, last_fs = 0;
+	int last_min = -1, last_caps = 0;
 	u32 usb_check_at = timer_ms() + USB_CHECK_MS;
 	int usb_checked = 0;
 
@@ -2417,6 +2551,7 @@ void gui_run(void)
 		usb_poll();
 		net_poll();
 		http_tidy();
+		update_poll();
 
 		while ((key = kbd_poll()) != 0) {
 			struct window *w = win_front();
@@ -2493,15 +2628,32 @@ void gui_run(void)
 			}
 		}
 
+		/* The mark for caps lock. The keyboard driver sets it, and
+		 * no event for it ever gets here. */
+		if (last_caps != kbd_caps()) {
+			last_caps = kbd_caps();
+			gui_damage(RAIL_X, RAIL_Y, RAIL_W, RAIL_TOP);
+		}
+
+		/* Files came, went or grew: any window may be showing them. */
+		if (last_fs != vol_changes()) {
+			last_fs = vol_changes();
+			gui_invalidate();
+		}
+
 		if (secs != last_clock) {
+			struct rtc_time t;
+
 			last_clock = secs;
-			/* The whole rail, not just the clock at its foot:
-			 * the caps-lock indicator is at the top and is
-			 * driven by the keyboard driver, so no event ever
-			 * reaches the compositor to repaint it. */
-			gui_damage(RAIL_X - 10, 0, RAIL_W + 20, fb_height());
-			if (!win_front() && secs % 5 == 0)
-				gui_damage(DESK_X, 0, DESK_W, IDLE_Y + IDLE_H);
+			rtc_read(&t);
+			if (t.min != last_min) {
+				last_min = t.min;
+				gui_damage(RAIL_X, RAIL_Y + RAIL_H - 60,
+					   RAIL_W, 60);
+				if (!win_front())
+					gui_damage(DESK_X, 0, DESK_W,
+						   IDLE_Y + IDLE_H);
+			}
 			/* Anything changed on the filesystem gets written
 			 * out here, once the changes have stopped coming. */
 			vol_tick();

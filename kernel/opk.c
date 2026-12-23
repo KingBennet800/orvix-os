@@ -316,7 +316,7 @@ static void api_size(int *w, int *h)
 	*h = now->w->h;
 }
 
-static void api_redraw(void) { gui_damage_win(now->w); }
+static void api_redraw(void) { gui_damage_body(now->w); }
 static void api_close(void) { now->quit = 1; }
 
 static void api_tick_every(int ms)

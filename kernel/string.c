@@ -1,9 +1,42 @@
 /* Orvix OS - freestanding string/memory primitives */
 #include "include/orvix.h"
 
+/* Four bytes at a time, eight times over. Not "rep movs": a processor that
+ * is being interpreted, as in UTM SE, takes that a step at a time, and goes
+ * six times faster through this than through a loop of bytes. */
+void fill32(u32 *d, u32 v, u32 n)
+{
+	for (; n >= 8; n -= 8, d += 8) {
+		d[0] = v; d[1] = v; d[2] = v; d[3] = v;
+		d[4] = v; d[5] = v; d[6] = v; d[7] = v;
+	}
+	while (n--)
+		*d++ = v;
+}
+
+void copy32(u32 *d, const u32 *s, u32 n)
+{
+	for (; n >= 8; n -= 8, d += 8, s += 8) {
+		d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3];
+		d[4] = s[4]; d[5] = s[5]; d[6] = s[6]; d[7] = s[7];
+	}
+	while (n--)
+		*d++ = *s++;
+}
+
 void *memset(void *d, int c, size_t n)
 {
 	u8 *p = d;
+
+	if (n >= 16) {
+		while ((u32)p & 3) {
+			*p++ = (u8)c;
+			n--;
+		}
+		fill32((u32 *)p, (u8)c * 0x01010101u, n / 4);
+		p += n & ~3u;
+		n &= 3;
+	}
 	while (n--)
 		*p++ = (u8)c;
 	return d;
@@ -13,11 +46,24 @@ void *memcpy(void *d, const void *s, size_t n)
 {
 	u8 *dp = d;
 	const u8 *sp = s;
+
+	if (n >= 16) {
+		while ((u32)dp & 3) {
+			*dp++ = *sp++;
+			n--;
+		}
+		copy32((u32 *)dp, (const u32 *)sp, n / 4);
+		dp += n & ~3u;
+		sp += n & ~3u;
+		n &= 3;
+	}
 	while (n--)
 		*dp++ = *sp++;
 	return d;
 }
 
+/* Each word is read before anything is written over it, whichever way the
+ * two overlap, as long as they are at least a word apart. */
 void *memmove(void *d, const void *s, size_t n)
 {
 	u8 *dp = d;
@@ -26,11 +72,21 @@ void *memmove(void *d, const void *s, size_t n)
 	if (dp == sp || n == 0)
 		return d;
 	if (dp < sp) {
+		if ((u32)(sp - dp) >= 4)
+			for (; n >= 4; n -= 4, dp += 4, sp += 4)
+				*(u32 *)dp = *(const u32 *)sp;
 		while (n--)
 			*dp++ = *sp++;
 	} else {
 		dp += n;
 		sp += n;
+		if ((u32)(dp - sp) >= 4)
+			while (n >= 4) {
+				dp -= 4;
+				sp -= 4;
+				n -= 4;
+				*(u32 *)dp = *(const u32 *)sp;
+			}
 		while (n--)
 			*--dp = *--sp;
 	}

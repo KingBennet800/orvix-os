@@ -971,6 +971,20 @@ static int enumerate_port(int port)
 	 * sends reports, they are just in its own layout. */
 	if (iface >= 0 && d->iface_sub == 1)
 		control_transfer(d, 0x21, 0x0b, 0, (u16)iface, NULL, 0);
+	else if (iface >= 0) {
+		/* No boot protocol: it says itself what it sends. */
+		u8 rd[128];
+
+		memset(rd, 0, sizeof(rd));
+		if (control_transfer(d, 0x81, 6, 0x22 << 8, (u16)iface, rd,
+				     sizeof(rd)) == CC_SUCCESS) {
+			int what = usbhid_describe((int)(d - devices), rd,
+						   sizeof(rd));
+
+			if (what)
+				d->iface_proto = (u8)what;
+		}
+	}
 
 	d->used = 1;
 	d->consume = 0;
@@ -981,7 +995,8 @@ static int enumerate_port(int port)
 	snprintf(port_note[port], sizeof(port_note[port]),
 		 "%s-speed %s, %04x:%04x", speed_name(d->speed),
 		 d->iface_proto == 1 ? "keyboard"
-		 : d->iface_proto == 2 ? "mouse" : "HID device",
+		 : d->iface_proto == 2 ? "mouse"
+		 : d->iface_proto == HID_TABLET ? "tablet" : "HID device",
 		 d->vendor, d->product);
 	kprintf("    %s on port %d\n", port_note[port], port);
 	return 1;
@@ -1108,7 +1123,9 @@ const char *xhci_device_name(int i)
 	snprintf(buf, sizeof(buf), "%s-speed %s on port %d, %04x:%04x",
 		 speed_name(devices[i].speed),
 		 devices[i].iface_proto == 1 ? "keyboard"
-		 : devices[i].iface_proto == 2 ? "mouse" : "HID device",
+		 : devices[i].iface_proto == 2 ? "mouse"
+		 : devices[i].iface_proto == HID_TABLET ? "tablet"
+							: "HID device",
 		 devices[i].port, devices[i].vendor, devices[i].product);
 	return buf;
 }
@@ -1138,7 +1155,8 @@ int xhci_mice(void)
 	int i, n = 0;
 
 	for (i = 0; i < MAX_DEVS; i++)
-		if (devices[i].used && devices[i].iface_proto == 2)
+		if (devices[i].used && (devices[i].iface_proto == 2 ||
+					devices[i].iface_proto == HID_TABLET))
 			n++;
 	return n;
 }

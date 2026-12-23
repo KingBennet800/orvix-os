@@ -90,6 +90,7 @@ static u32   used_blocks;
 static u32   n_mounts, n_syncs;
 static u32   last_stamp;
 static volatile int   fs_dirty;
+static volatile u32   changes;		/* ever, for whoever shows files */
 static volatile u32   dirty_at;		/* ms when it first went dirty */
 static int   last_error;
 
@@ -477,6 +478,7 @@ int vol_sync(void)
 	recount();
 	last_error = 0;
 	fs_dirty = 0;
+	changes++;			/* "unsaved" is no longer so */
 	return n;
 }
 
@@ -505,9 +507,11 @@ void vol_touch(void)
 	if (!fs_dirty)
 		dirty_at = timer_ms();
 	fs_dirty = 1;
+	changes++;
 }
 
 int vol_dirty(void)      { return fs_dirty; }
+u32 vol_changes(void)    { return changes; }
 int vol_mounted(void)    { return mounted; }
 u32 vol_blocks(void)     { return nblocks; }
 u32 vol_blocks_used(void) { return used_blocks; }
