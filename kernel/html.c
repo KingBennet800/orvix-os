@@ -2029,8 +2029,10 @@ void doc_draw(struct doc *d, int x, int y, int h, int scroll, int at,
 				b[j] = k->s[j] == NBSP ? ' ' : k->s[j];
 			b[j] = '\0';
 			if (on) {
-				fb_round_rect_aa(bx - 3, by - 1, k->w + 6,
-						 k->h + 2, 4, C_FILL, 255);
+				/* No wider than it must be: a full stop may
+				 * be the very next thing. */
+				fb_round_rect_aa(bx - 1, by - 1, k->w + 2,
+						 k->h + 2, 3, C_FILL, 255);
 				ink = C_WHITE;
 			}
 			fb_text_f(bx, by, b, k->font, ink);
