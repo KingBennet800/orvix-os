@@ -59,9 +59,10 @@ CASES = []
 # they are kept, and a machine that quietly falls back to memory there has
 # failed, however well it booted.
 def case(name, args, img, src, expect="desktop", qemu="qemu-system-i386",
-         storage="volume"):
+         storage="volume", flush=0):
     CASES.append(dict(name=name, args=args, img=img, src=src,
-                      expect=expect, qemu=qemu, storage=storage))
+                      expect=expect, qemu=qemu, storage=storage,
+                      flush=flush))
 
 
 def img(p):
@@ -101,6 +102,14 @@ case("Cirrus (24 bpp)", lambda i: [
 case("64 MB RAM", lambda i: [
     "-drive", f"file={i},format=raw,if=ide,index=0,media=disk",
     "-m", "64M", "-boot", "c"], "small.img", img("orvix.img"))
+
+
+# A disk that takes three seconds over every cache flush, as one that is
+# spinning up or nearly worn out can. Giving up on it at boot would leave
+# the user's files in memory without a word.
+case("slow disk", lambda i: [
+    "-drive", f"file={i},format=raw,if=ide,index=0,media=disk",
+    "-m", "64M", "-boot", "c"], "slow.img", img("orvix.img"), flush=3)
 
 
 # USB input, on the controller every modern machine actually has. The
@@ -177,6 +186,32 @@ def make_foreign():
     return path
 
 
+# QEMU can throttle reads and writes but not flushes, so the flush is
+# replaced underneath it. nanosleep() goes back to sleep after a signal.
+SLOW_FLUSH = r"""
+#include <errno.h>
+#include <stdlib.h>
+#include <time.h>
+int fdatasync(int fd)
+{
+	struct timespec t = { atoi(getenv("ORVIX_FLUSH")), 0 };
+
+	(void)fd;
+	while (nanosleep(&t, &t) && errno == EINTR)
+		;
+	return 0;
+}
+int fsync(int fd) { return fdatasync(fd); }
+"""
+
+
+def slow_flush(seconds):
+    lib = os.path.join(WORK, "slowflush.so")
+    subprocess.run(["gcc", "-shared", "-fPIC", "-x", "c", "-", "-o", lib],
+                   input=SLOW_FLUSH, text=True, check=True)
+    return dict(os.environ, LD_PRELOAD=lib, ORVIX_FLUSH=str(seconds))
+
+
 def run(c):
     path = copy(c["img"], c["src"])
     log = os.path.join(WORK, c["img"] + ".log")
@@ -202,6 +237,7 @@ def run(c):
     p = subprocess.Popen([c["qemu"]] + args +
                          ["-display", "none", "-no-reboot",
                           "-serial", f"file:{log}"],
+                         env=slow_flush(c["flush"]) if c["flush"] else None,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + TIMEOUT
     while time.time() < deadline and p.poll() is None:

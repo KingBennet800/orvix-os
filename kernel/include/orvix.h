@@ -318,6 +318,7 @@ struct rtc_time {
 	u16 year;
 };
 void rtc_read(struct rtc_time *t);
+int  rtc_second(void);		/* raw; -1 if it is changing */
 
 /* ------------------------------------------------------------------ *
  * ramfs.c - tiny in-memory filesystem

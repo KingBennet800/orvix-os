@@ -637,7 +637,7 @@ python3 tools/boot-matrix.py uefi  # only the cases whose name matches
 ```
 
 The boot tests cover hard disk, floppy, CD and USB stick under BIOS, UEFI,
-Multiboot, 64 MB of memory, 24-bit video, and USB keyboards and mice on both
+Multiboot, 64 MB of memory, 24-bit video, a slow disk, and USB keyboards and mice on both
 kinds of controller. One checks that somebody else's disk is left alone, and
 one that a file written just before a restart survives the restart, the next
 boot and a rebuild. GitHub runs all of it on every push.

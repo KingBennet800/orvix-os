@@ -533,7 +533,7 @@ const char *vol_status(void)
 	if (last_error == 5)
 		return "larger than this disk";
 	if (!mounted)
-		return "not mounted";
+		return last_error == 1 ? "the disk did not answer" : "not mounted";
 	if (last_error == 2)
 		return "volume full";
 	if (last_error == 1)

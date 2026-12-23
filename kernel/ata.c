@@ -62,24 +62,47 @@ static void settle(void)
 	inb(ctl_base);
 }
 
-/* Spin until the drive is not busy. The bound is a plain loop count
- * rather than a timer, because this is also called during early boot
- * before the PIT is running. */
-static int wait_ready(int want_drq)
+/* How long to wait for a drive, in seconds. The specification allows a
+ * cache flush thirty, and a disk that has to spin up first, or a cheap
+ * one with a full cache, really can take several. Asking whether a drive
+ * exists at all is different: there may be nothing there to answer. */
+#define WAIT_PROBE 3
+#define WAIT_WORK  30
+
+/* Wait until the drive is not busy.
+ *
+ * This used to give up after a fixed number of status reads, which is a
+ * length of time nobody chose: under a second on some machines, and
+ * giving up on a flush at boot meant deciding there was no volume and
+ * quietly keeping every file in memory. The PIT is not running yet when
+ * the disk is first used, so the seconds come from the CMOS clock. The
+ * loop count is only there in case that has stopped. */
+static int wait_ready(int want_drq, int seconds)
 {
+	int last = -1, ticks = 0;
 	u32 spins;
 
-	for (spins = 0; spins < 4000000; spins++) {
+	for (spins = 0; spins < 0x40000000; spins++) {
 		u8 st = inb(io_base + R_STATUS);
 
 		if (st == 0xff)			/* floating bus: no drive */
 			return -1;
-		if (st & ST_BSY)
-			continue;
-		if (st & (ST_ERR | ST_DF))
-			return -1;
-		if (!want_drq || (st & ST_DRQ))
-			return 0;
+		if (!(st & ST_BSY)) {
+			if (st & (ST_ERR | ST_DF))
+				return -1;
+			if (!want_drq || (st & ST_DRQ))
+				return 0;
+		}
+		if ((spins & 0xfff) == 0xfff) {
+			int now = rtc_second();
+
+			if (now >= 0 && now != last) {
+				last = now;
+				/* The first change is only part of one. */
+				if (++ticks > seconds + 1)
+					return -1;
+			}
+		}
 	}
 	return -1;
 }
@@ -130,7 +153,7 @@ static int identify(u16 base, u16 ctl, int slave)
 	/* A non-zero LBA1/LBA2 after IDENTIFY means an ATAPI device
 	 * answered with its signature instead. We cannot write to those,
 	 * so treat them as absent. */
-	if (wait_ready(1) < 0)
+	if (wait_ready(1, WAIT_PROBE) < 0)
 		return 0;
 	if (inb(io_base + R_LBA1) || inb(io_base + R_LBA2))
 		return 0;
@@ -200,7 +223,7 @@ static int xfer(u32 lba, u32 count, void *buf, int write)
 			int i;
 
 			settle();
-			if (wait_ready(1) < 0) {
+			if (wait_ready(1, WAIT_WORK) < 0) {
 				n_errors++;
 				return -1;
 			}
@@ -228,7 +251,7 @@ static int xfer(u32 lba, u32 count, void *buf, int write)
 			 * reset or power loss loses it silently. */
 			outb(io_base + R_CMD, CMD_FLUSH);
 			settle();
-			if (wait_ready(0) < 0) {
+			if (wait_ready(0, WAIT_WORK) < 0) {
 				n_errors++;
 				return -1;
 			}

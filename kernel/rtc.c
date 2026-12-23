@@ -16,6 +16,13 @@ static int update_in_progress(void)
 	return cmos_read(0x0a) & 0x80;
 }
 
+/* The seconds register as it stands, for noticing that time has passed;
+ * -1 while the clock is busy changing it. */
+int rtc_second(void)
+{
+	return update_in_progress() ? -1 : cmos_read(0x00);
+}
+
 static u8 bcd2bin(u8 v)
 {
 	return (u8)((v & 0x0f) + ((v >> 4) * 10));
