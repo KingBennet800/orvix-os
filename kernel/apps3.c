@@ -159,7 +159,7 @@ static void dk_draw(struct window *w)
 		ui_button(w->x + 114, by, 94, 30, "Reload", 0, vol_mounted(),
 			  BTN_NORMAL);
 		ui_button(w->x + w->w - 118, by, 106, 30,
-			  d->confirm ? "Erase it all" : "Format...", 0,
+			  d->confirm ? "Format now" : "Format...", 0,
 			  vol_mounted(), d->confirm ? BTN_PRIMARY : BTN_QUIET);
 
 		fb_text_f(w->x + 220, by + (30 - UI_LINE) / 2, d->status,
@@ -193,10 +193,11 @@ static void dk_click(struct window *w, int mx, int my, int down, int dbl)
 		dk_say(d, buf);
 		d->confirm = 0;
 	} else if (ui_hit(mx, my, w->w - 118, by, 106, 30)) {
-		/* Two clicks, because this throws away every file. */
+		/* Two clicks: everything on the disk that is not in memory
+		 * goes, which for a volume that would not mount is all of it. */
 		if (!d->confirm) {
 			d->confirm = 1;
-			dk_say(d, "this erases every saved file");
+			dk_say(d, "rewrites the disk from the files in memory");
 		} else {
 			d->confirm = 0;
 			if (vol_format("Orvix") < 0) {
@@ -324,10 +325,15 @@ static void sc_draw(struct window *w)
 		what = "volume allocation table";
 	else if (s->lba < vol_base_lba() + 25)
 		what = "volume directory";
+	else if (s->lba >= vol_base_lba() + 32 + vol_blocks() * 8 &&
+		 s->lba < vol_base_lba() + 32 + vol_blocks() * 8 + 24)
+		what = "volume tables, second copy";
+	else if (s->lba >= vol_base_lba() + 32 + vol_blocks() * 8 + 24)
+		what = "past the volume";
 	else
 		what = "volume data";
 	fb_text_f(w->x + w->w - 12 - fb_text_wf(what, FONT_UI),
-		  w->y + 8 + (28 - UI_LINE) / 2, what, FONT_UI, C_ACCENT);
+		  w->y + 8 + (28 - UI_LINE) / 2, what, FONT_UI, C_ACCENT_T);
 
 	if (s->failed) {
 		ui_label(x, y, ata_present() ? "sector is past the end of"

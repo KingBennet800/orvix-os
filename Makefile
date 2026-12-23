@@ -1,18 +1,24 @@
 # ---------------------------------------------------------------------------
 # Orvix OS
 #
-#   make          build build/orvix.img
+#   make          build build/orvix.img, keeping the files saved in it
+#   make fresh    the same, but start with an empty volume
+#   make test     check saving, then boot every supported way in QEMU
 #   make run      boot the image in QEMU (graphical window)
 #   make run-tty  boot with the console on the terminal via COM1
 #   make debug    boot stopped, waiting for gdb on :1234
 #   make usb DEV=/dev/sdX   write the image to a USB stick (destructive)
 #   make verify-usb         check a written stick actually boots (read-only)
-#   make clean
+#   make clean     delete the build, keeping the files saved in the image
+#   make distclean delete everything, saved files included
 #
 # Disk layout
 #   LBA 0       stage 1 boot sector (512 bytes, 0x55AA signature)
 #   LBA 1..31   stage 2 loader
 #   LBA 32..    kernel image, flat binary, loaded to 1 MiB
+#   LBA 2048..  EFI System Partition, 32 MiB
+#   LBA 69632.. the Orvix Volume: everything the user has saved
+#   LBA 104448..  Doom's game data, when there is any
 # ---------------------------------------------------------------------------
 
 CC      := gcc
@@ -24,7 +30,6 @@ IMG     := $(BUILD)/orvix.img
 FLP     := $(BUILD)/orvix.flp
 ISO     := $(BUILD)/orvix.iso
 
-# 16 MiB image: room to grow, quick to write to a stick.
 # 64 MiB image: a megabyte of boot code and kernel, a 32 MiB EFI System
 # Partition, then the Orvix Volume, then the game data.
 IMG_SECTORS := 131072
@@ -132,7 +137,7 @@ ESP     := $(BUILD)/esp.img
 KOBJ := $(patsubst kernel/%.c,$(BUILD)/%.o,$(KSRC)) \
         $(patsubst kernel/%.S,$(BUILD)/%.o,$(KASM))
 
-.PHONY: all clean run run-tty run-floppy run-iso debug usb size kill
+.PHONY: all fresh test distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
 .SUFFIXES:
 
 all: $(IMG) $(FLP) $(ISO)
@@ -246,25 +251,50 @@ $(ESP): $(EFI_APP) $(BUILD)/kernel.bin
 	@echo "  EFI system partition: $$(( $(ESP_SECTORS) / 2048 )) MiB"
 
 # ---- disk image -------------------------------------------------------
+# The volume is not something the build makes: it is what the person using
+# the last image saved. So it is lifted out of the old image and put back
+# into the new one, and the new image only takes the old one's place once
+# it is complete -- a build that fails half way costs nothing.
+#
+# The space after the volume's last block belongs to it too (it keeps its
+# second set of tables there), so what moves is everything up to the WAD.
+IMGVM := ^qemu-system-[^ ]* .*file=$(IMG),
+VOL_MAX := $(shell echo $$(( $(WAD_LBA) - $(VOL_LBA) )))
+has_volume = [ -f $(1) ] && [ "$$(dd if=$(1) bs=512 skip=$(VOL_LBA) count=1 \
+             status=none | head -c 4)" = "ORVX" ]
+
 $(IMG): $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin \
        $(ESP) tools/mkmbr.py
-	@ks=$$(( ( $$(stat -c%s $(BUILD)/kernel.bin) + 511 ) / 512 )); \
-	need=$$(( $(KERNEL_LBA) + ks + 1 )); \
-	if [ $$need -gt $(IMG_SECTORS) ]; then \
-	  echo "ERROR: kernel needs $$need sectors, image holds $(IMG_SECTORS)"; \
+	@if pgrep -f "$(IMGVM)" >/dev/null 2>&1; then \
+	  echo "ERROR: an Orvix VM is using $@, and anything it saved from"; \
+	  echo "       here on would be lost. Shut it down first: make kill"; \
 	  exit 1; \
 	fi
-	@dd if=/dev/zero of=$@ bs=512 count=$(IMG_SECTORS) status=none
-	@dd if=$(BUILD)/stage1.bin of=$@ conv=notrunc status=none
-	@dd if=$(BUILD)/stage2.bin of=$@ bs=512 seek=1 conv=notrunc status=none
-	@dd if=$(BUILD)/kernel.bin of=$@ bs=512 seek=$(KERNEL_LBA) \
+	@ks=$$(( ( $$(stat -c%s $(BUILD)/kernel.bin) + 511 ) / 512 )); \
+	if [ $$(( $(KERNEL_LBA) + ks )) -gt $(ESP_LBA) ]; then \
+	  echo "ERROR: the kernel is $$ks sectors and would run into the EFI"; \
+	  echo "       partition at sector $(ESP_LBA)"; \
+	  exit 1; \
+	fi
+	@rm -f $@.new
+	@dd if=/dev/zero of=$@.new bs=512 count=$(IMG_SECTORS) status=none
+	@dd if=$(BUILD)/stage1.bin of=$@.new conv=notrunc status=none
+	@dd if=$(BUILD)/stage2.bin of=$@.new bs=512 seek=1 conv=notrunc \
+	    status=none
+	@dd if=$(BUILD)/kernel.bin of=$@.new bs=512 seek=$(KERNEL_LBA) \
 	    conv=notrunc status=none
-	@dd if=$(ESP) of=$@ bs=512 seek=$(ESP_LBA) conv=notrunc status=none
-	@python3 tools/mkmbr.py $@ $(ESP_LBA) $(ESP_SECTORS) \
+	@dd if=$(ESP) of=$@.new bs=512 seek=$(ESP_LBA) conv=notrunc status=none
+	@python3 tools/mkmbr.py $@.new $(ESP_LBA) $(ESP_SECTORS) \
 	    $(VOL_LBA) $$(( $(IMG_SECTORS) - $(VOL_LBA) ))
 	@if [ -f "$(WAD)" ]; then \
-	  python3 tools/mkwad.py $@ $(WAD_LBA) "$(WAD)"; \
+	  python3 tools/mkwad.py $@.new $(WAD_LBA) "$(WAD)"; \
 	fi
+	@if $(call has_volume,$@); then \
+	  dd if=$@ of=$@.new bs=512 skip=$(VOL_LBA) seek=$(VOL_LBA) \
+	     count=$(VOL_MAX) conv=notrunc status=none || exit 1; \
+	  echo "  kept the files saved in the last image"; \
+	fi
+	@mv $@.new $@
 	@echo ""
 	@echo "  Orvix OS image ready: $@ ($$(( $(IMG_SECTORS) / 2048 )) MiB)"
 	@echo "    kernel.bin  $$(stat -c%s $(BUILD)/kernel.bin) bytes"
@@ -332,8 +362,8 @@ define check_running
 	fi
 endef
 
-# Stop any Orvix VM left running. Orvix keeps nothing on disk, so this
-# never loses data.
+# Stop any Orvix VM left running. This is pulling the plug: the volume
+# comes back as it was at the last save, about a second behind.
 kill:
 	@if pkill -f "$(VMPAT)" 2>/dev/null; then \
 	  echo "  stopped the running Orvix VM"; \
@@ -371,5 +401,23 @@ usb: $(IMG)
 verify-usb: $(IMG)
 	@tools/verify-usb.sh $(DEV)
 
+fresh:
+	rm -f $(IMG)
+	$(MAKE) all
+
+test: all
+	python3 tools/volume-test.py
+	python3 tools/boot-matrix.py
+
+# The image is the one thing in build/ that `make` cannot make again.
 clean:
+	@if $(call has_volume,$(IMG)); then \
+	  find $(BUILD) -mindepth 1 ! -path $(IMG) -delete; \
+	  echo "  kept $(IMG), which has saved files in it"; \
+	  echo "  (make distclean deletes that too)"; \
+	else \
+	  rm -rf $(BUILD); \
+	fi
+
+distclean:
 	rm -rf $(BUILD)

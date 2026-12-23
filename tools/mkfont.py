@@ -12,17 +12,51 @@ Fonts embedded (both SIL Open Font License 1.1):
   Cantarell        - Dave Crossland and the Cantarell authors
   JetBrains Mono   - JetBrains s.r.o.
 """
-from PIL import ImageFont
+import os
 import sys
+
+from PIL import ImageFont
 
 FIRST, LAST = 32, 126
 
-FACES = [
-    ("ui",      "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Regular.otf", 15),
-    ("ui_bold", "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Bold.otf",    15),
-    ("title",   "/usr/share/fonts/abattis-cantarell-fonts/Cantarell-Bold.otf",    21),
-    ("mono",    "/home/Bennett/.local/share/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf", 14),
+# Every face is baked once per display scale. Layout always uses the 1x
+# metrics; the larger atlases only decide how sharp the ink is, so text
+# never moves when the scale changes. The order must match the scale
+# index in kernel/fb.c: 100%, 150%, 200%.
+SCALES = [("", 1.0), ("_150", 1.5), ("_200", 2.0)]
+
+# Where distributions put the fonts. ORVIX_FONT_DIR is searched first,
+# for a copy kept somewhere else.
+FONT_DIRS = [
+    os.environ.get("ORVIX_FONT_DIR", ""),
+    "/usr/share/fonts/abattis-cantarell-fonts",         # Fedora
+    "/usr/share/fonts/jetbrains-mono-fonts",
+    "/usr/share/fonts/opentype/cantarell",              # Debian, Ubuntu
+    "/usr/share/fonts/truetype/jetbrains-mono",
+    "/usr/share/fonts/cantarell",                       # Arch
+    "/usr/share/fonts/TTF",
+    os.path.expanduser("~/.local/share/fonts"),
+    os.path.expanduser("~/.local/share/fonts/JetBrainsMono"),
 ]
+
+FACES = [
+    ("ui",      "Cantarell-Regular.otf",     15),
+    ("ui_bold", "Cantarell-Bold.otf",        15),
+    ("title",   "Cantarell-Bold.otf",        21),
+    ("mono",    "JetBrainsMono-Regular.ttf", 14),
+]
+
+
+def find(name):
+    for d in FONT_DIRS:
+        if d and os.path.exists(os.path.join(d, name)):
+            return os.path.join(d, name)
+    raise SystemExit(f"mkfont: cannot find {name}\n"
+                     "  Fedora: sudo dnf install abattis-cantarell-fonts "
+                     "jetbrains-mono-fonts\n"
+                     "  Debian: sudo apt install fonts-cantarell "
+                     "fonts-jetbrains-mono\n"
+                     "  or set ORVIX_FONT_DIR to a directory holding it")
 
 
 def build(name, path, size):
@@ -77,22 +111,28 @@ def emit(fonts, out):
             w(f"\t{{ {off}, {gw}, {gh}, {left}, {top}, {adv} }},\n")
         w("};\n\n")
 
-    w("const struct font fonts[FONT_COUNT] = {\n")
-    for f in fonts:
-        w(f"\t{{ {f['name']}_bits, {f['name']}_glyphs, "
-          f"{f['line']}, {f['ascent']}, {f['size']} }},\n")
+    w("const struct font fonts[FONT_SCALES][FONT_COUNT] = {\n")
+    for i in range(0, len(fonts), len(FACES)):
+        w("\t{\n")
+        for f in fonts[i:i + len(FACES)]:
+            w(f"\t\t{{ {f['name']}_bits, {f['name']}_glyphs, "
+              f"{f['line']}, {f['ascent']}, {round(f['size'])} }},\n")
+        w("\t},\n")
     w("};\n")
 
 
 def main():
-    fonts = [build(n, p, s) for (n, p, s) in FACES]
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: tools/mkfont.py kernel/fonts.c")
+    fonts = [build(n + suffix, find(p), size * k)
+             for (suffix, k) in SCALES for (n, p, size) in FACES]
     with open(sys.argv[1], "w") as out:
         emit(fonts, out)
     total = sum(len(f["blob"]) for f in fonts)
     for f in fonts:
-        print(f"  {f['name']:9s} {f['size']:2d}px  line {f['line']:2d}  "
+        print(f"  {f['name']:12s} {f['size']:4.1f}px  line {f['line']:2d}  "
               f"{len(f['blob']):6d} bytes")
-    print(f"  {'total':9s}            {total:13d} bytes")
+    print(f"  {'total':12s}              {total:13d} bytes")
 
 
 main()

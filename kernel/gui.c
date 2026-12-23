@@ -151,7 +151,7 @@ static const char *const cursor_art[CUR_COUNT][CUR_H] = {
 	},
 };
 
-static u32 cursor_save[CUR_W * CUR_H];
+static u32 cursor_save[FB_SCALED(CUR_W) * FB_SCALED(CUR_H)];
 static int cursor_sx = -1, cursor_sy = -1;
 static int cursor_shape;		/* what is on screen now */
 static int cursor_want;			/* what the pointer is over */
@@ -426,6 +426,14 @@ void win_close(struct window *w)
 	gui_invalidate();
 }
 
+/* What every close control and shortcut calls. win_close() is for when
+ * the decision has already been made. */
+void win_request_close(struct window *w)
+{
+	if (w && (!w->can_close || w->can_close(w)))
+		win_close(w);
+}
+
 void win_focus(struct window *w)
 {
 	int i, j;
@@ -526,7 +534,7 @@ static int snap_at(int mx, int my)
 	return SNAP_NONE;
 }
 
-static struct window *win_named(const char *title)
+struct window *win_named(const char *title)
 {
 	int i;
 
@@ -552,6 +560,31 @@ void ui_text(int x, int y, const char *s, int font, u32 color)
 void ui_label(int x, int y, const char *s, int bold)
 {
 	fb_text_f(x, y, s, bold ? FONT_UI_BOLD : FONT_UI, C_TEXT);
+}
+
+/* One line, in the width there is: cut short with an ellipsis rather
+ * than run under whatever comes next. */
+void ui_text_fit(int x, int y, int w, const char *s, int font, u32 color)
+{
+	char buf[128];
+	int n, dots = fb_text_wf("...", font), used = 0;
+
+	if (fb_text_wf(s, font) <= w) {
+		fb_text_f(x, y, s, font, color);
+		return;
+	}
+	for (n = 0; s[n] && n < (int)sizeof(buf) - 4; n++) {
+		used += fb_char_wf(s[n], font);
+		if (used + dots > w)
+			break;
+		buf[n] = s[n];
+	}
+	while (n > 0 && buf[n - 1] == ' ')
+		n--;
+	if (!n)
+		return;
+	strcpy(buf + n, "...");
+	fb_text_f(x, y, buf, font, color);
 }
 
 void ui_hairline(int x, int y, int w)
@@ -612,17 +645,19 @@ void ui_button(int x, int y, int w, int h, const char *label,
 	int tw = fb_text_wf(label, FONT_UI);
 
 	if (style == BTN_PRIMARY) {
-		bg = pressed ? C_ACCENT_D : C_ACCENT;
+		bg = pressed ? C_FILL_D : C_FILL;
 		fg = C_WHITE;
 	} else if (style == BTN_QUIET) {
 		bg = pressed ? C_CHIP : C_WIN;
 		fg = C_TEXT_2;
 	} else {
-		bg = pressed ? RGB(0xd8, 0xd3, 0xc8) : C_CHIP;
+		bg = pressed ? C_SEP : C_CHIP;
 		fg = C_TEXT;
 	}
-	if (!enabled)
-		fg = C_TEXT_3;
+	if (!enabled) {			/* visibly not on offer */
+		bg = C_CHIP;
+		fg = C_OFF;
+	}
 
 	if (style != BTN_QUIET || pressed)
 		fb_round_rect_aa(x, y, w, h, 5, bg, 255);
@@ -775,6 +810,34 @@ static int rail_visible(int i)
 	return rail[i].app == APP_NONE || apps_available(rail[i].app);
 }
 
+/* Put the display scale the settings ask for into effect.
+ *
+ * The screen just became a different size as far as every layout is
+ * concerned, so anything measured against the old one is measured again.
+ * Called at boot too, before there is a desktop for it to disturb. */
+void gui_apply_scale(void)
+{
+	static const int pct[] = { 0, 100, 150, 200 };
+	int i, x, y, w, h;
+
+	if (!fb_ready() || !fb_set_scale(pct[cfg(S_SCALE)]))
+		return;
+	mouse_bounds(fb_width(), fb_height());
+	cursor_sx = cursor_sy = -1;	/* the whole screen is repainted */
+	fb_bounds_reset();
+
+	work_area(&x, &y, &w, &h);
+	for (i = 0; i < wcount; i++) {
+		struct window *p = zorder[i];
+
+		if (p->maximised) {
+			p->x = x; p->y = y; p->w = w; p->h = h;
+		}
+		win_clamp(p);
+	}
+	gui_invalidate();
+}
+
 static void rail_layout(void)
 {
 	int i, n = 0, avail, y;
@@ -787,8 +850,8 @@ static void rail_layout(void)
 	rail_tile = 44;
 	if (n > 0 && avail / n - 4 < rail_tile)
 		rail_tile = avail / n - 4;
-	if (rail_tile < 26)
-		rail_tile = 26;
+	if (rail_tile < 20)
+		rail_tile = 20;
 
 	y = RAIL_Y + RAIL_TOP;
 	for (i = 0; i < NRAIL; i++) {
@@ -1228,6 +1291,7 @@ static void draw_window(struct window *w, int focused, int hotc)
 		fb_shadow(fx, fy, fw, fh, WIN_RADIUS, focused ? 26 : 14,
 			  focused ? 10 : 6);
 
+	fb_corners_save(fx, fy, fw, fh, WIN_RADIUS);
 	fb_round_rect_aa(fx, fy, fw, fh, WIN_RADIUS, body, 255);
 	/* The header is the same rounded shape, clipped to its own
 	 * height, so the top corners round and the bottom two do not. */
@@ -1325,6 +1389,7 @@ static void draw_window(struct window *w, int focused, int hotc)
 					gy + GRIP - 5 - c2 * 5, 2, 2, g);
 	}
 
+	fb_corners_restore(fx, fy, fw, fh, WIN_RADIUS);
 	fb_round_frame_aa(fx, fy, fw, fh, WIN_RADIUS, C_SEP,
 			  w->dark ? 60 : 255, 1);
 }
@@ -1363,9 +1428,58 @@ static void sh_tidy(void)
 	gui_invalidate();
 }
 
-static void sh_restart(void) { cpu_reboot(); }
+/* ------------------------------------------------------------------ *
+ * Going down
+ *
+ * Every way of stopping the machine comes through here -- the system
+ * sheet, the shell, Ctrl-Alt-Del -- so that none of them can forget to
+ * write out what has not been saved. If that is something only the
+ * person can decide about, the window concerned asks, and the machine
+ * stays up.
+ * ------------------------------------------------------------------ */
+static int running;			/* the desktop, not the text shell */
 
-static void sh_off(void)
+static int ready_to_go(void)
+{
+	static int warned;
+	int i;
+
+	for (i = 0; i < WIN_MAX; i++) {
+		if (wins[i].used && wins[i].can_close &&
+		    !wins[i].can_close(&wins[i])) {
+			win_focus(&wins[i]);
+			return 0;
+		}
+	}
+	/* Once is a warning. Twice is an instruction. */
+	if (vol_flush() < 0 && !warned && running) {
+		warned = 1;
+		app_alert("Not saved", "The last changes could not be written.",
+			  "Do it again to go down without them.");
+		return 0;
+	}
+	return 1;
+}
+
+void sys_restart(void)
+{
+	if (ready_to_go())
+		cpu_reboot();
+}
+
+static void off_screen(void);
+
+void sys_shutdown(void)
+{
+	if (!ready_to_go())
+		return;
+	if (running)
+		off_screen();
+	kprintf("\nIt is now safe to turn off your computer.\n");
+	cpu_halt();
+}
+
+static void off_screen(void)
 {
 	const char *a = "Orvix";
 	const char *b = "It is now safe to switch off your computer.";
@@ -1375,9 +1489,9 @@ static void sh_off(void)
 	fb_fill(0, 0, fb_width(), fb_height(), C_TRACK);
 	fb_fill((fb_width() - 120) / 2, cy - 92, 120, 4, C_ACCENT);
 	fb_text_f((fb_width() - fb_text_wf(a, FONT_TITLE)) / 2, cy - 68, a,
-		  FONT_TITLE, C_WIN);
+		  FONT_TITLE, C_DTEXT);
 	fb_text_fa((fb_width() - fb_text_wf(b, FONT_UI)) / 2, cy - 24, b,
-		   FONT_UI, C_WIN, 150);
+		   FONT_UI, C_DTEXT_2, 255);
 	fb_flush();
 	cpu_halt();
 }
@@ -1387,8 +1501,8 @@ static const struct sheet_item sheet[] = {
 	{ "Packages",     "install and remove software", sh_pkg     },
 	{ "About Orvix",  "version and hardware",        sh_about   },
 	{ "Tidy up",      "restore and cascade every window", sh_tidy },
-	{ "Restart",      NULL,                          sh_restart },
-	{ "Shut down",    NULL,                          sh_off     },
+	{ "Restart",      "saves first",                 sys_restart },
+	{ "Shut down",    "saves first",                 sys_shutdown },
 };
 #define NSHEET ((int)(sizeof(sheet) / sizeof(sheet[0])))
 
@@ -1426,7 +1540,7 @@ static void draw_sheet(void)
 		if (sheet_hot == i) {
 			fb_round_rect_aa(x + 8, ry, w - 16, SH_ROW - 2, 6,
 					 C_ACCENT, 28);
-			ink = C_ACCENT;
+			ink = C_ACCENT_T;
 		}
 		fb_text_f(x + 18, ry + 6, sheet[i].label, FONT_UI_BOLD, ink);
 		if (sheet[i].note)
@@ -1540,8 +1654,7 @@ static void gui_shortcut(int c)
 		sh_tidy();
 		return;
 	case 'w':
-		if (w)
-			win_close(w);
+		win_request_close(w);
 		return;
 	case 'm':
 		if (w) {
@@ -1695,9 +1808,9 @@ static void compose(void)
 		const char *b2 = "Pick something from the rail";
 
 		fb_text_f(DESK_X + (DESK_W - fb_text_wf(a2, FONT_TITLE)) / 2,
-			  H / 2 - 40, a2, FONT_TITLE, RGB(0x3a, 0x3a, 0x44));
+			  H / 2 - 40, a2, FONT_TITLE, RGB(0xb0, 0xb0, 0xbc));
 		fb_text_f(DESK_X + (DESK_W - fb_text_wf(b2, FONT_UI)) / 2,
-			  H / 2 + 2, b2, FONT_UI, RGB(0x2c, 0x2c, 0x34));
+			  H / 2 + 2, b2, FONT_UI, RGB(0x82, 0x82, 0x90));
 	}
 
 	draw_snap_preview(1);		/* the outline, over them */
@@ -1929,7 +2042,7 @@ static void handle_press(int mx, int my)
 				return;
 			}
 			if (hit == 2) {
-				win_close(w);
+				win_request_close(w);
 				return;
 			}
 			if (dbl) {
@@ -2132,6 +2245,7 @@ void gui_run(void)
 	u32 usb_check_at = timer_ms() + USB_CHECK_MS;
 	int usb_checked = 0;
 
+	running = 1;
 	rail_layout();
 
 	/* Start the mark before anything else the desktop does, so that

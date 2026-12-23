@@ -614,8 +614,8 @@ static void about_draw(struct window *w)
 		n++;
 
 		rows[n].k = "Display";
-		snprintf(rows[n].v, sizeof(rows[n].v), "%d x %d",
-			 fb_width(), fb_height());
+		snprintf(rows[n].v, sizeof(rows[n].v), "%d x %d at %d%%",
+			 fb_phys_width(), fb_phys_height(), fb_scale());
 		n++;
 
 		rows[n].k = "Graphics";
@@ -727,7 +727,7 @@ static void files_draw(struct window *w)
 
 		if (sel)
 			fb_round_rect_aa(x - 6, y, lw + 12, FL_ROW - 2, 4,
-					 C_ACCENT, 255);
+					 C_FILL, 255);
 		ink = sel ? C_WHITE : C_TEXT;
 
 		fl_icon(x, y + (FL_ROW - 18) / 2, sel ? C_WHITE : C_TEXT_3);
@@ -1050,10 +1050,10 @@ static void calc_draw(struct window *w)
 			bg = pressed ? RGB(0xe0, 0x50, 0x48) : RGB(0xc8, 0x3c, 0x32);
 			fg = C_WHITE;
 		} else if (op) {
-			bg = pressed ? C_ACCENT_D : C_ACCENT;
+			bg = pressed ? C_FILL_D : C_FILL;
 			fg = C_WHITE;
 		} else {
-			bg = pressed ? RGB(0xd8, 0xd8, 0xe0) : C_CHIP;
+			bg = pressed ? C_SEP : C_CHIP;
 			fg = C_TEXT;
 		}
 

@@ -175,7 +175,9 @@ static void hid_keyboard(int slot, const u8 *r, int len)
 			continue;
 
 		key = hid_special(u);
-		if (key && alt) {
+		if (key == KEY_DELETE && ctrl && alt) {
+			key = KEY_CAD;
+		} else if (key && alt) {
 			/* The arrows carry the Alt flag too, so the desktop
 			 * can claim Alt-Left from a USB keyboard exactly as
 			 * it does from a PS/2 one. */

@@ -215,6 +215,16 @@ static void join_args(char *out, size_t cap, int argc, char **argv, int from)
 	out[n] = '\0';
 }
 
+/* Two different problems with two different answers. */
+static void no_room(const char *cmd, const char *name)
+{
+	if (fs_full() && !fs_find(name))
+		kprintf("%s: %s: there are already %d files, which is as many "
+			"as Orvix keeps; rm one first\n", cmd, name, fs_count());
+	else
+		kprintf("%s: %s: out of memory\n", cmd, name);
+}
+
 static void cmd_write(int argc, char **argv)
 {
 	char text[CMD_MAX + 2];
@@ -229,7 +239,7 @@ static void cmd_write(int argc, char **argv)
 	text[n++] = '\n';
 	text[n] = '\0';
 	if (fs_write(argv[1], text, (u32)n) < 0)
-		kprintf("write: %s: out of space\n", argv[1]);
+		no_room("write", argv[1]);
 	else
 		kprintf("wrote %d bytes to %s\n", n, argv[1]);
 }
@@ -248,7 +258,7 @@ static void cmd_append(int argc, char **argv)
 	text[n++] = '\n';
 	text[n] = '\0';
 	if (fs_append(argv[1], text, (u32)n) < 0)
-		kprintf("append: %s: out of space\n", argv[1]);
+		no_room("append", argv[1]);
 }
 
 static void cmd_rm(int argc, char **argv)
@@ -350,17 +360,26 @@ static void cmd_history(int argc, char **argv)
 
 static void cmd_reboot(int argc, char **argv)
 {
-	(void)argc; (void)argv;
+	if (argc >= 2 && strcmp(argv[1], "now") == 0) {
+		vol_flush();
+		cpu_reboot();
+	}
 	kprintf("Rebooting...\n");
-	sleep_ms(300);
-	cpu_reboot();
+	sys_restart();
+	kprintf("Not yet: a window has unsaved changes and is asking about\n"
+		"them. 'reboot now' restarts anyway and discards them.\n");
 }
 
 static void cmd_halt(int argc, char **argv)
 {
-	(void)argc; (void)argv;
-	kprintf("\nIt is now safe to turn off your computer.\n");
-	cpu_halt();
+	if (argc >= 2 && strcmp(argv[1], "now") == 0) {
+		vol_flush();
+		kprintf("\nIt is now safe to turn off your computer.\n");
+		cpu_halt();
+	}
+	sys_shutdown();
+	kprintf("Not yet: a window has unsaved changes and is asking about\n"
+		"them. 'halt now' stops anyway and discards them.\n");
 }
 
 static void cmd_crash(int argc, char **argv)
@@ -519,12 +538,12 @@ static void cmd_about(int argc, char **argv)
 	kprintf("Orvix is a hobby operating system: no Linux, no BSD, no\n");
 	kprintf("libc. Everything from the 512-byte boot sector up to this\n");
 	kprintf("prompt is purpose-built.\n\n");
-	kprintf("  bootloader   two-stage BIOS, INT 13h LBA with CHS fallback\n");
+	kprintf("  bootloader   two-stage BIOS, and its own UEFI loader\n");
 	kprintf("  cpu mode     32-bit protected mode, flat segmentation\n");
 	kprintf("  interrupts   own IDT, 8259 PIC remapped to 0x20-0x2f\n");
-	kprintf("  drivers      VGA text, PS/2 keyboard, PIT, CMOS RTC, UART\n");
+	kprintf("  drivers      PS/2, xHCI and EHCI USB, ATA, PIT, RTC, UART\n");
 	kprintf("  memory       E820 parsing, 4 KiB frame bitmap, kmalloc\n");
-	kprintf("  storage      ramfs (volatile)\n");
+	kprintf("  storage      ATA PIO, and a filesystem of its own\n");
 }
 
 static void cmd_usb(int argc, char **argv)
@@ -742,12 +761,12 @@ static void cmd_format(int argc, char **argv)
 		return;
 	}
 	if (argc < 2 || strcmp(argv[1], "confirm") != 0) {
-		kprintf("This erases every saved file on %s.\n",
+		kprintf("This erases %s and writes the files now in memory back.\n",
 			vol_mounted() ? vol_label() : ata_model());
 		kprintf("Run 'format confirm' if that is what you want.\n");
 		return;
 	}
-	if (vol_format("ORVIX") < 0) {
+	if (vol_format("Orvix") < 0 || vol_sync() < 0) {
 		kprintf("format: failed\n");
 		return;
 	}
@@ -801,11 +820,13 @@ static void cmd_fb(int argc, char **argv)
 		kprintf("  text console, 80x25: no linear framebuffer\n");
 		return;
 	}
-	kprintf("  mode       %dx%d, %u bpp\n", fb_width(), fb_height(),
-		g_boot ? g_boot->fb_bpp : 32);
+	kprintf("  mode       %dx%d, %u bpp\n", fb_phys_width(),
+		fb_phys_height(), g_boot ? g_boot->fb_bpp : 32);
+	kprintf("  scale      %d%%, laid out as %dx%d\n", fb_scale(),
+		fb_width(), fb_height());
 	if (g_boot) {
 		kprintf("  memory     %u KiB at 0x%x, %u bytes per line\n",
-			g_boot->fb_pitch * (u32)fb_height() / 1024,
+			g_boot->fb_pitch * (u32)fb_phys_height() / 1024,
 			g_boot->fb_addr, g_boot->fb_pitch);
 		kprintf("  channels   r at %u, g at %u, b at %u\n",
 			g_boot->fb_rpos, g_boot->fb_gpos, g_boot->fb_bpos);
@@ -826,7 +847,7 @@ static void cmd_fb(int argc, char **argv)
 		kprintf("  average    %u pixels, %u%% of the screen\n",
 			(u32)(fb_flush_pixels() / fb_flush_count()),
 			(u32)(fb_flush_pixels() / fb_flush_count() * 100
-			      / ((u32)fb_width() * (u32)fb_height())));
+			      / ((u32)fb_phys_width() * (u32)fb_phys_height())));
 
 	kprintf("  Both loaders take the largest mode the display\n");
 	kprintf("  offers, bounded by how much memory there is to\n");
@@ -859,7 +880,7 @@ static void cmd_bench(int argc, char **argv)
 		kprintf("  no framebuffer to measure\n");
 		return;
 	}
-	bytes = (u32)fb_width() * (u32)fb_height() * 4;
+	bytes = (u32)fb_phys_width() * (u32)fb_phys_height() * 4;
 
 	t0 = timer_ms();
 	for (i = 0; i < reps; i++)
@@ -872,7 +893,7 @@ static void cmd_bench(int argc, char **argv)
 	clear_us = (timer_ms() - t0) * 1000 / (u32)reps;
 
 	kprintf("  surface    %dx%d, %u KiB per frame\n",
-		fb_width(), fb_height(), bytes / 1024);
+		fb_phys_width(), fb_phys_height(), bytes / 1024);
 	kprintf("  blit       %u.%02u ms per frame", blit_us / 1000,
 		blit_us % 1000 / 10);
 	if (blit_us)
@@ -1005,9 +1026,6 @@ static void cmd_set(int argc, char **argv)
 		cfg_reset_all();
 		gui_invalidate();
 		kprintf("all settings reset\n");
-		if (cfg_write_file() >= 0)
-			kprintf("wrote settings.conf to %s\n",
-				vol_mounted() ? vol_label() : "the ramfs");
 		return;
 	}
 
@@ -1067,9 +1085,8 @@ static void cmd_set(int argc, char **argv)
 	gui_invalidate();
 	kprintf("  %s = %s\n", cfg_key(id),
 		cfg_value_text(id, vbuf, sizeof(vbuf)));
-	if (cfg_write_file() >= 0)
-		kprintf("wrote settings.conf to %s\n",
-			vol_mounted() ? vol_label() : "the ramfs");
+	if (id == S_SCALE && v && v * 50 + 50 != fb_scale())
+		kprintf("  this screen only has room for %d%%\n", fb_scale());
 }
 
 /* ------------------------------------------------------------------ *
@@ -1201,8 +1218,8 @@ static const struct cmd cmds[] = {
 	{ "doom",    "run Doom; `doom info` just reports",    cmd_doom    },
 	{ "echo",    "print the arguments",                   cmd_echo    },
 	{ "fb",      "the framebuffer and where it came from", cmd_fb     },
-	{ "format",  "erase the volume (asks first)",         cmd_format  },
-	{ "halt",    "stop the CPU",                          cmd_halt    },
+	{ "format",  "lay the volume down afresh",            cmd_format  },
+	{ "halt",    "save, then stop the machine",           cmd_halt    },
 	{ "help",    "list these commands",                   cmd_help    },
 	{ "hexdump", "dump memory at an address",             cmd_hexdump },
 	{ "history", "show the command history",              cmd_history },
@@ -1213,7 +1230,7 @@ static const struct cmd cmds[] = {
 	{ "meminfo", "raw BIOS E820 memory map",              cmd_meminfo },
 	{ "pkg",     "package manager: list/install/remove",  cmd_pkg     },
 	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },
-	{ "reboot",  "restart the machine",                   cmd_reboot  },
+	{ "reboot",  "save, then restart the machine",        cmd_reboot  },
 	{ "rm",      "delete a file",                         cmd_rm      },
 	{ "sector",  "hex dump one disk sector",              cmd_sector  },
 	{ "set",     "configure look and behaviour",          cmd_set     },

@@ -2,8 +2,8 @@
 build/
 
 # The Doom engine is doomgeneric, downloaded from
-# https://github.com/ozkl/doomgeneric and not ours to carry. tools/
-# has no fetch script for it yet; the port's own files -- orvix_libc.c,
+# https://github.com/ozkl/doomgeneric and not ours to carry;
+# tools/fetch-doom.sh gets it. The port's own files -- orvix_libc.c,
 # doomgeneric_orvix.c, orvix_setjmp.S and include/ -- ARE ours and are
 # tracked.
 doom/engine/
@@ -15,6 +15,7 @@ doom/*.WAD
 doom/*.wad
 
 # Editor and OS litter
+__pycache__/
 *.o
 *.d
 *~

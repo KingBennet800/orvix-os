@@ -5,12 +5,22 @@
  * The back buffer is always xRGB8888 regardless of the mode the BIOS gave
  * us; fb_flush() repacks on the way out, and takes a memcpy fast path when
  * the hardware layout already matches.
+ *
+ * Callers never see the display's own pixels. They draw in layout
+ * pixels, and everything in this file converts at the door: at 100% the
+ * two are the same, at 200% each layout pixel is a two by two block. The
+ * conversion happens before rasterising rather than after, so curves,
+ * lines and text come out at the display's full sharpness instead of
+ * being a small picture blown up. P() is that conversion, and the rule
+ * is that a rectangle covers from P(x) up to P(x + w): two rectangles
+ * that touch in the layout touch on the glass, at any scale.
  */
 #include "include/orvix.h"
 
 static u32 *back;
 static u8  *lfb;
-static int  width, height;
+static int  width, height;	/* physical */
+static int  sc2 = 2;		/* scale in halves: 2, 3 or 4 */
 static u32  pitch;		/* hardware bytes per scanline */
 static int  bpp;
 static int  rpos, gpos, bpos, rsz, gsz, bsz;
@@ -41,9 +51,51 @@ static struct rect clip;
  * fb_clip_set() is intersected with them. */
 static struct rect bounds;
 
-int fb_ready(void)  { return ready; }
-int fb_width(void)  { return width; }
-int fb_height(void) { return height; }
+int fb_ready(void)       { return ready; }
+int fb_width(void)       { return (width * 2 + sc2 - 1) / sc2; }
+int fb_height(void)      { return (height * 2 + sc2 - 1) / sc2; }
+int fb_phys_width(void)  { return width; }
+int fb_phys_height(void) { return height; }
+int fb_scale(void)       { return sc2 * 50; }
+
+/* Layout to physical, rounding down -- for negatives too, which is why
+ * it is a shift and not a division. */
+static inline int P(int v) { return (v * sc2) >> 1; }
+
+/* A size measured from x: whatever keeps the far edge on the grid. */
+static inline int PS(int x, int w) { return P(x + w) - P(x); }
+
+/* The thickness of a rule. At 150% a one-pixel line converted by its
+ * edges is one pixel wide or two depending on where it falls, and a
+ * table ruled like that looks broken. Lines are all the same. */
+static inline int PT(int t) { int p = t * sc2 / 2; return p < 1 ? 1 : p; }
+
+/* The shell needs this much room before the rail and Settings stop
+ * fitting, so a scale that would leave less is not offered. */
+#define MIN_LAYOUT_W 1024
+#define MIN_LAYOUT_H 720
+
+int fb_set_scale(int percent)
+{
+	int want = percent / 50;
+
+	/* Nothing here knows how big the glass is, only how many pixels
+	 * are on it. From 1440 lines up, 15-pixel text is too small on
+	 * most things that have that many. */
+	if (percent <= 0)
+		want = height >= 1440 ? 3 : 2;
+	if (want > 4)
+		want = 4;
+	while (want > 2 && (width * 2 / want < MIN_LAYOUT_W ||
+			    height * 2 / want < MIN_LAYOUT_H))
+		want--;
+	if (want < 2)
+		want = 2;
+	if (want == sc2)
+		return 0;
+	sc2 = want;
+	return 1;
+}
 
 static void rect_clamp(struct rect *r, int x, int y, int w, int h)
 {
@@ -56,9 +108,10 @@ static void rect_clamp(struct rect *r, int x, int y, int w, int h)
 	r->x = x; r->y = y; r->w = w; r->h = h;
 }
 
+/* bounds and clip are physical; what sets them is not. */
 void fb_bounds_set(int x, int y, int w, int h)
 {
-	rect_clamp(&bounds, x, y, w, h);
+	rect_clamp(&bounds, P(x), P(y), PS(x, w), PS(y, h));
 	clip = bounds;
 }
 
@@ -70,7 +123,10 @@ void fb_bounds_reset(void)
 
 void fb_clip_set(int x, int y, int w, int h)
 {
-	int x2 = x + w, y2 = y + h;
+	int x2 = P(x + w), y2 = P(y + h);
+
+	x = P(x);
+	y = P(y);
 
 	/* Intersect with the frame's bounds. */
 	if (x < bounds.x) x = bounds.x;
@@ -81,47 +137,11 @@ void fb_clip_set(int x, int y, int w, int h)
 }
 
 void fb_clip_reset(void) { clip = bounds; }
-void fb_clip_get(struct rect *r) { *r = clip; }
 
 /* ------------------------------------------------------------------ *
  * Primitives
  * ------------------------------------------------------------------ */
-void fb_pixel(int x, int y, u32 c)
-{
-	if (!ready)
-		return;
-	if (x < clip.x || y < clip.y || x >= clip.x + clip.w ||
-	    y >= clip.y + clip.h)
-		return;
-	back[(u32)y * width + x] = c;
-}
-
-/* Drop a ready-made 32-bit image on the screen.
- *
- * Doom hands over a whole 640x400 frame in exactly the layout the back
- * buffer uses, so the inner loop is a row copy rather than anything
- * cleverer. `stride` is the source's pitch in pixels, which lets a
- * clipped blit start part-way into a row. */
-void fb_blit32(int x, int y, int w, int h, const u32 *src, int stride)
-{
-	int sx = 0, sy = 0, yy;
-
-	if (!ready || !src)
-		return;
-	if (x < clip.x)          { sx = clip.x - x; w -= sx; x = clip.x; }
-	if (y < clip.y)          { sy = clip.y - y; h -= sy; y = clip.y; }
-	if (x + w > clip.x + clip.w) w = clip.x + clip.w - x;
-	if (y + h > clip.y + clip.h) h = clip.y + clip.h - y;
-	if (w <= 0 || h <= 0)
-		return;
-
-	for (yy = 0; yy < h; yy++)
-		memcpy(back + (u32)(y + yy) * width + x,
-		       src + (u32)(sy + yy) * stride + sx,
-		       (size_t)w * 4);
-}
-
-void fb_fill(int x, int y, int w, int h, u32 c)
+static void fill_phys(int x, int y, int w, int h, u32 c)
 {
 	int yy, xx;
 
@@ -142,6 +162,74 @@ void fb_fill(int x, int y, int w, int h, u32 c)
 	}
 }
 
+/* One layout pixel, whole, so that art drawn a pixel at a time has no
+ * gaps in it. */
+void fb_pixel(int x, int y, u32 c)
+{
+	fill_phys(P(x), P(y), PS(x, 1), PS(y, 1), c);
+}
+
+/* Something one pixel thick is a rule rather than an area. */
+void fb_fill(int x, int y, int w, int h, u32 c)
+{
+	fill_phys(P(x), P(y), w == 1 ? PT(1) : PS(x, w),
+		  h == 1 ? PT(1) : PS(y, h), c);
+}
+
+/* Doom hands over a whole 640x400 frame in exactly the layout the back
+ * buffer uses. It is magnified by whole physical pixels only: there is
+ * no filtering here, and a fractional scale would drop or double whole
+ * rows and look considerably worse than a smaller picture. */
+void fb_blit_fit(int x, int y, int w, int h, const u32 *src, int sw, int sh,
+		 u32 border)
+{
+	int px = P(x), py = P(y), pw = PS(x, w), ph = PS(y, h);
+	int k, ox, oy, x0, x1, y0, y1, xx, yy;
+
+	if (!ready || !src || sw <= 0 || sh <= 0)
+		return;
+	k = pw / sw < ph / sh ? pw / sw : ph / sh;
+	if (k < 1)
+		k = 1;
+	ox = px + (pw - sw * k) / 2;
+	oy = py + (ph - sh * k) / 2;
+
+	/* The letterbox, so a resized window does not keep the previous
+	 * frame's edges around the picture. */
+	if (sw * k < pw || sh * k < ph)
+		fill_phys(px, py, pw, ph, border);
+
+	x0 = ox > clip.x ? ox : clip.x;
+	y0 = oy > clip.y ? oy : clip.y;
+	x1 = ox + sw * k < clip.x + clip.w ? ox + sw * k : clip.x + clip.w;
+	y1 = oy + sh * k < clip.y + clip.h ? oy + sh * k : clip.y + clip.h;
+	if (x1 <= x0)
+		return;
+
+	for (yy = y0; yy < y1; yy++) {
+		u32 *dst = back + (u32)yy * width;
+		const u32 *row = src + (u32)((yy - oy) / k) * sw;
+
+		if (k == 1) {
+			memcpy(dst + x0, row + (x0 - ox), (size_t)(x1 - x0) * 4);
+		} else if (yy > y0 && (yy - oy) % k) {
+			/* The same source row as the line above. */
+			memcpy(dst + x0, dst + x0 - width,
+			       (size_t)(x1 - x0) * 4);
+		} else {
+			int sx = (x0 - ox) / k, left = k - (x0 - ox) % k;
+
+			for (xx = x0; xx < x1; xx++) {
+				dst[xx] = row[sx];
+				if (--left == 0) {
+					sx++;
+					left = k;
+				}
+			}
+		}
+	}
+}
+
 void fb_hline(int x, int y, int w, u32 c) { fb_fill(x, y, w, 1, c); }
 void fb_vline(int x, int y, int h, u32 c) { fb_fill(x, y, 1, h, c); }
 
@@ -153,28 +241,6 @@ void fb_frame(int x, int y, int w, int h, u32 c)
 	fb_hline(x, y + h - 1, w, c);
 	fb_vline(x, y, h, c);
 	fb_vline(x + w - 1, y, h, c);
-}
-
-/* The classic 50% checkerboard, used for the desktop and for dimmed UI. */
-void fb_dither(int x, int y, int w, int h, u32 a, u32 b)
-{
-	int yy, xx;
-
-	if (!ready)
-		return;
-	if (x < clip.x)          { w -= clip.x - x; x = clip.x; }
-	if (y < clip.y)          { h -= clip.y - y; y = clip.y; }
-	if (x + w > clip.x + clip.w) w = clip.x + clip.w - x;
-	if (y + h > clip.y + clip.h) h = clip.y + clip.h - y;
-	if (w <= 0 || h <= 0)
-		return;
-
-	for (yy = y; yy < y + h; yy++) {
-		u32 *row = back + (u32)yy * width;
-
-		for (xx = x; xx < x + w; xx++)
-			row[xx] = ((xx ^ yy) & 1) ? b : a;
-	}
 }
 
 /* bg < 0 leaves the background untouched. */
@@ -219,108 +285,56 @@ int fb_text_w(const char *s, int bold)
 	return (int)strlen(s) * (GLYPH_W + (bold ? 1 : 0));
 }
 
+/* Bit by bit rather than counting up to the answer: fb_line() takes one
+ * per pixel, in units of 1/256, and at 200% the answers are four figures. */
 static int isqrt(int v)
 {
-	int r = 0;
+	u32 n = (u32)v, r = 0, b = 1u << 30;
 
-	while ((r + 1) * (r + 1) <= v)
-		r++;
-	return r;
-}
-
-/* Rounded rectangle, the shape classic Mac buttons and dialogs use.
- * Pass outline < 0 for a fill with no border. */
-void fb_round_rect(int x, int y, int w, int h, int r, u32 fill, long outline)
-{
-	int row;
-
-	if (w <= 0 || h <= 0)
-		return;
-	if (r * 2 > w) r = w / 2;
-	if (r * 2 > h) r = h / 2;
-
-	for (row = 0; row < h; row++) {
-		int dy = 0, inset = 0;
-
-		if (row < r)
-			dy = r - 1 - row;
-		else if (row >= h - r)
-			dy = row - (h - r);
-		if (dy)
-			inset = r - isqrt(r * r - dy * dy);
-		fb_fill(x + inset, y + row, w - inset * 2, 1,
-			outline >= 0 ? (u32)outline : fill);
-	}
-	if (outline < 0)
-		return;
-
-	/* paint the interior one pixel in, leaving a hairline border */
-	for (row = 1; row < h - 1; row++) {
-		int dy = 0, inset = 0;
-		int rr = r - 1;
-
-		if (rr < 0) rr = 0;
-		if (row - 1 < rr)
-			dy = rr - 1 - (row - 1);
-		else if (row - 1 >= (h - 2) - rr)
-			dy = (row - 1) - ((h - 2) - rr);
-		if (dy && rr)
-			inset = rr - isqrt(rr * rr - dy * dy);
-		fb_fill(x + 1 + inset, y + row, w - 2 - inset * 2, 1, fill);
-	}
-}
-
-/* 1-bit image with a 1-bit mask, both packed MSB-first per row. */
-void fb_mask(int x, int y, int w, int h, const u8 *bits,
-	     const u8 *mask, u32 fg, u32 bg)
-{
-	int row, col;
-	int stride = (w + 7) / 8;
-
-	for (row = 0; row < h; row++) {
-		for (col = 0; col < w; col++) {
-			int byte = row * stride + col / 8;
-			int bit  = 0x80 >> (col & 7);
-
-			if (mask && !(mask[byte] & bit))
-				continue;
-			fb_pixel(x + col, y + row,
-				 (bits[byte] & bit) ? fg : bg);
+	while (b > n)
+		b >>= 2;
+	while (b) {
+		if (n >= r + b) {
+			n -= r + b;
+			r = (r >> 1) + b;
+		} else {
+			r >>= 1;
 		}
+		b >>= 2;
 	}
+	return (int)r;
 }
 
 /* Raw rectangle copy in and out of the back buffer, used to stash the
  * pixels under the mouse pointer. Ignores the clip rectangle. */
 void fb_save_rect(int x, int y, int w, int h, u32 *buf)
 {
-	int row, col;
+	int row, col, pw = PS(x, w), ph = PS(y, h);
 
 	if (!ready)
 		return;
-	for (row = 0; row < h; row++) {
-		for (col = 0; col < w; col++) {
-			int px = x + col, py = y + row;
+	for (row = 0; row < ph; row++) {
+		for (col = 0; col < pw; col++) {
+			int px = P(x) + col, py = P(y) + row;
 
-			buf[row * w + col] =
-				(px >= 0 && py >= 0 && px < width && py < height)
-				? back[(u32)py * width + px] : 0;
+			*buf++ = (px >= 0 && py >= 0 && px < width && py < height)
+				 ? back[(u32)py * width + px] : 0;
 		}
 	}
 }
 
 void fb_restore_rect(int x, int y, int w, int h, const u32 *buf)
 {
-	int row, col;
+	int row, col, pw = PS(x, w), ph = PS(y, h);
 
 	if (!ready)
 		return;
-	for (row = 0; row < h; row++) {
-		for (col = 0; col < w; col++) {
-			int px = x + col, py = y + row;
+	for (row = 0; row < ph; row++) {
+		for (col = 0; col < pw; col++, buf++) {
+			int px = P(x) + col, py = P(y) + row;
 
 			if (px >= 0 && py >= 0 && px < width && py < height)
-				back[(u32)py * width + px] = buf[row * w + col];
+				back[(u32)py * width + px] = *buf;
 		}
 	}
 }
@@ -331,6 +345,7 @@ void fb_scroll(int dy, u32 fill)
 {
 	u32 y, x;
 
+	dy = P(dy);
 	if (!ready || dy <= 0)
 		return;
 	if (dy >= height) {
@@ -356,7 +371,7 @@ static inline u32 pack(u32 c)
 	return (r << rpos) | (g << gpos) | (b << bpos);
 }
 
-void fb_flush_rect(int x, int y, int w, int h)
+static void flush_phys(int x, int y, int w, int h)
 {
 	int yy, xx;
 
@@ -397,6 +412,11 @@ void fb_flush_rect(int x, int y, int w, int h)
 	}
 }
 
+void fb_flush_rect(int x, int y, int w, int h)
+{
+	flush_phys(P(x), P(y), PS(x, w), PS(y, h));
+}
+
 int fb_wc(void)           { return wc_enabled; }
 u32 fb_flush_count(void)  { return flush_count; }
 u64 fb_flush_pixels(void) { return flush_pixels; }
@@ -412,23 +432,7 @@ void fb_flush(void)
 		memcpy(lfb, back, (u32)width * (u32)height * 4);
 	}
 	else
-		fb_flush_rect(0, 0, width, height);
-}
-
-/* Snapshot and restore the whole surface. The desktop renders its
- * wallpaper once with the normal primitives, keeps a copy, and blits it
- * back at the start of every recompose -- far cheaper than regenerating
- * a gradient with radial highlights 60 times a second. */
-void fb_capture_full(u32 *dst)
-{
-	if (ready)
-		memcpy(dst, back, (u32)width * (u32)height * 4);
-}
-
-void fb_blit_full(const u32 *src)
-{
-	if (ready)
-		memcpy(back, src, (u32)width * (u32)height * 4);
+		flush_phys(0, 0, width, height);
 }
 
 /* ------------------------------------------------------------------ *
@@ -469,8 +473,9 @@ int fb_init(struct boot_info *bi)
 		return 0;
 
 	ready = 1;
+	fb_set_scale(0);
 	fb_bounds_reset();
-	fb_fill(0, 0, width, height, rgb(0, 0, 0));
+	fill_phys(0, 0, width, height, rgb(0, 0, 0));
 	fb_flush();
 	return 1;
 }
@@ -483,7 +488,7 @@ int fb_init(struct boot_info *bi)
  * chrome is built out of: translucent panels, soft shadows and
  * anti-aliased edges are all just coverage values fed through here.
  * ================================================================== */
-void fb_blend(int x, int y, u32 color, u8 alpha)
+static void blend(int x, int y, u32 color, u8 alpha)
 {
 	u32 *p, dst;
 	u32 sr, sg, sb, dr, dg, db, ia;
@@ -512,17 +517,23 @@ void fb_blend(int x, int y, u32 color, u8 alpha)
 	*p = (dr << 16) | (dg << 8) | db;
 }
 
-void fb_fill_alpha(int x, int y, int w, int h, u32 color, u8 alpha)
+static void fill_alpha_phys(int x, int y, int w, int h, u32 color, u8 alpha)
 {
 	int yy, xx;
 
 	if (alpha == 255) {
-		fb_fill(x, y, w, h, color);
+		fill_phys(x, y, w, h, color);
 		return;
 	}
 	for (yy = y; yy < y + h; yy++)
 		for (xx = x; xx < x + w; xx++)
-			fb_blend(xx, yy, color, alpha);
+			blend(xx, yy, color, alpha);
+}
+
+void fb_fill_alpha(int x, int y, int w, int h, u32 color, u8 alpha)
+{
+	fill_alpha_phys(P(x), P(y), w == 1 ? PT(1) : PS(x, w),
+			h == 1 ? PT(1) : PS(y, h), color, alpha);
 }
 
 static u32 lerp_rgb(u32 a, u32 b, int num, int den)
@@ -539,10 +550,11 @@ static u32 lerp_rgb(u32 a, u32 b, int num, int den)
 
 void fb_gradient_v(int x, int y, int w, int h, u32 top, u32 bottom)
 {
-	int row;
+	int row, px = P(x), py = P(y), pw = PS(x, w), ph = PS(y, h);
 
-	for (row = 0; row < h; row++)
-		fb_fill(x, y + row, w, 1, lerp_rgb(top, bottom, row, h - 1));
+	for (row = 0; row < ph; row++)
+		fill_phys(px, py + row, pw, 1,
+			  lerp_rgb(top, bottom, row, ph - 1));
 }
 
 /* Coverage of a rounded rectangle at one pixel, 0..255.
@@ -573,39 +585,59 @@ static int rr_cover(int px, int py, int x, int y, int w, int h, int r)
 	return edge * 255 / (((r + 1) * (r + 1)) - ((r - 1) * (r - 1)));
 }
 
-void fb_round_rect_aa(int x, int y, int w, int h, int r, u32 color, u8 alpha)
+/* The part of a shape worth visiting: a window is a few million pixels
+ * and a keystroke damages a few thousand of them. */
+static void visible(int x, int y, int w, int h,
+		    int *x0, int *y0, int *x1, int *y1)
 {
-	int yy, xx;
+	*x0 = x > clip.x ? x : clip.x;
+	*y0 = y > clip.y ? y : clip.y;
+	*x1 = x + w < clip.x + clip.w ? x + w : clip.x + clip.w;
+	*y1 = y + h < clip.y + clip.h ? y + h : clip.y + clip.h;
+}
+
+static void round_rect_phys(int x, int y, int w, int h, int r, u32 color,
+			    u8 alpha)
+{
+	int yy, xx, x0, y0, x1, y1;
 
 	if (w <= 0 || h <= 0)
 		return;
 	if (r * 2 > w) r = w / 2;
 	if (r * 2 > h) r = h / 2;
 	if (r < 1) {
-		fb_fill_alpha(x, y, w, h, color, alpha);
+		fill_alpha_phys(x, y, w, h, color, alpha);
 		return;
 	}
 
-	for (yy = y; yy < y + h; yy++) {
-		for (xx = x; xx < x + w; xx++) {
+	visible(x, y, w, h, &x0, &y0, &x1, &y1);
+	for (yy = y0; yy < y1; yy++) {
+		for (xx = x0; xx < x1; xx++) {
 			int c = rr_cover(xx, yy, x, y, w, h, r);
 
 			if (c)
-				fb_blend(xx, yy, color,
-					 (u8)(c * alpha / 255));
+				blend(xx, yy, color, (u8)(c * alpha / 255));
 		}
 	}
 }
 
-void fb_round_frame_aa(int x, int y, int w, int h, int r, u32 color,
-		       u8 alpha, int t)
+void fb_round_rect_aa(int x, int y, int w, int h, int r, u32 color, u8 alpha)
 {
-	int yy, xx;
+	round_rect_phys(P(x), P(y), PS(x, w), PS(y, h), P(r), color, alpha);
+}
 
-	if (w <= 0 || h <= 0 || t <= 0)
+void fb_round_frame_aa(int lx, int ly, int lw, int lh, int lr, u32 color,
+		       u8 alpha, int lt)
+{
+	int x = P(lx), y = P(ly), w = PS(lx, lw), h = PS(ly, lh);
+	int r = P(lr), t = PT(lt);
+	int yy, xx, x0, y0, x1, y1;
+
+	if (lw <= 0 || lh <= 0 || lt <= 0)
 		return;
-	for (yy = y; yy < y + h; yy++) {
-		for (xx = x; xx < x + w; xx++) {
+	visible(x, y, w, h, &x0, &y0, &x1, &y1);
+	for (yy = y0; yy < y1; yy++) {
+		for (xx = x0; xx < x1; xx++) {
 			int outer = rr_cover(xx, yy, x, y, w, h, r);
 			int inner = rr_cover(xx, yy, x + t, y + t,
 					     w - t * 2, h - t * 2,
@@ -613,9 +645,61 @@ void fb_round_frame_aa(int x, int y, int w, int h, int r, u32 color,
 			int c = outer - inner;
 
 			if (c > 0)
-				fb_blend(xx, yy, color, (u8)(c * alpha / 255));
+				blend(xx, yy, color, (u8)(c * alpha / 255));
 		}
 	}
+}
+
+/* ------------------------------------------------------------------ *
+ * Bottom corners
+ *
+ * A window's body is a rounded shape, but the application then fills
+ * footers and sidebars right into its corners and squares them off. So
+ * the pixels behind the two bottom corners are kept before the window is
+ * drawn and blended back afterwards, by however much of each the rounded
+ * shape does not cover.
+ * ------------------------------------------------------------------ */
+#define CORNER_MAX (14 * 2)		/* largest radius, largest scale */
+
+static u32 corner_px[2][CORNER_MAX][CORNER_MAX];
+
+static void corners(int lx, int ly, int lw, int lh, int lr, int restore)
+{
+	int x = P(lx), y = P(ly), w = PS(lx, lw), h = PS(ly, lh), r = P(lr);
+	int side, row, col;
+
+	if (r > CORNER_MAX)
+		r = CORNER_MAX;
+	if (!ready || w < r * 2 || h < r * 2)
+		return;
+	for (side = 0; side < 2; side++) {
+		for (row = 0; row < r; row++) {
+			for (col = 0; col < r; col++) {
+				int px = side ? x + w - r + col : x + col;
+				int py = y + h - r + row;
+				u32 *keep = &corner_px[side][row][col];
+
+				if (px < 0 || py < 0 || px >= width ||
+				    py >= height)
+					continue;
+				if (!restore)
+					*keep = back[(u32)py * width + px];
+				else
+					blend(px, py, *keep, (u8)(255 -
+					      rr_cover(px, py, x, y, w, h, r)));
+			}
+		}
+	}
+}
+
+void fb_corners_save(int x, int y, int w, int h, int r)
+{
+	corners(x, y, w, h, r, 0);
+}
+
+void fb_corners_restore(int x, int y, int w, int h, int r)
+{
+	corners(x, y, w, h, r, 1);
 }
 
 /* A soft drop shadow, approximated by stacking translucent rounded rects
@@ -630,52 +714,79 @@ void fb_shadow(int x, int y, int w, int h, int r, int spread, int dy)
 				 r + i, 0x000000, (u8)(10 + (spread - i)));
 }
 
-/* Anti-aliased thick line. Coverage comes from the distance to the
- * segment, so diagonals and clock hands come out smooth rather than
- * stair-stepped. Distances are kept in 1/256 pixel units. */
-void fb_line(int x0, int y0, int x1, int y1, int thick, u32 color, u8 alpha)
+/* Anti-aliased thick line, with round ends. Coverage comes from the
+ * distance to the segment, so diagonals and clock hands come out smooth
+ * rather than stair-stepped.
+ *
+ * Everything is in 1/256 of a physical pixel, endpoints and thickness
+ * included: a layout coordinate means the middle of that layout pixel,
+ * which at 150% is not the middle of any physical one, and rounding it to
+ * one is what makes a thin line look like a string of beads. */
+static int hypot256(int x, int y)
 {
+	/* Only ever asked about points near the line, so this fits. */
+	return isqrt(x * x + y * y);
+}
+
+void fb_line(int lx0, int ly0, int lx1, int ly1, int lthick, u32 color,
+	     u8 alpha)
+{
+	int x0 = (2 * lx0 + 1) * sc2 * 64 - 128;
+	int y0 = (2 * ly0 + 1) * sc2 * 64 - 128;
+	int x1 = (2 * lx1 + 1) * sc2 * 64 - 128;
+	int y1 = (2 * ly1 + 1) * sc2 * 64 - 128;
+	int half = (lthick < 1 ? 1 : lthick) * sc2 * 64;
+	int reach = half + 256;			/* past this, no coverage */
 	int dx = x1 - x0, dy = y1 - y0;
-	int len2 = dx * dx + dy * dy;
-	int pad = thick + 2;
-	int minx = (x0 < x1 ? x0 : x1) - pad;
-	int maxx = (x0 > x1 ? x0 : x1) + pad;
-	int miny = (y0 < y1 ? y0 : y1) - pad;
-	int maxy = (y0 > y1 ? y0 : y1) + pad;
-	int half = thick * 128;			/* half width, 1/256 px */
-	int px, py;
+	int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+	int len, ux = 0, uy = 0;		/* direction, in 1/2048 */
+	int px, py, vx0, vy0, vx1, vy1;
+	int minx = ((x0 < x1 ? x0 : x1) - reach) >> 8;
+	int miny = ((y0 < y1 ? y0 : y1) - reach) >> 8;
+	int maxx = ((x0 > x1 ? x0 : x1) + reach) >> 8;
+	int maxy = ((y0 > y1 ? y0 : y1) + reach) >> 8;
 
-	if (thick < 1)
-		thick = 1;
+	/* The squares of a long line do not fit at full precision, and a
+	 * long line does not need it. */
+	if (adx < 32768 && ady < 32768)
+		len = hypot256(dx, dy);
+	else
+		len = hypot256(dx / 16, dy / 16) * 16;
+	if (len) {
+		ux = len < 65536 ? dx * 2048 / len : dx / 16 * 2048 / (len / 16);
+		uy = len < 65536 ? dy * 2048 / len : dy / 16 * 2048 / (len / 16);
+	}
 
-	for (py = miny; py <= maxy; py++) {
-		for (px = minx; px <= maxx; px++) {
-			int t, cx, cy, ex, ey, d2, dist, cov;
+	visible(minx, miny, maxx - minx + 1, maxy - miny + 1,
+		&vx0, &vy0, &vx1, &vy1);
+	for (py = vy0; py < vy1; py++) {
+		for (px = vx0; px < vx1; px++) {
+			int rx = px * 256 - x0, ry = py * 256 - y0;
+			int perp = (rx * uy - ry * ux) / 2048;
+			int along, cov;
 
-			if (len2) {
-				t = ((px - x0) * dx + (py - y0) * dy) * 256 /
-				    len2;
-				if (t < 0) t = 0;
-				if (t > 256) t = 256;
-			} else {
-				t = 0;
-			}
-			cx = x0 + dx * t / 256;
-			cy = y0 + dy * t / 256;
-			ex = px - cx;
-			ey = py - cy;
-			d2 = ex * ex + ey * ey;
-			if (d2 > (pad + 1) * (pad + 1))
+			if (perp < 0)
+				perp = -perp;
+			if (len && perp > reach)
 				continue;
+			along = (rx * ux + ry * uy) / 2048;
+			if (along < -reach || along > len + reach)
+				continue;
+			if (!len || along < 0) {
+				if (rx > reach * 2 || rx < -reach * 2 ||
+				    ry > reach * 2 || ry < -reach * 2)
+					continue;
+				perp = hypot256(rx, ry);
+			} else if (along > len) {
+				perp = hypot256(px * 256 - x1, py * 256 - y1);
+			}
 
-			dist = isqrt(d2 * 65536);	/* 1/256 px */
-			cov = half + 128 - dist;
+			cov = half + 128 - perp;
 			if (cov <= 0)
 				continue;
 			if (cov > 256)
 				cov = 256;
-			fb_blend(px, py, color,
-				 (u8)(cov * alpha / 256));
+			blend(px, py, color, (u8)(cov * alpha / 256));
 		}
 	}
 }
@@ -688,8 +799,13 @@ void fb_circle(int cx, int cy, int r, u32 color, u8 alpha)
 /* ================================================================== *
  * Anti-aliased text
  * ================================================================== */
-int fb_font_line(int f)   { return fonts[f].line; }
-int fb_font_ascent(int f) { return fonts[f].ascent; }
+/* Everything that measures uses the 100% metrics, whatever the scale, so
+ * a line of text takes the same share of a window at any of them. Only
+ * fb_text_fa() ever looks at the larger atlases, for the ink. */
+#define LAYOUT fonts[0]
+
+int fb_font_line(int f)   { return LAYOUT[f].line; }
+int fb_font_ascent(int f) { return LAYOUT[f].ascent; }
 
 static const struct glyph *glyph_of(const struct font *fn, char c)
 {
@@ -702,12 +818,12 @@ static const struct glyph *glyph_of(const struct font *fn, char c)
 
 int fb_char_wf(char c, int f)
 {
-	return glyph_of(&fonts[f], c)->advance;
+	return glyph_of(&LAYOUT[f], c)->advance;
 }
 
 int fb_text_wf(const char *s, int f)
 {
-	const struct font *fn = &fonts[f];
+	const struct font *fn = &LAYOUT[f];
 	int w = 0;
 
 	for (; *s; s++)
@@ -717,11 +833,31 @@ int fb_text_wf(const char *s, int f)
 
 void fb_text_fa(int x, int y, const char *s, int f, u32 color, u8 alpha)
 {
-	const struct font *fn = &fonts[f];
+	const struct font *fn = &fonts[sc2 - 2][f];
+	int py = P(y), x0 = P(x), pen = 0;
+	int want = 0, have = 0;
+	const char *c;
+
+	if (py >= clip.y + clip.h || P(y + LAYOUT[f].line + 4) <= clip.y)
+		return;
+
+	/* The line has to be as wide as the layout thinks it is, but the
+	 * 100% advances are whole pixels and carrying their rounding up to
+	 * a larger size closes up the word spaces. So letters are spaced
+	 * by the larger atlas's own advances, and the few pixels of
+	 * difference are spread along the line. */
+	for (c = s; *c; c++) {
+		want += glyph_of(&LAYOUT[f], *c)->advance;
+		have += glyph_of(fn, *c)->advance;
+	}
+	want = want * sc2 / 2;
+	if (!have)
+		return;
 
 	for (; *s; s++) {
 		const struct glyph *g = glyph_of(fn, *s);
 		const u8 *src = fn->bits + g->off;
+		int px = x0 + pen * want / have + g->left;
 		int row, col;
 
 		for (row = 0; row < g->h; row++) {
@@ -729,12 +865,11 @@ void fb_text_fa(int x, int y, const char *s, int f, u32 color, u8 alpha)
 				u8 cov = src[row * g->w + col];
 
 				if (cov)
-					fb_blend(x + g->left + col,
-						 y + g->top + row, color,
-						 (u8)(cov * alpha / 255));
+					blend(px + col, py + g->top + row,
+					      color, (u8)(cov * alpha / 255));
 			}
 		}
-		x += g->advance;
+		pen += g->advance;
 	}
 }
 

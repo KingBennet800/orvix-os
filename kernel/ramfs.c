@@ -107,6 +107,11 @@ int fs_delete(const char *name)
 	return 0;
 }
 
+int fs_full(void)
+{
+	return fs_count() >= FS_MAX_FILES;
+}
+
 int fs_count(void)
 {
 	int i, n = 0;

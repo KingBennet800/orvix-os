@@ -238,7 +238,10 @@ void kmain(u32 magic, u32 info)
 			static char vl[96];
 
 			if (rc < 0) {
-				note("no Orvix volume: files are kept in RAM");
+				snprintf(vl, sizeof(vl), "no Orvix volume "
+					 "(%s): files are kept in RAM",
+					 vol_status());
+				note(vl);
 			} else if (rc == 1) {
 				/* Nothing of ours was on the disk, so a
 				 * fresh volume was laid down. Write the
@@ -431,7 +434,7 @@ void kmain(u32 magic, u32 info)
 		mem_total_kb(), mem_free_kb());
 	if (graphical)
 		kprintf("  display    %dx%d, %u bpp, framebuffer at %p\n",
-			fb_width(), fb_height(), g_boot->fb_bpp,
+			fb_phys_width(), fb_phys_height(), g_boot->fb_bpp,
 			(void *)g_boot->fb_addr);
 	else
 		kprintf("  display    VGA text 80x25 (no VESA mode)\n");

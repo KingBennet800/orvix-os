@@ -9,29 +9,35 @@
  * On-disk layout, all offsets relative to OV_BASE:
  *
  *   sector  0            superblock
- *   sectors 1..16        allocation table, one u16 per block
- *   sectors 17..24       directory, 64 entries of 64 bytes
+ *   sectors 1..16        allocation table A, one u16 per block
+ *   sectors 17..24       directory A, 64 entries of 64 bytes
  *   sectors 32..         data, in 4 KiB blocks
+ *   after the data       allocation table B, then directory B
  *
  * The allocation table doubles as the free map: 0 is free, 0xffff ends a
  * chain, anything else is the next block of the file. One table rather
  * than a bitmap plus an extent list means there is a single structure to
  * keep consistent, which matters a lot more than packing density here.
  *
- * Writes rebuild the whole table and directory from the in-memory files
- * and then lay the data out again from block 0. At this scale that costs
- * a few hundred kilobytes of I/O and removes every incremental
- * allocation path -- and with them every way for the two copies to
- * drift apart.
+ * A save never touches anything the last save wrote. The files go into
+ * blocks the current table marks free, the new table and directory go
+ * into whichever of A and B is not in use, and then one write -- the
+ * superblock, a single sector, which a disk either completes or does
+ * not -- says which copy is current. Lose power at any point before
+ * that and the machine comes back to the previous save, whole; lose it
+ * after and it comes back to the new one.
+ *
+ * That is version 2. Version 1 had only A, overwrote the data in place
+ * and called itself safe because the table was written last; it was not,
+ * since the old table then described blocks that already held somebody
+ * else's bytes. A version 1 volume mounts as it is and becomes version 2
+ * the first time it is saved.
  */
 #include "include/orvix.h"
 
 #define OV_MAGIC    0x5856524f		/* "ORVX" */
-#define OV_VERSION  1
+#define OV_VERSION  2
 
-/* 2 MiB in. The kernel image starts at LBA 32 and is well under a
- * megabyte; the Makefile refuses to build an image whose kernel would
- * reach this far, so the two can never collide. */
 /* Where the volume starts on the disk. Must match VOL_LBA in the
  * Makefile, which is what the partition table is built from: with the
  * two disagreeing, the volume writes itself straight over the EFI
@@ -45,6 +51,7 @@
 #define OV_FAT_SECS 16
 #define OV_DIR_SECS 8
 #define OV_DATA_LBA 32			/* sectors into the volume */
+#define OV_META_SECS (OV_FAT_SECS + OV_DIR_SECS)
 
 #define OV_DIR_ENTRIES ((OV_DIR_SECS * 512) / 64)
 #define OV_EOC      0xffff
@@ -57,7 +64,7 @@ struct ov_super {
 	u32 mounts;
 	u32 writes;			/* times the volume was synced */
 	u32 stamp;			/* packed date of the last sync */
-	u32 reserved;
+	u32 slot;			/* which table is current: 0 A, 1 B */
 	char label[32];
 } __attribute__((packed));
 
@@ -74,8 +81,9 @@ struct ov_dirent {
 
 static int   mounted;
 static u32   nblocks;
-static u16  *fat;			/* nblocks entries */
-static struct ov_dirent *dir;		/* OV_DIR_ENTRIES */
+static u32   slot;			/* the copy on disk that is current */
+static u16  *fat, *nfat;		/* what is on disk; what is being built */
+static struct ov_dirent *dir, *ndir;	/* OV_DIR_ENTRIES each */
 static u8   *blockbuf;
 static char  label[32];
 static u32   used_blocks;
@@ -117,9 +125,9 @@ static u32 volume_blocks(void)
 {
 	u32 avail, n;
 
-	if (ata_sectors() <= OV_BASE + OV_DATA_LBA)
+	if (ata_sectors() <= OV_BASE + OV_DATA_LBA + OV_META_SECS)
 		return 0;
-	avail = ata_sectors() - OV_BASE - OV_DATA_LBA;
+	avail = ata_sectors() - OV_BASE - OV_DATA_LBA - OV_META_SECS;
 	n = avail / OV_BSECS;
 	if (n > OV_MAXBLK)
 		n = OV_MAXBLK;
@@ -131,24 +139,43 @@ static u32 block_lba(u32 b)
 	return OV_BASE + OV_DATA_LBA + b * OV_BSECS;
 }
 
+/* A is where version 1 kept its only copy; B follows the last block. */
+static u32 meta_lba(u32 which)
+{
+	return which ? block_lba(nblocks) : OV_BASE + 1;
+}
+
 /* ------------------------------------------------------------------ *
  * Metadata I/O
  * ------------------------------------------------------------------ */
-static int read_meta(struct ov_super *sb)
+static int read_super(struct ov_super *sb)
 {
 	if (ata_read(OV_BASE, 1, secbuf) < 0)
 		return -1;
 	memcpy(sb, secbuf, sizeof(*sb));
-	if (ata_read(OV_BASE + 1, OV_FAT_SECS, fat) < 0)
-		return -1;
-	if (ata_read(OV_BASE + 1 + OV_FAT_SECS, OV_DIR_SECS, dir) < 0)
-		return -1;
 	return 0;
 }
 
-static int write_meta(void)
+static int read_meta(u32 which)
+{
+	if (ata_read(meta_lba(which), OV_FAT_SECS, fat) < 0)
+		return -1;
+	return ata_read(meta_lba(which) + OV_FAT_SECS, OV_DIR_SECS, dir);
+}
+
+/* Write nfat and ndir to the copy that is not in use, then make it the
+ * current one. Until the superblock lands nothing has changed. */
+static int commit_meta(void)
 {
 	struct ov_super sb;
+	u32 to = slot ^ 1;
+	u16 *f;
+	struct ov_dirent *d;
+
+	if (ata_write(meta_lba(to), OV_FAT_SECS, nfat) < 0)
+		return -1;
+	if (ata_write(meta_lba(to) + OV_FAT_SECS, OV_DIR_SECS, ndir) < 0)
+		return -1;
 
 	memset(&sb, 0, sizeof(sb));
 	sb.magic      = OV_MAGIC;
@@ -158,19 +185,16 @@ static int write_meta(void)
 	sb.mounts     = n_mounts;
 	sb.writes     = n_syncs;
 	sb.stamp      = last_stamp;
+	sb.slot       = to;
 	strncpy(sb.label, label, sizeof(sb.label) - 1);
-
-	/* Data first, then the table, then the superblock last: a power
-	 * loss part-way leaves the old, consistent metadata in place
-	 * rather than a table pointing into half-written blocks. */
-	if (ata_write(OV_BASE + 1, OV_FAT_SECS, fat) < 0)
-		return -1;
-	if (ata_write(OV_BASE + 1 + OV_FAT_SECS, OV_DIR_SECS, dir) < 0)
-		return -1;
 	memset(secbuf, 0, sizeof(secbuf));
 	memcpy(secbuf, &sb, sizeof(sb));
 	if (ata_write(OV_BASE, 1, secbuf) < 0)
 		return -1;
+
+	f = fat; fat = nfat; nfat = f;
+	d = dir; dir = ndir; ndir = d;
+	slot = to;
 	return 0;
 }
 
@@ -179,9 +203,11 @@ static int alloc_meta(void)
 	if (fat)
 		return 0;
 	fat      = kmalloc(OV_FAT_SECS * 512);
+	nfat     = kmalloc(OV_FAT_SECS * 512);
 	dir      = kmalloc(OV_DIR_SECS * 512);
+	ndir     = kmalloc(OV_DIR_SECS * 512);
 	blockbuf = kmalloc(OV_BSIZE);
-	if (!fat || !dir || !blockbuf)
+	if (!fat || !nfat || !dir || !ndir || !blockbuf)
 		return -1;
 	return 0;
 }
@@ -202,8 +228,8 @@ static void recount(void)
  * The driver talks to the IDE ports, and on a real machine those lead to
  * whatever disk is bolted inside it -- which is not necessarily the one
  * the BIOS booted from. Boot Orvix off a USB stick on a laptop and the
- * first ATA disk is the laptop's own; laying a filesystem 2 MiB into
- * that would land squarely on somebody's EFI partition.
+ * first ATA disk is the laptop's own; laying a filesystem into the
+ * middle of that would land squarely on somebody's EFI partition.
  *
  * So nothing is written to a disk unless sector 0 is an Orvix boot
  * sector: the signature the linker pins at offset 430, plus the usual
@@ -244,17 +270,19 @@ int vol_format(const char *name)
 	if (!nblocks)
 		return -1;
 
-	memset(fat, 0, OV_FAT_SECS * 512);
-	memset(dir, 0, OV_DIR_SECS * 512);
+	memset(nfat, 0, OV_FAT_SECS * 512);
+	memset(ndir, 0, OV_DIR_SECS * 512);
+	memset(label, 0, sizeof(label));
 	strncpy(label, name && name[0] ? name : "Orvix", sizeof(label) - 1);
 	n_syncs = 0;
 	last_stamp = pack_now();
 	used_blocks = 0;
 
-	if (write_meta() < 0) {
+	if (commit_meta() < 0) {
 		last_error = 1;
 		return -1;
 	}
+	last_error = 0;
 	mounted = 1;
 	fs_dirty = 0;
 	return 0;
@@ -279,12 +307,28 @@ int vol_mount(void)
 		return -1;
 	}
 
-	if (read_meta(&sb) < 0) {
+	if (read_super(&sb) < 0) {
 		last_error = 1;
 		return -1;
 	}
 
-	if (sb.magic != OV_MAGIC || sb.version != OV_VERSION ||
+	/* A volume from a newer build. Its files are fine and this kernel
+	 * cannot read them, so leave it alone rather than format it. */
+	if (sb.magic == OV_MAGIC && sb.version > OV_VERSION) {
+		last_error = 4;
+		return -1;
+	}
+
+	/* Ours, but without room after it for the second table. No image
+	 * Orvix has built is like that; formatting it is still not the
+	 * answer. */
+	if (sb.magic == OV_MAGIC && sb.version &&
+	    sb.blocks > volume_blocks() && sb.blocks <= OV_MAXBLK) {
+		last_error = 5;
+		return -1;
+	}
+
+	if (sb.magic != OV_MAGIC || !sb.version ||
 	    sb.block_size != OV_BSIZE || !sb.blocks ||
 	    sb.blocks > OV_MAXBLK) {
 		/* Nothing of ours here: a brand new image, or a stick that
@@ -296,6 +340,11 @@ int vol_mount(void)
 	}
 
 	nblocks    = sb.blocks;
+	slot       = sb.version >= 2 ? (sb.slot & 1) : 0;
+	if (read_meta(slot) < 0) {
+		last_error = 1;
+		return -1;
+	}
 	n_syncs    = sb.writes;
 	n_mounts   = sb.mounts + 1;
 	last_stamp = sb.stamp;
@@ -360,38 +409,47 @@ int vol_load(void)
  * ------------------------------------------------------------------ */
 int vol_sync(void)
 {
-	u32 next = 0;
-	int i, slot = 0;
+	u32 next = 0, need = 0, avail = 0;
+	int i, n = 0;
 
 	if (!mounted)
 		return -1;
 
-	memset(fat, 0, OV_FAT_SECS * 512);
-	memset(dir, 0, OV_DIR_SECS * 512);
+	/* Everything has to fit beside the save that is already there.
+	 * Find out first: a file that does not fit must fail the whole
+	 * save, not quietly drop out of it. */
+	for (i = 0; i < fs_count(); i++)
+		need += (fs_at(i)->size + OV_BSIZE - 1) / OV_BSIZE;
+	for (i = 0; i < (int)nblocks; i++)
+		avail += !fat[i];
+	if (need > avail || fs_count() > OV_DIR_ENTRIES) {
+		last_error = 2;			/* volume full */
+		return -1;
+	}
+
+	memset(nfat, 0, OV_FAT_SECS * 512);
+	memset(ndir, 0, OV_DIR_SECS * 512);
 
 	for (i = 0; i < fs_count(); i++) {
 		struct fs_file *f = fs_at(i);
-		struct ov_dirent *e;
-		u32 left, need;
-		u16 first, prev = OV_EOC;
-		char *p;
+		struct ov_dirent *e = &ndir[n++];
+		u32 left = f->size;
+		u16 prev = OV_EOC;
+		char *p = f->data;
 
-		if (!f || slot >= OV_DIR_ENTRIES)
-			continue;
-
-		need = (f->size + OV_BSIZE - 1) / OV_BSIZE;
-		if (next + need > nblocks) {
-			last_error = 2;		/* volume full */
-			continue;
-		}
-
-		first = f->size ? (u16)next : OV_EOC;
-		left  = f->size;
-		p     = f->data;
+		strncpy(e->name, f->name, FS_NAME_MAX - 1);
+		e->size  = f->size;
+		e->start = OV_EOC;
+		e->flags = OVF_USED;
+		e->stamp = pack_now();
 
 		while (left) {
 			u32 take = left > OV_BSIZE ? OV_BSIZE : left;
-			u16 b = (u16)next++;
+			u16 b;
+
+			while (fat[next])	/* the last save owns these */
+				next++;
+			b = (u16)next++;
 
 			memset(blockbuf, 0, OV_BSIZE);
 			memcpy(blockbuf, p, take);
@@ -399,32 +457,37 @@ int vol_sync(void)
 				last_error = 1;
 				return -1;
 			}
-			fat[b] = OV_EOC;
+			nfat[b] = OV_EOC;
 			if (prev != OV_EOC)
-				fat[prev] = b;
+				nfat[prev] = b;
+			else
+				e->start = b;
 			prev  = b;
 			p    += take;
 			left -= take;
 		}
-
-		e = &dir[slot++];
-		memset(e, 0, sizeof(*e));
-		strncpy(e->name, f->name, FS_NAME_MAX - 1);
-		e->size  = f->size;
-		e->start = first;
-		e->flags = OVF_USED;
-		e->stamp = pack_now();
 	}
 
 	n_syncs++;
 	last_stamp = pack_now();
-	if (write_meta() < 0) {
+	if (commit_meta() < 0) {
 		last_error = 1;
 		return -1;
 	}
 	recount();
+	last_error = 0;
 	fs_dirty = 0;
-	return slot;
+	return n;
+}
+
+/* Before the machine goes down: whatever has not been written yet, now,
+ * without waiting for the lull. Returns 0 if there is nothing left to
+ * lose, which includes there being no volume to lose it from. */
+int vol_flush(void)
+{
+	if (!mounted || !fs_dirty)
+		return 0;
+	return vol_sync() < 0 ? -1 : 0;
 }
 
 /* ------------------------------------------------------------------ *
@@ -465,6 +528,10 @@ const char *vol_status(void)
 		return "no disk";
 	if (last_error == 3)
 		return "not an Orvix disk";
+	if (last_error == 4)
+		return "made by a newer Orvix";
+	if (last_error == 5)
+		return "larger than this disk";
 	if (!mounted)
 		return "not mounted";
 	if (last_error == 2)
@@ -481,5 +548,8 @@ int vol_tick(void)
 		return 0;
 	if (timer_ms() - dirty_at < OV_SETTLE_MS)
 		return 0;
-	return vol_sync() >= 0;
+	if (vol_sync() >= 0)
+		return 1;
+	dirty_at = timer_ms();		/* still dirty: try again later */
+	return 0;
 }

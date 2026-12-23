@@ -247,7 +247,7 @@ static void cal_draw(struct window *w)
 
 		if (d == c->sel) {
 			fb_round_rect_aa(cx + 2, cy + 2, cw - 4, chh - 4,
-					 WIN_RADIUS / 2, C_ACCENT, 255);
+					 WIN_RADIUS / 2, C_FILL, 255);
 			ink = C_WHITE;
 		} else if (today) {
 			fb_round_frame_aa(cx + 2, cy + 2, cw - 4, chh - 4,
@@ -321,6 +321,12 @@ static void cal_click(struct window *w, int mx, int my, int down, int dbl)
 	if (!down)
 		return;
 
+	/* Going somewhere else finishes the note, as it does in Sheet. */
+	if (c->editing && my < w->h - CAL_FOOT) {
+		c->editing = 0;
+		cal_commit(c);
+	}
+
 	if (ui_hit(mx, my, w->w - 158, 14, 34, 28)) { cal_shift(c, -1); goto out; }
 	if (ui_hit(mx, my, w->w - 120, 14, 34, 28)) { cal_shift(c, 1);  goto out; }
 	if (ui_hit(mx, my, w->w - 78, 14, 66, 28))  { cal_today(c);     goto out; }
@@ -346,6 +352,18 @@ static void cal_click(struct window *w, int mx, int my, int down, int dbl)
 	}
 out:
 	gui_invalidate();
+}
+
+/* Keep a note that was being typed when the window closed. */
+static int cal_can_close(struct window *w)
+{
+	struct calendar *c = w->data;
+
+	if (c->editing) {
+		c->editing = 0;
+		cal_commit(c);
+	}
+	return 1;
 }
 
 static void cal_key(struct window *w, int key)
@@ -423,6 +441,7 @@ void app_calendar(void)
 
 	w->data  = c;
 	w->draw  = cal_draw;
+	w->can_close = cal_can_close;
 	w->click = cal_click;
 	w->key   = cal_key;
 	w->min_w = 420;
@@ -816,7 +835,7 @@ static void sh_draw(struct window *w)
 		buf[1] = '\0';
 		fb_text_f(x + cw / 2 - 4, w->y + SH_BAR + 3, buf,
 			  c == s->cc ? FONT_UI_BOLD : FONT_UI,
-			  c == s->cc ? C_ACCENT : C_TEXT_2);
+			  c == s->cc ? C_ACCENT_T : C_TEXT_2);
 		fb_vline(x, w->y + SH_BAR, SH_HDRH, C_SEP);
 	}
 
@@ -828,7 +847,7 @@ static void sh_draw(struct window *w)
 		fb_fill(w->x, y, SH_ROWW, rh, C_FIELD);
 		fb_text_f(w->x + SH_ROWW - 8 - fb_text_wf(buf, FONT_UI), y + 3,
 			  buf, row == s->cr ? FONT_UI_BOLD : FONT_UI,
-			  row == s->cr ? C_ACCENT : C_TEXT_2);
+			  row == s->cr ? C_ACCENT_T : C_TEXT_2);
 		ui_hairline(w->x, y, w->w);
 	}
 
@@ -908,6 +927,13 @@ static void sh_commit(struct window *w, struct sheet *s)
 	s->edit[0] = '\0';
 	sh_save(s);
 	(void)w;
+}
+
+/* A cell half typed is still something typed. */
+static int sh_can_close(struct window *w)
+{
+	sh_commit(w, w->data);
+	return 1;
 }
 
 static void sh_click(struct window *w, int mx, int my, int down, int dbl)
@@ -1041,6 +1067,7 @@ void app_sheet(void)
 
 	w->data  = s;
 	w->draw  = sh_draw;
+	w->can_close = sh_can_close;
 	w->click = sh_click;
 	w->key   = sh_key;
 	w->wheel = sh_wheel;

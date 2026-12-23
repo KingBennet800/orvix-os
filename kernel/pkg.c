@@ -22,8 +22,8 @@ static const char doc_welcome[] =
 	"Orvix Package Manager\n"
 	"\n"
 	"The repository lives inside the kernel image, because Orvix has no\n"
-	"network and nothing to write to. Installing copies a package's files\n"
-	"into the ramfs and switches on any application it provides.\n"
+	"network. Installing copies a package's files onto the volume and\n"
+	"switches on any application it provides.\n"
 	"\n"
 	"  pkg list              every package, installed ones marked\n"
 	"  pkg info <name>       version, size, dependencies, file list\n"
@@ -102,22 +102,24 @@ static const char doc_volume[] =
 	"The Orvix Volume\n"
 	"\n"
 	"Files are kept on a filesystem written to the boot disk itself,\n"
-	"starting 2 MiB in so it can never reach the kernel image.\n"
+	"34 MiB in, past the kernel and the EFI partition.\n"
 	"\n"
 	"  sector  0       superblock: magic, size, label, sync count\n"
 	"  sectors 1-16    allocation table, one 16-bit entry per block\n"
 	"  sectors 17-24   directory, 64 entries of 64 bytes\n"
 	"  sectors 32+     data, in 4 KiB blocks\n"
+	"  after the data  a second table and directory\n"
 	"\n"
 	"The allocation table is also the free map: 0 means the block is\n"
 	"free, 0xffff ends a file, anything else is the next block. One\n"
 	"structure instead of a bitmap plus extents means there is only one\n"
 	"thing to keep consistent.\n"
 	"\n"
-	"A sync rebuilds the table and directory from memory and lays the\n"
-	"data out again from block 0. Data goes down first and the\n"
-	"superblock last, so losing power midway leaves the previous,\n"
-	"consistent volume rather than a table pointing at rubble.\n"
+	"A save never writes over the one before it. Files go into free\n"
+	"blocks, the table and directory into whichever copy is not in\n"
+	"use, and last of all the superblock is changed to point at it.\n"
+	"Lose power at any moment and the disk still holds one whole\n"
+	"save, the old one or the new one.\n"
 	"\n"
 	"Writes are batched: the volume waits about a second after the last\n"
 	"change before touching the disk. Run 'sync' to force it, 'df' to\n"
@@ -180,7 +182,7 @@ static struct pkg repo[] = {
 	  APP_NONE, 0 },
 
 	{ "notepad", "1.1.0",
-	  "A text editor that writes back to the ramfs",
+	  "A text editor for the files on the volume",
 	  "apps", { "orvix-base", NULL },
 	  { { NULL, NULL } },
 	  APP_NOTEPAD, 0 },

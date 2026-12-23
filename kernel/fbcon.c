@@ -28,10 +28,11 @@ u8 fbcon_get_color(void) { return attr; }
 
 void fbcon_clear(void)
 {
-	fb_clip_reset();
-	fb_fill(0, 0, fb_width(), fb_height(), bg);
-	fb_flush();
-	row = col = 0;
+	/* Measured again every time, because the display scale may have
+	 * changed since the last. A panic comes through here, so it also
+	 * takes the frame's limits off: the fault may have been half way
+	 * through repainting one small corner of the desktop. */
+	fbcon_init();
 }
 
 void fbcon_init(void)
@@ -39,7 +40,7 @@ void fbcon_init(void)
 	cols = fb_width() / GLYPH_W;
 	rows = fb_height() / GLYPH_H;
 	row = col = 0;
-	fb_clip_reset();
+	fb_bounds_reset();
 	fb_fill(0, 0, fb_width(), fb_height(), bg);
 	fb_flush();
 }

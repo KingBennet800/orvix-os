@@ -5,9 +5,9 @@
  * draw time rather than caching them, so changing a setting takes
  * effect on the very next frame with no reload and no restart.
  *
- * Settings live in RAM. Orvix has nothing writable to persist them to,
- * so a reboot restores the defaults; `set save` writes them into the
- * ramfs so at least you can read back what you chose.
+ * Every change is written to settings.conf as it is made, and that file
+ * is read back at boot. There is no save button because there is nothing
+ * for one to do.
  */
 #include "gui.h"
 
@@ -31,6 +31,7 @@ static const char *const ch_side[]    = { "Left", "Right" };
 static const char *const ch_width[]   = { "Small", "Medium", "Large" };
 static const char *const ch_dbl[]     = { "Maximise", "Minimise" };
 static const char *const ch_open[]    = { "Cascade", "Centred" };
+static const char *const ch_scale[]   = { "Auto", "100%", "150%", "200%" };
 
 #define BOOL(k, l, h, c, d) \
 	{ k, l, h, c, ST_BOOL, d, 0, 1, NULL, 0, d }
@@ -48,6 +49,9 @@ static struct setting tbl[S_COUNT] = {
 	[S_ACCENT] = ENUMV("look.accent", "Accent",
 			   "Selection, focus rule and primary buttons",
 			   SC_LOOK, 0, ch_accent),
+	[S_SCALE] = ENUMV("look.scale", "Display scale",
+			  "Size of text and controls",
+			  SC_LOOK, 0, ch_scale),
 	[S_RADIUS] = INTV("look.radius", "Corner radius",
 			  "Rounding on panels and controls",
 			  SC_LOOK, 6, 0, 14),
@@ -118,45 +122,59 @@ u32 theme[TH_COUNT];
 
 struct palette {
 	u32 win, head, head_off, sep, field, chip;
-	u32 text, text2, text3;
+	u32 text, text2, text3, off;
 	u32 rail, track;
 	u32 dwin, dhead, dhead_off, dsep, dtext, dtext2;
 };
 
 static const struct palette palettes[4] = {
+	/* The three text weights are chosen against the four surfaces they
+	 * land on -- window, header, inactive header and field -- so that
+	 * even the lightest is 4.5:1 or better on all of them, which is
+	 * the WCAG AA line for text this size. */
+
 	/* Paper: warm off-white panels on near-black */
 	{ 0xf7f5f0, 0xece9e2, 0xf2f0ea, 0xdcd8cf, 0xfffdf8, 0xe6e2d9,
-	  0x16161a, 0x5c5c66, 0x9a9aa4,
+	  0x16161a, 0x4a4a54, 0x68686f, 0x9a9aa4,
 	  0x151518, 0x0c0c0f,
-	  0x121216, 0x1c1c22, 0x18181d, 0x2e2e38, 0xe8e4dc, 0x8a8a95 },
+	  0x121216, 0x1c1c22, 0x18181d, 0x2e2e38, 0xe8e4dc, 0x9a9aa5 },
 
 	/* Ink: dark panels throughout */
 	{ 0x1b1b20, 0x24242b, 0x1f1f25, 0x33333d, 0x15151a, 0x2c2c35,
-	  0xe9e9f0, 0xa0a0ad, 0x6a6a76,
+	  0xe9e9f0, 0xb4b4c0, 0x9090a0, 0x6a6a76,
 	  0x0e0e12, 0x08080a,
-	  0x121216, 0x1c1c22, 0x18181d, 0x2e2e38, 0xe8e4dc, 0x8a8a95 },
+	  0x121216, 0x1c1c22, 0x18181d, 0x2e2e38, 0xe8e4dc, 0x9a9aa5 },
 
 	/* Slate: cool grey, cooler paper */
 	{ 0xeef1f5, 0xdfe4ea, 0xe7ebf0, 0xc9d0da, 0xffffff, 0xdde3ea,
-	  0x1a1f27, 0x56606e, 0x929bab,
+	  0x1a1f27, 0x444d5a, 0x5c6675, 0x929bab,
 	  0x1a1f27, 0x0f1218,
-	  0x151a21, 0x1f2630, 0x1a2029, 0x323b48, 0xe6ebf2, 0x8b95a4 },
+	  0x151a21, 0x1f2630, 0x1a2029, 0x323b48, 0xe6ebf2, 0x9ba4b4 },
 
 	/* Mono: maximum contrast, no mid tones */
 	{ 0xffffff, 0xf0f0f0, 0xf6f6f6, 0x000000, 0xffffff, 0xe4e4e4,
-	  0x000000, 0x333333, 0x666666,
+	  0x000000, 0x333333, 0x5a5a5a, 0x8c8c8c,
 	  0x000000, 0x1a1a1a,
 	  0x000000, 0x111111, 0x0a0a0a, 0x444444, 0xffffff, 0xbbbbbb },
 };
 
-static const u32 accents[6][2] = {
-	{ 0xe4572e, 0xc2431f },		/* vermilion */
-	{ 0x4a5dd8, 0x3747b4 },		/* indigo    */
-	{ 0x3f8f55, 0x2f7042 },		/* moss      */
-	{ 0xd9930f, 0xb4780a },		/* amber     */
-	{ 0x8b4bb8, 0x713a98 },		/* plum      */
-	{ 0x1f8c8c, 0x156e6e },		/* teal      */
+/* Each accent five ways: the colour itself, a fill that white text is
+ * legible on, that fill pressed, and the accent as text on a light
+ * window and on a dark one. */
+static const u32 accents[6][5] = {
+	{ 0xe4572e, 0xc64c28, 0xa94022, 0xad4223, 0xef5b30 },	/* vermilion */
+	{ 0x4a5dd8, 0x4a5dd8, 0x3f4fb8, 0x4759cf, 0x6882ff },	/* indigo    */
+	{ 0x3f8f55, 0x39824d, 0x316f42, 0x327143, 0x459d5e },	/* moss      */
+	{ 0xd9930f, 0x9e6b0b, 0x875b09, 0x875b09, 0xd9930f },	/* amber     */
+	{ 0x8b4bb8, 0x8b4bb8, 0x76409c, 0x8548b1, 0xb964f5 },	/* plum      */
+	{ 0x1f8c8c, 0x1d8181, 0x186d6d, 0x197070, 0x229b9b },	/* teal      */
 };
+#define THEME_INK 1			/* the one with dark windows */
+
+u32 cfg_accent(int i)
+{
+	return accents[i][0];
+}
 
 static void theme_apply(void)
 {
@@ -172,6 +190,7 @@ static void theme_apply(void)
 	theme[TH_TEXT]      = p->text;
 	theme[TH_TEXT2]     = p->text2;
 	theme[TH_TEXT3]     = p->text3;
+	theme[TH_OFF]       = p->off;
 	theme[TH_RAIL]      = p->rail;
 	theme[TH_TRACK]     = p->track;
 	/* The desktop is a gradient now, and a palette only names one
@@ -194,7 +213,9 @@ static void theme_apply(void)
 	theme[TH_DTEXT]     = p->dtext;
 	theme[TH_DTEXT2]    = p->dtext2;
 	theme[TH_ACCENT]    = accents[a][0];
-	theme[TH_ACCENT_D]  = accents[a][1];
+	theme[TH_FILL]      = accents[a][1];
+	theme[TH_FILL_D]    = accents[a][2];
+	theme[TH_ACCENT_T]  = accents[a][tbl[S_THEME].value == THEME_INK ? 4 : 3];
 	theme[TH_OK]        = 0x2f8f6f;
 	theme[TH_WARN]      = 0xd99a2b;
 }
@@ -229,6 +250,17 @@ const char *cfg_cat_name(int c)
 	return (c >= 0 && c < SC_COUNT) ? names[c] : "?";
 }
 
+/* Most settings are read at draw time and need nothing but a repaint.
+ * These are the ones something was derived from. */
+static void apply(int id)
+{
+	if (id == S_THEME || id == S_ACCENT)
+		theme_apply();
+	if (id == S_SCALE)
+		gui_apply_scale();
+	gui_invalidate();
+}
+
 void cfg_set(int id, int v)
 {
 	if (id < 0 || id >= S_COUNT)
@@ -239,9 +271,8 @@ void cfg_set(int id, int v)
 		return;
 	tbl[id].value = (s16)v;
 
-	if (id == S_THEME || id == S_ACCENT)
-		theme_apply();
-	gui_invalidate();
+	apply(id);
+	cfg_write_file();
 }
 
 /* Step a value: enums and bools wrap, integers saturate. */
@@ -290,13 +321,13 @@ void cfg_reset_all(void)
 
 	for (i = 0; i < S_COUNT; i++)
 		tbl[i].value = tbl[i].def;
-	theme_apply();
-	gui_invalidate();
+	apply(S_THEME);
+	apply(S_SCALE);
+	cfg_write_file();
 }
 
-/* Write the current configuration into the ramfs. It cannot survive a
- * reboot -- there is nothing writable to survive onto -- but it makes
- * the whole set readable with `cat`. */
+/* Write the current configuration to settings.conf. The volume takes it
+ * from there, a moment later, along with anything else that changed. */
 int cfg_write_file(void)
 {
 	char out[1600];
@@ -433,4 +464,5 @@ void settings_init(void)
 	 * their defaults rather than at zero. */
 	if (cfg_read_file())
 		theme_apply();
+	gui_apply_scale();
 }
