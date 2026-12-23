@@ -48,7 +48,9 @@ anything](#building-without-losing-anything).
 | Graphics | Linear framebuffer from VESA or UEFI GOP, up to 2560×1600, double-buffered |
 | Input | PS/2 keyboard and mouse (IRQ12, IntelliMouse wheel), and USB |
 | Desktop | Window manager with resizing and snapping, anti-aliased text, themes, display scaling to 200% |
-| Packages | Local package manager with versions and dependency resolution |
+| Network | Intel e1000 family Ethernet, ARP, IPv4, DHCP, DNS, TCP, TLS 1.3, HTTP |
+| Browser | Text, links, tables and forms, over HTTPS |
+| Packages | `.opk` files that can carry programs, versions, dependency resolution |
 | Storage | ATA PIO disk driver and its own on-disk filesystem; files, settings and packages survive a reboot |
 | Sound | PC speaker, PIT channel 2 |
 | Userland | A shell with history, cursor editing and tab completion |
@@ -148,11 +150,12 @@ instead of being enlarged. There is a separate font atlas for each scale.
 
 ## The package manager
 
-Orvix has no network, so "local" is literal: the repository is a read-only
-catalogue compiled into the kernel image. Installing copies a package's
-payload onto the volume and switches on any application it provides, which
-appears on the rail immediately. The application's code was in the kernel
-all along; a package cannot bring a new program with it.
+Packages come from two places: a catalogue compiled into the kernel, and
+`.opk` files, which you download in the browser, open in Files or name in the
+shell. Installing copies a package's payload onto the volume and puts any
+application it provides on the rail immediately. An `.opk` can bring a
+program that Orvix has never seen; see [Making a
+package](#making-a-package).
 
 What makes it a package manager rather than a file copier is the
 bookkeeping — versions, recursive dependency resolution before install, and
@@ -169,6 +172,8 @@ pkg installed         just what is installed
 pkg info <name>       version, size, dependencies, files, provided app
 pkg search <text>     match names and summaries, case-insensitively
 pkg install <name>    pulls in dependencies first
+pkg install <file.opk or address> [yes]
+                      from the volume or the web; `yes` allows a program
 pkg remove <name>     refused if something still depends on it
 ```
 
@@ -180,6 +185,25 @@ applications you installed are still on the rail next time. A volume that
 has never been used starts with base, docs, storage notes, the clock and
 the calendar.
 
+### Making a package
+
+A package is a folder with a `package.txt` in it. `sdk/examples/hello` is the
+smallest one with a program, and `sdk/examples/life` is a whole application.
+
+```bash
+make packages                                   # both examples
+python3 tools/mkpkg.py sdk/examples/hello -o hello.opk
+python3 tools/mkpkg.py --show hello.opk         # what is in it
+```
+
+A program is C, built against `sdk/orvix.h`, and is given a window, drawing,
+files on the volume and a timer.
+
+**Only install programs you trust.** A program runs inside the kernel with
+full control of the machine, and Orvix asks before installing one. The
+checksum in a package shows that it arrived whole. It is not a signature and
+says nothing about who made it.
+
 ### Mouse
 
 The mouse hangs off the 8042's auxiliary port on IRQ12. Orvix performs the
@@ -187,6 +211,30 @@ IntelliMouse sample-rate knock (200, 100, 80) at startup; if the device
 answers with ID 3 it switches to four-byte packets and the scroll wheel
 works. Byte 0 of every packet has bit 3 set, which is how the driver
 resynchronises if a byte is ever dropped.
+
+## The network and the browser
+
+Plug in an Ethernet cable and Orvix asks the router for an address by itself.
+It drives Intel cards of the e1000 family, which is also what QEMU,
+VirtualBox and VMware can offer. There is no Wi-Fi.
+
+```
+net                   the card, the address, and what has gone over it
+net renew             ask for an address again
+ping <host>           is it there
+fetch <url> [file]    get a page, or save it
+```
+
+The Browser shows text, links, lists, tables and forms. It does not do CSS,
+JavaScript, pictures, sound or video, so sites that are built by a script
+come out empty. Text is ASCII: accents are dropped and other alphabets show
+as `?`.
+
+HTTPS is TLS 1.3 only, with the certificate chain, the name and the dates
+checked against 54 built-in root certificates. A site that fails is refused.
+Whether a certificate has been revoked is not checked, and a site that only
+has TLS 1.2 will not open. The cryptography was written for this project and
+nobody has audited it, so do not type a password you care about into it.
 
 ## Storage
 
@@ -543,6 +591,7 @@ disk      the ATA disk the volume lives on
 doom      run Doom; `doom info` just reports
 echo      print the arguments
 fb        the framebuffer and where it came from
+fetch     get something from the web
 format    lay the volume down afresh
 halt      save, then stop the machine
 help      list these commands
@@ -553,6 +602,8 @@ ls        list the files on the volume
 lspci     list the devices on the PCI bus
 mem       physical and heap memory usage
 meminfo   raw BIOS E820 memory map
+net       the network card and address
+ping      see whether another machine answers
 pkg       package manager: list/install/remove
 redraw    force a full repaint of the screen
 reboot    save, then restart the machine
@@ -624,7 +675,8 @@ UEFI
 ```bash
 make                      # build/orvix.img (64 MiB), orvix.flp (1.44 MB), orvix.iso
 make fresh                # the same, with an empty volume
-make test                 # check saving, then boot every supported way
+make test                 # everything under Tests
+make packages             # the example packages, in build/packages
 make run                  # boot the hard-disk image, console mirrored to stdio
 make run-tty              # boot with the console on your terminal only
 make run-floppy           # boot the floppy image
@@ -647,6 +699,9 @@ gdb build/kernel.elf -ex 'target remote :1234' -ex 'break kmain'
 
 ```bash
 make test                          # everything below
+python3 tools/crypto-test.py       # the cryptography, against known answers
+python3 tools/page-test.py         # reading pages and packages, damaged ones too
+python3 tools/net-test.py          # network, browser and packages, in QEMU
 python3 tools/volume-test.py       # saving, and losing power while saving
 python3 tools/boot-matrix.py       # every way of booting, in QEMU
 python3 tools/boot-matrix.py uefi  # only the cases whose name matches
@@ -711,7 +766,16 @@ kernel/apps3.c     disks, disk sectors
 kernel/apps4.c     calendar, sheet, snake, tones
 kernel/doomapp.c   the Doom window; wadsrc.c finds its data, doom/ is the port
 kernel/shell.c     line editor and builtins
-kernel/pkg.c       local package manager: catalogue, deps, install/remove
+kernel/pkg.c       package manager: catalogue, deps, install/remove
+kernel/opk.c       .opk files: checking, installing and running them
+
+kernel/e1000.c     Intel Ethernet driver
+kernel/net.c       ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP
+kernel/tls.c       TLS 1.3; crypto.c and x509.c are what it stands on
+kernel/roots.c     root certificates, generated by tools/mkroots.py
+kernel/http.c      addresses, HTTP, redirects
+kernel/html.c      reads a page and lays it out
+kernel/browser.c   the Browser window
 
 kernel/ata.c       ATA PIO disk driver
 kernel/vol.c       the on-disk volume
@@ -731,6 +795,9 @@ kernel/divmod64.c  64-bit division helpers, so no 32-bit libgcc is needed
 
 tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
 tools/boot-matrix.py   boot tests
+tools/crypto-test.py, page-test.py, net-test.py   the rest of the tests
+tools/mkpkg.py         builds a package; sdk/ is what programs build against
+tools/mkroots.py       bakes the root certificates
 tools/mkfont.py        bakes the font atlases
 tools/mkiso.sh         builds the CD image
 tools/mkmbr.py         stamps the MBR partition table
@@ -747,14 +814,14 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
   desktop included.
 - **No scheduler.** One thread of control. The desktop is a single event
   loop, so a shell command that blocks also blocks the UI until it returns.
-- **Packages cannot add code.** There is no loader, so a package can ship
-  files and switch on an application that is already compiled into the
-  kernel. It cannot introduce a new binary.
+- **Programs are not contained.** With no ring 3, a program from a package
+  can do anything the kernel can. Packages are not signed.
 - **Small storage.** One flat list of up to 64 files, held in memory while
   the machine runs, on ATA disks only. No SATA in AHCI mode, no NVMe, no USB
   sticks.
-- **No SMP, no ACPI, no network.** PCI is enumerated, but only to find
-  the USB controllers.
+- **No SMP, no ACPI.** PCI is enumerated, but only to find the USB
+  controllers and the network card.
+- **Wired network only**, IPv4 only, and only Intel cards of one family.
 - **USB is keyboards and mice only**, using the HID boot protocol.
 - **No graphics driver.** The framebuffer comes from firmware and its
   size is fixed at boot.
@@ -773,6 +840,8 @@ helpers, so a 32-bit libgcc does not have to be installed.
 # Debian, Ubuntu
 sudo apt install build-essential dosfstools mtools xorriso \
                  qemu-system-x86 ovmf
+# and for the tests
+sudo apt install gcc-multilib python3-cryptography
 # Fedora
 sudo dnf install gcc make python3 dosfstools mtools xorriso \
                  qemu-system-x86 edk2-ovmf

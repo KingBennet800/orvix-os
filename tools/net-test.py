@@ -582,7 +582,8 @@ static int *where = &data;                      /* needs a fix-up */
 static const char *const words[] = { "one", "two" };
 static void ok(int n, int yes) { char b[40]; if (yes) good++; else {
     ox->format(b, sizeof(b), "check %d failed", n); ox->log(b); } }
-static void draw(void) { int w, h; ox->size(&w, &h); ok(1, w >= 240);
+static void draw(void) { static int once; int w, h; ox->size(&w, &h);
+    if (!once++) ok(1, w >= 240);   /* it can be asked to draw again */
     ox->fill(0, 0, 9999, 9999, ox->color(OX_ACCENT)); ox->text(5, 5, words[1],
     OX_FONT, 0); ox->image(0, 0, 20, 20, (ox_u32 *)bss, 10, 10); }
 static void tick(void) { char b[40]; ox->tick_every(0);

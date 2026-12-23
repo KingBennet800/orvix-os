@@ -150,7 +150,7 @@ ESP     := $(BUILD)/esp.img
 KOBJ := $(patsubst kernel/%.c,$(BUILD)/%.o,$(KSRC)) \
         $(patsubst kernel/%.S,$(BUILD)/%.o,$(KASM))
 
-.PHONY: all fresh test distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
+.PHONY: all fresh test packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
 .SUFFIXES:
 
 all: $(IMG) $(FLP) $(ISO)
@@ -426,8 +426,17 @@ fresh:
 	$(MAKE) all
 
 test: all
+	python3 tools/crypto-test.py
+	python3 tools/page-test.py
 	python3 tools/volume-test.py
 	python3 tools/boot-matrix.py
+	python3 tools/net-test.py
+
+# The example packages, ready to install: build/packages/*.opk
+packages:
+	@mkdir -p $(BUILD)/packages
+	python3 tools/mkpkg.py sdk/examples/hello -o $(BUILD)/packages/hello.opk
+	python3 tools/mkpkg.py sdk/examples/life -o $(BUILD)/packages/life.opk
 
 # The image is the one thing in build/ that `make` cannot make again.
 clean:

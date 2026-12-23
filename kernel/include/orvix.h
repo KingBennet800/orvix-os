@@ -13,7 +13,7 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.1.0"
+#define ORVIX_VERSION "1.2.0"
 #define ORVIX_CODENAME "Flint"
 
 /* ------------------------------------------------------------------ *
