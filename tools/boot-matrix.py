@@ -9,21 +9,39 @@ path while leaving the others working. So every path gets booted.
 Everything runs against a COPY of the build output: the OS writes to its
 disk, and booting build/orvix.img directly would modify it.
 
+Each case runs until the log shows what it is waiting for, or gives up
+after a minute. Several run at once; ORVIX_JOBS says how many.
+
   tools/boot-matrix.py            all cases
   tools/boot-matrix.py uefi       only cases whose name matches
 """
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+
+import orvixvol
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
 WORK = os.path.join(BUILD, "matrix")
 
-OVMF_CODE = "/usr/share/edk2/ovmf/OVMF_CODE.fd"
-OVMF_VARS = "/usr/share/edk2/ovmf/OVMF_VARS.fd"
+# Fedora's names, then Debian's and Ubuntu's.
+OVMF_CODE, OVMF_VARS = next(
+    ((c, v) for c, v in (
+        ("/usr/share/edk2/ovmf/OVMF_CODE.fd",
+         "/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+        ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+    ) if os.path.exists(c) and os.path.exists(v)), ("", ""))
+
+TIMEOUT = 90            # seconds; emulated UEFI on a busy machine is slow
+GRACE = 3               # and then this long for anything to go wrong
 
 GREEN, RED, DIM, OFF = "\033[32m", "\033[31m", "\033[2m", "\033[0m"
 
@@ -37,10 +55,9 @@ def copy(name, src):
 CASES = []
 
 
-def case(name, args, img, src, expect="desktop", qemu="qemu-system-i386",
-         settle=16):
+def case(name, args, img, src, expect="desktop", qemu="qemu-system-i386"):
     CASES.append(dict(name=name, args=args, img=img, src=src,
-                      expect=expect, qemu=qemu, settle=settle))
+                      expect=expect, qemu=qemu))
 
 
 def img(p):
@@ -114,10 +131,10 @@ def uefi(vars_name, mem="256M", extra=()):
 
 
 case("UEFI", uefi("vars1.fd"), "uefi.img", img("orvix.img"),
-     qemu="qemu-system-x86_64", settle=24)
+     qemu="qemu-system-x86_64")
 
 case("UEFI, 64 MB", uefi("vars2.fd", "64M"), "uefi2.img", img("orvix.img"),
-     qemu="qemu-system-x86_64", settle=24)
+     qemu="qemu-system-x86_64")
 
 # The case that matters most on real hardware: 64-bit firmware puts the
 # xHCI BAR above 4 GiB, and the kernel has to move it down before it can
@@ -126,12 +143,12 @@ case("UEFI + xHCI HID", uefi("vars4.fd", "256M", (
     "-device", "qemu-xhci,id=xhci",
     "-device", "usb-kbd,bus=xhci.0",
     "-device", "usb-mouse,bus=xhci.0")), "uefi4.img", img("orvix.img"),
-    qemu="qemu-system-x86_64", settle=24)
+    qemu="qemu-system-x86_64")
 
 # Booted from a USB stick with somebody else's disk in the machine: the
 # interlock has to leave that disk alone.
 case("UEFI + foreign disk", None, "uefi3.img", img("orvix.img"),
-     qemu="qemu-system-x86_64", settle=24)
+     qemu="qemu-system-x86_64")
 
 
 def make_foreign():
@@ -174,32 +191,34 @@ def run(c):
     else:
         args = c["args"](path)
 
+    hid = any(k in c["name"] for k in ("xHCI", "EHCI", "HID"))
     p = subprocess.Popen([c["qemu"]] + args +
                          ["-display", "none", "-no-reboot",
                           "-serial", f"file:{log}"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(c["settle"])
-    p.terminate()
-    try:
-        p.wait(5)
-    except Exception:
-        p.kill()
+    deadline = time.time() + TIMEOUT
+    while time.time() < deadline and p.poll() is None:
+        txt = read(log)
+        if reached(txt) != "nothing" and (not hid or all(has_hid(txt))):
+            time.sleep(GRACE)
+            break
+        time.sleep(0.5)
+    stop(p)
 
-    txt = open(log, errors="replace").read() if os.path.exists(log) else ""
-    got = ("desktop" if "starting desktop" in txt
-           else "text shell" if "entering text shell" in txt
-           else "nothing")
-    vol = ("volume" if "volume mounted" in txt or "volume formatted" in txt
+    txt = read(log)
+    got = reached(txt)
+    vol = ("volume" if re.search(r"on a fresh volume|from the volume on disk",
+                                 txt)
            else "left alone" if "not an Orvix disk" in txt
            else "RAM only")
-    ok = got == c["expect"] and "PANIC" not in txt and "FAULT" not in txt
+    ok = got == c["expect"] and not broke(txt)
 
-    if "xHCI" in c["name"] or "EHCI" in c["name"] or "HID" in c["name"]:
-        kb = "usb: high keyboard" in txt
-        ms = "usb: high mouse" in txt
-        if not (kb and ms):
+    if hid:
+        if all(has_hid(txt)):
+            vol += "  kbd+mouse"
+        else:
             ok = False
-        vol += "  kbd+mouse" if (kb and ms) else "  *** no HID ***"
+            vol += "  *** no HID ***"
 
     note = ""
     if extra_check:
@@ -210,28 +229,148 @@ def run(c):
         else:
             note = "  (foreign disk untouched)"
 
-    print("  %s%-4s%s %-20s -> %-11s  %s%s" %
-          (GREEN if ok else RED, "pass" if ok else "FAIL", OFF,
-           c["name"], got, vol, note))
+    return report(ok, c["name"], got, vol + note)
+
+
+def read(log):
+    if not os.path.exists(log):
+        return ""
+    with open(log, errors="replace") as f:
+        return f.read()
+
+
+def stop(p):
+    p.terminate()
+    try:
+        p.wait(5)
+    except subprocess.TimeoutExpired:
+        p.kill()
+
+
+def reached(txt):
+    return ("desktop" if "starting desktop" in txt
+            else "text shell" if "entering text shell" in txt
+            else "nothing")
+
+
+def broke(txt):
+    return "PANIC" in txt or "FAULT" in txt
+
+
+def has_hid(txt):
+    return (re.search(r"usb: \S+ keyboard", txt),
+            re.search(r"usb: \S+ mouse", txt))
+
+
+LOCK = threading.Lock()
+
+
+def report(ok, name, got, rest):
+    with LOCK:
+        print("  %s%-4s%s %-21s -> %-11s  %s" %
+              (GREEN if ok else RED, "pass" if ok else "FAIL", OFF,
+               name, got, rest), flush=True)
     return ok
+
+
+# ---- saved files -----------------------------------------------------
+# Not a way of booting but the thing booting has to come back to: a file
+# written the instant before a restart is on the disk, is there on the
+# next boot, and is still there after the image has been built again.
+KEYS = {" ": "spc", ".": "dot", "-": "minus", "\n": "ret"}
+
+
+def drive(path, tag, lines, timeout=TIMEOUT):
+    """Boot, type each line into the Terminal, wait for the VM to exit."""
+    log = os.path.join(WORK, tag + ".log")
+    sock = os.path.join(WORK, tag + ".sock")
+    for f in (log, sock):
+        if os.path.exists(f):
+            os.remove(f)
+    p = subprocess.Popen(
+        ["qemu-system-i386",
+         "-drive", f"file={path},format=raw,if=ide,index=0,media=disk",
+         "-m", "64M", "-boot", "c", "-display", "none", "-no-reboot",
+         "-serial", f"file:{log}",
+         "-monitor", f"unix:{sock},server=on,wait=off"],
+        cwd=WORK, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + timeout
+    try:
+        while "starting desktop" not in read(log):
+            if time.time() > deadline or p.poll() is not None:
+                return read(log), False
+            time.sleep(0.5)
+        time.sleep(GRACE)
+        with socket.socket(socket.AF_UNIX) as m:
+            m.connect(sock)
+            for ch in "".join(line + "\n" for line in lines):
+                m.sendall(f"sendkey {KEYS.get(ch, ch)} 20\n".encode())
+                time.sleep(0.12)
+            while p.poll() is None and time.time() < deadline:
+                time.sleep(0.2)
+        return read(log), p.poll() is not None
+    finally:
+        if p.poll() is None:
+            stop(p)
+
+
+def saved_files():
+    path = copy("saved.img", img("orvix.img"))
+    want = b"hello"
+
+    def has():
+        got = orvixvol.read(path)
+        return got is not None and got.get("kept.txt", b"").strip() == want
+
+    txt, exited = drive(path, "saved1", ["write kept.txt hello", "reboot"])
+    if not exited or broke(txt) or not has():
+        return report(False, "saved files", reached(txt),
+                      "*** lost by an immediate reboot ***")
+
+    txt, exited = drive(path, "saved2", ["rm nothing", "reboot"])
+    if not exited or "from the volume on disk" not in txt or not has():
+        return report(False, "saved files", reached(txt),
+                      "*** lost by the next boot ***")
+
+    # Older than everything it depends on, so make has to replace it.
+    os.utime(path, (1, 1))
+    rel = os.path.relpath(path, ROOT)
+    r = subprocess.run(["make", "-s", f"IMG={rel}", rel], cwd=ROOT,
+                       capture_output=True, text=True)
+    if r.returncode or os.stat(path).st_mtime < 100 or not has():
+        return report(False, "saved files", "desktop",
+                      "*** lost by make ***  " + r.stderr.strip())
+    return report(True, "saved files", "desktop",
+                  "kept by reboot, boot and rebuild")
 
 
 def main():
     want = sys.argv[1].lower() if len(sys.argv) > 1 else ""
+    jobs = int(os.environ.get("ORVIX_JOBS",
+                              max(1, min(4, (os.cpu_count() or 2) // 2))))
     os.makedirs(WORK, exist_ok=True)
     fails = 0
+    todo = []
     for c in CASES:
         if want and want not in c["name"].lower():
             continue
         if not os.path.exists(c["src"]):
-            print(f"  {RED}FAIL{OFF} {c['name']:<20} -> no {c['src']}")
-            fails += 1
+            fails += not report(False, c["name"], "nothing", f"no {c['src']}")
             continue
-        if c["qemu"].endswith("x86_64") and not os.path.exists(OVMF_CODE):
-            print(f"  {DIM}skip{OFF} {c['name']:<20} -> OVMF not installed")
+        if c["qemu"].endswith("x86_64") and not OVMF_CODE:
+            # Fine on a laptop. Not something a CI run may do quietly.
+            if os.environ.get("CI"):
+                fails += not report(False, c["name"], "nothing",
+                                    "OVMF not installed")
+            else:
+                print(f"  {DIM}skip{OFF} {c['name']:<21} -> OVMF not installed")
             continue
-        if not run(c):
-            fails += 1
+        todo.append(lambda c=c: run(c))
+    if want in "saved files":
+        todo.append(saved_files)
+
+    with ThreadPoolExecutor(jobs) as pool:
+        fails += sum(not f.result() for f in [pool.submit(t) for t in todo])
     print("DONE" if not fails else f"{RED}FAILURES: {fails}{OFF}")
     return 1 if fails else 0
 
