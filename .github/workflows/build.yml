@@ -20,15 +20,16 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             build-essential dosfstools mtools xorriso qemu-system-x86 ovmf \
-            gcc-multilib python3-cryptography
+            gcc-multilib python3-cryptography python3-pil
 
       - name: Build
         run: make
 
-      - name: Cryptography, and reading pages and packages
+      - name: Cryptography, and reading pages, pictures and packages
         run: |
           python3 tools/crypto-test.py
           python3 tools/page-test.py
+          python3 tools/picture-test.py
 
       - name: Saving, and losing power while saving
         run: python3 tools/volume-test.py

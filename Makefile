@@ -55,7 +55,7 @@ WAD_LBA     := 104448
 # megabyte, and Doom takes a good third of that. So most of it is built to be
 # small, and only what does the heavy lifting -- pixels, memory, ciphers,
 # and in Doom the renderer -- to be fast.
-FAST      := fb fbcon wall gui mem string crypto
+FAST      := fb fbcon wall gui mem string crypto picture inflate
 FAST_DOOM := r_bsp r_data r_draw r_main r_plane r_segs r_things v_video \
              i_video m_fixed tables doomgeneric_orvix orvix_libc
 OPT       := -Os
@@ -126,7 +126,8 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/splash.c kernel/romfont.c \
         kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
         kernel/roots.c kernel/tls.c kernel/http.c \
-        kernel/html.c kernel/browser.c kernel/opk.c
+        kernel/html.c kernel/browser.c kernel/opk.c \
+        kernel/inflate.c kernel/picture.c
 KASM := kernel/entry.S kernel/isr.S
 
 # The UEFI loader is a 64-bit PE32+ application, so it is built with its
@@ -428,6 +429,7 @@ fresh:
 test: all
 	python3 tools/crypto-test.py
 	python3 tools/page-test.py
+	python3 tools/picture-test.py
 	python3 tools/volume-test.py
 	python3 tools/boot-matrix.py
 	python3 tools/net-test.py

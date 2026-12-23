@@ -13,7 +13,7 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.2.0"
+#define ORVIX_VERSION "1.3.0"
 #define ORVIX_CODENAME "Flint"
 
 /* ------------------------------------------------------------------ *
@@ -285,6 +285,8 @@ u32    heap_total(void);
 void   mem_dump_map(void);
 void   pfree_contig(void *p, u32 frames);
 void  *palloc_contig(u32 frames);	/* contiguous physical run */
+void  *big_alloc(u32 bytes);	/* the same, for whoever counts in bytes */
+void   big_free(void *p, u32 bytes);	/* as many as were asked for */
 
 /* ------------------------------------------------------------------ *
  * cpu.c
@@ -460,6 +462,8 @@ void fb_fill(int x, int y, int w, int h, u32 c);
 /* Centre an image in a box at the largest whole-number size that fits. */
 void fb_blit_fit(int x, int y, int w, int h, const u32 *src, int sw, int sh,
 		 u32 border);
+/* alpha << 24 | rgb with the alpha multiplied in; any size to any size */
+void fb_image(int x, int y, int w, int h, const u32 *src, int sw, int sh);
 void fb_frame(int x, int y, int w, int h, u32 c);	/* 1px outline */
 void fb_hline(int x, int y, int w, u32 c);
 void fb_vline(int x, int y, int h, u32 c);
