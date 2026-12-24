@@ -2991,8 +2991,14 @@ static void handle_motion(int mx, int my)
 	update_hover(mx, my);
 
 	if (drag_mode == DRAG_NONE || !drag_win) {
+		static struct window *over;
 		struct window *w = win_front();
 
+		/* The one that was in front has seen the last of the pointer,
+		 * and may have a label up for what was under it. */
+		if (over && over != w && over->used && over->hover)
+			over->hover(over, -1, -1);
+		over = w;
 		if (w && w == held) {
 			if (w->motion)
 				w->motion(w, mx - w->x, my - w->y);

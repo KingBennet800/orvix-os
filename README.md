@@ -125,7 +125,7 @@ controls minimise, maximise and close.
 
 Those with a * are there from the start.
 
-![Paint, Sheet, Tasks and Search](docs/apps.png)
+![Preview, Paint, Tasks and Search](docs/apps.png)
 
 ![Files and the viewer](docs/files.png)
 

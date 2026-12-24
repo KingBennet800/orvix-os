@@ -578,11 +578,20 @@ def looking(o):
     # The first of them is the PNG; its pencil opens Paint.
     o.key("ret")
     time.sleep(1)
+    # What the pencil is for comes up under it, and goes when Paint is there.
+    label = lambda: sum(n for n, c in o.shot().crop(
+        (x + wide - 130, y + 50, x + wide, y + 84)).getcolors(9999)
+        if c == (0x26, 0x26, 0x2e))
+    o.to(x + wide - 24, y + 24)
+    time.sleep(.6)
+    up = label()
     o.key("e")
     time.sleep(1.5)
-    im = o.shot()
     f = o.front()
     ok &= report(f and f[2] + 20 < wide, "Preview: hands a picture to Paint", f)
+    down = label()
+    ok &= report(up > 500 and down < 50, "Preview: and takes its label down",
+                 (up, down))
     return ok
 
 

@@ -1304,7 +1304,7 @@ static void draw_hint(void)
 	const char *s;
 	int w, x, tw;
 
-	if (V->hot < 0 || V->drag || !tool_on(V->hot))
+	if (V->hot < 0 || V->drag || !tool_on(V->hot) || win_front() != VW)
 		return;
 	s = tool_name(V->hot);
 	x = tool_x(V->hot, &w);
