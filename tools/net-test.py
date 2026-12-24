@@ -215,18 +215,18 @@ class Web(http.server.BaseHTTPRequestHandler):
         elif p == "/far":               # what a bad page would try
             home = f"http://home.test:{PORT['http']}"
             bare = f"http://10.0.2.2:{PORT['http']}"
-            self.reply(f"""<title>Far</title><p><a href="{home}/ok?link">a</a>
-<a href="{bare}/ok?bare">b</a> <a href="/hop-home">c</a>
-<form action="{home}/ok"><input name=set value=dns><button>Go</button></form>
-<form action="{home}/post" method=post><input name=p><button>Go</button></form>
-<img src="{home}/ok?pic1" alt=1><img src="{bare}/ok?pic2" alt=2>
+            self.reply(f"""<title>Far</title><p><a href="{home}/router?link">a</a>
+<a href="{bare}/router?bare">b</a> <a href="/hop-home">c</a>
+<form action="{home}/router"><input name=set value=dns><button>Go</button></form>
+<form action="{home}/router" method=post><input name=p><button>Go</button></form>
+<img src="{home}/router?pic1" alt=1><img src="{bare}/router?pic2" alt=2>
 <img src="/hop-home?pic" alt=3>""".encode(), Content_Type="text/html")
         elif p.startswith("/hop-home"):
             self.reply(b"", 302, Location=f"http://10.0.2.2:{PORT['http']}"
-                                          "/ok?hop" + p[9:])
+                                          "/router?hop" + p[9:])
         elif p == "/page":
             self.reply(PAGE, Content_Type="text/html")
-        elif p.startswith(("/ok?", "/find")):
+        elif p.startswith(("/ok?", "/router", "/find")):
             self.reply(TEXT, Content_Type="text/html")
         elif p[1:] in FILES:
             self.reply(FILES[p[1:]], Content_Type="application/octet-stream")
@@ -796,7 +796,7 @@ def group_browser():
     # Past the two links that a page may not have, straight to the last.
     expect("a download", "GET /life.opk",
            *["tab"] * 7, "ret", "tab", "ret", "tab", "ret")
-    m.key("tab", "tab", "ret")          # Save
+    m.key("tab", "ret")                 # Save
     end = time.time() + 30              # the volume is written after a lull
     while True:
         have = orvixvol.read(m.path(".img"))
@@ -1178,7 +1178,7 @@ def group_home():
     got = SEEN[begin:]
     ok &= report("GET /far" in got, "home", "a page out there", str(got))
     ok &= report("GET /hop-home?pic" in got and not [
-        s for s in got if "/ok" in s], "home",
+        s for s in got if "/router" in s], "home",
         "gets no pictures from in here", str(got))
     for name, n, keys in (("a link", 1, []), ("a link to a number", 2, []),
                           ("one that is sent on", 3, []),
@@ -1187,11 +1187,11 @@ def group_home():
         begin = len(SEEN)
         m.key(*["tab"] * n, "ret")
         time.sleep(1.2)
-        got = [s for s in SEEN[begin:] if "/ok" in s or "POST" in s]
+        got = [s for s in SEEN[begin:] if "/router" in s]
         ok &= report(not got, "home", name + " does not lead here", str(got))
         m.key("ctrl-r")
         time.sleep(1)
-        got = [s for s in SEEN[begin:] if "/ok" in s or "POST" in s]
+        got = [s for s in SEEN[begin:] if "/router" in s]
         ok &= report(not got, "home", "nor does trying again", str(got))
     # Unless whoever is looking at it says so.
     visit()
@@ -1200,13 +1200,13 @@ def group_home():
     time.sleep(1.2)
     m.key("tab", "tab", "ret")
     time.sleep(1.2)
-    ok &= report("GET /ok?link" in SEEN[begin:], "home",
+    ok &= report("GET /router?link" in SEEN[begin:], "home",
                  "open it anyway does", str(SEEN[begin:]))
     begin = len(SEEN)
     m.key("ctrl-l")
-    m.type(f"http://home.test:{PORT['http']}/ok?typed\n")
+    m.type(f"http://home.test:{PORT['http']}/router?typed\n")
     time.sleep(1.2)
-    ok &= report("GET /ok?typed" in SEEN[begin:], "home",
+    ok &= report("GET /router?typed" in SEEN[begin:], "home",
                  "and so does typing it", str(SEEN[begin:]))
     return ok & report(m.close(), "home", "still running")
 
