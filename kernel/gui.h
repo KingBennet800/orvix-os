@@ -133,12 +133,22 @@ struct window {
 	u32   tick_ms, tick_at;
 	int   background;		/* tick even when minimised */
 	void *data;
+	/* The file that is open in it, if any. Moving or renaming one in
+	 * Files moves this along, and the title with it. */
+	char path[FS_NAME_MAX];
 };
 
 struct window *win_open(const char *title, int x, int y, int w, int h);
 void           win_close(struct window *w);
 void           win_request_close(struct window *w);	/* may ask first */
 struct window *win_named(const char *title);
+struct window *win_with(int app, const char *path);	/* has it open */
+void           win_holds(struct window *w, const char *path);
+struct window *gui_window(int i);		/* from the back; or NULL */
+struct window *gui_window_at(int x, int y);
+void           gui_keep_on_screen(struct window *w);
+void           gui_carry(const char *label, int mark);	/* NULL: no more */
+void           gui_carry_to(int x, int y, int ok);
 void           win_focus(struct window *w);
 struct window *win_front(void);
 void           gui_apply_scale(void);	/* the look.scale setting */
@@ -201,6 +211,7 @@ void app_terminal(void);
 void app_terminal_command(const char *why, const char *line);
 void app_about(void);
 void app_files(void);
+void app_folder(const char *path);	/* Files, at that one */
 void app_calc(void);
 void app_viewer(const char *name);
 void app_alert(const char *title, const char *l1, const char *l2);
@@ -231,13 +242,16 @@ void app_settings(void);
 void app_disks(void);
 void app_sectors(void);
 void app_calendar(void);
-void app_sheet(void);
+void app_sheet(const char *path);		/* NULL: the last one */
 void app_snake(void);
 void app_tones(void);
 void app_doom(void);
+void app_player(const char *path);	/* sound, from a file */
+void app_welcome(void);
 void app_browser(const char *url);
 void app_open_file(const char *name);	/* with whatever suits it */
 void app_preview(const char *name);	/* NULL: to choose one */
+void preview_moved(const char *from, const char *to);
 void app_preview_bytes(const char *name, const void *p, u32 n);
 void app_install(const void *opk, u32 n, const char *from);
 

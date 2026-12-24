@@ -5,6 +5,7 @@
 #include "include/orvix.h"
 
 void        update_init(void);		/* once the volume is loaded */
+void        update_settle(void);	/* it works: no going back by itself */
 void        update_poll(void);		/* often; never waits */
 void        update_check(int install);	/* now, whatever the setting is */
 int         update_busy(void);

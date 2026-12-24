@@ -162,26 +162,148 @@ static void cmd_cpu(int argc, char **argv)
 	cpu_print_features();
 }
 
+/* ---- where we are ---------------------------------------------------- */
+static char cwd[FS_NAME_MAX];
+
+const char *shell_cwd(void) { return cwd; }
+
+/* Home, if it is not there any more. */
+void shell_set_cwd(const char *path)
+{
+	strzcpy(cwd, fs_is_dir(path) ? path : "", sizeof(cwd));
+}
+
+/* What an argument means from here. Good until the fourth one after it.
+ * Something that cannot be a name becomes one that nothing has. */
+static const char *at(const char *arg)
+{
+	static char b[4][FS_NAME_MAX];
+	static int k;
+
+	k = (k + 1) & 3;
+	if (!fs_path(cwd, arg, b[k]))
+		strcpy(b[k], "?/?");
+	return b[k];
+}
+
+/* The same for where something is to go: into a folder, if it is one. */
+static const char *goes_to(const char *arg, const char *from)
+{
+	const char *to = at(arg);
+	char b[FS_NAME_MAX];
+
+	if (!fs_is_dir(to))
+		return to;
+	snprintf(b, sizeof(b), "/%s/%s", to, fs_base(from));
+	return at(b);
+}
+
+/* A path as it is read from here: "cat.png", when we are in its folder. */
+static const char *from_here(const char *path)
+{
+	size_t n = strlen(cwd);
+
+	return n && fs_under(path, cwd) ? path + n + 1 : path;
+}
+
+static void cmd_pwd(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	kprintf("/%s\n", cwd);
+}
+
+static void cmd_cd(int argc, char **argv)
+{
+	const char *to = at(argc > 1 ? argv[1] : "/");
+
+	if (fs_is_dir(to))
+		strcpy(cwd, to);
+	else
+		kprintf(fs_find(to) ? "cd: %s is a file\n" :
+			"cd: there is no folder %s\n", argv[1]);
+}
+
+static void cmd_mkdir(int argc, char **argv)
+{
+	int i, r;
+
+	if (argc < 2)
+		kprintf("usage: mkdir <folder>\n");
+	for (i = 1; i < argc; i++) {
+		if (fs_exists(at(argv[i]))) {
+			kprintf("mkdir: %s is already there\n", argv[i]);
+			continue;
+		}
+		r = fs_mkdir(at(argv[i]));
+		if (r)
+			kprintf(r == -2 ? "mkdir: %s: there is a file in the "
+				"way\n" : fs_full() ? "mkdir: %s: there is no "
+				"room for more\n" : "mkdir: %s: nothing can "
+				"be called that\n", argv[i]);
+	}
+}
+
+/* The next one in `dir` after `last`, which is slow and needs no room. */
+static struct fs_file *next_in(const char *dir, const struct fs_file *last)
+{
+	struct fs_file *best = NULL;
+	int i;
+
+	for (i = 0; i < fs_count(); i++) {
+		struct fs_file *f = fs_at(i);
+
+		if (f != last && fs_in(f->name, dir) &&
+		    (!last || fs_before(last, f)) &&
+		    (!best || fs_before(f, best)))
+			best = f;
+	}
+	return best;
+}
+
 static void cmd_ls(int argc, char **argv)
 {
-	int i, n = fs_count();
+	const char *dir = argc > 1 ? at(argv[1]) : cwd;
+	struct fs_file *f;
+	int files = 0, dirs = 0, y, mo, d, h, mi;
 	u32 total = 0;
 
-	(void)argc; (void)argv;
-	if (!n) {
+	f = fs_find(dir);
+	if (f) {
+		kprintf("  %-24s %8u\n", argv[1], f->size);
+		return;
+	}
+	if (!fs_is_dir(dir)) {
+		kprintf("ls: there is no %s\n", argv[1]);
+		return;
+	}
+	f = next_in(dir, NULL);
+	if (!f) {
 		kprintf("(no files)\n");
 		return;
 	}
 	kprintf("  %-24s %8s\n", "NAME", "SIZE");
-	for (i = 0; i < n; i++) {
-		struct fs_file *f = fs_at(i);
+	for (; f; f = next_in(dir, f)) {
+		char name[FS_NAME_MAX + 1];
 
-		if (!f)
-			break;
-		kprintf("  %-24s %8u\n", f->name, f->size);
+		if (f->dir) {
+			snprintf(name, sizeof(name), "%s/", fs_base(f->name));
+			kprintf("  %s\n", name);
+			dirs++;
+			continue;
+		}
+		kprintf("  %-24s %8u", fs_base(f->name), f->size);
+		if (f->stamp) {
+			vol_unpack(f->stamp, &y, &mo, &d, &h, &mi);
+			kprintf("  %04d-%02d-%02d %02d:%02d", y, mo, d, h, mi);
+		}
+		kprintf("\n");
 		total += f->size;
+		files++;
 	}
-	kprintf("  %d file%s, %u bytes\n", n, n == 1 ? "" : "s", total);
+	kprintf("  %d file%s, %u bytes", files, files == 1 ? "" : "s", total);
+	if (dirs)
+		kprintf(", and %d folder%s", dirs, dirs == 1 ? "" : "s");
+	kprintf("\n");
 }
 
 static void cmd_cat(int argc, char **argv)
@@ -192,9 +314,10 @@ static void cmd_cat(int argc, char **argv)
 		kprintf("usage: cat <file>\n");
 		return;
 	}
-	f = fs_find(argv[1]);
+	f = fs_find(at(argv[1]));
 	if (!f) {
-		kprintf("cat: %s: no such file\n", argv[1]);
+		kprintf(fs_is_dir(at(argv[1])) ? "cat: %s is a folder; try "
+			"ls\n" : "cat: %s: no such file\n", argv[1]);
 		return;
 	}
 	if (f->size)
@@ -223,12 +346,18 @@ static void join_args(char *out, size_t cap, int argc, char **argv, int from)
 	out[n] = '\0';
 }
 
-/* Two different problems with two different answers. */
+/* Different problems with different answers. */
 static void no_room(const char *cmd, const char *name)
 {
-	if (fs_full() && !fs_find(name))
+	const char *to = at(name);
+
+	if (fs_is_dir(to))
+		kprintf("%s: %s is a folder\n", cmd, name);
+	else if (fs_full() && !fs_find(to))
 		kprintf("%s: %s: there are already %d files, which is as many "
 			"as Orvix keeps; rm one first\n", cmd, name, fs_count());
+	else if (!fs_create(to))
+		kprintf("%s: %s: nothing can be called that\n", cmd, name);
 	else
 		kprintf("%s: %s: out of memory\n", cmd, name);
 }
@@ -246,7 +375,7 @@ static void cmd_write(int argc, char **argv)
 	n = (int)strlen(text);
 	text[n++] = '\n';
 	text[n] = '\0';
-	if (fs_write(argv[1], text, (u32)n) < 0)
+	if (fs_write(at(argv[1]), text, (u32)n) < 0)
 		no_room("write", argv[1]);
 	else
 		kprintf("wrote %d bytes to %s\n", n, argv[1]);
@@ -265,58 +394,139 @@ static void cmd_append(int argc, char **argv)
 	n = (int)strlen(text);
 	text[n++] = '\n';
 	text[n] = '\0';
-	if (fs_append(argv[1], text, (u32)n) < 0)
+	if (fs_append(at(argv[1]), text, (u32)n) < 0)
 		no_room("append", argv[1]);
 }
 
 static void cmd_rm(int argc, char **argv)
 {
-	if (argc < 2) {
-		kprintf("usage: rm <file>\n");
+	int now = argc > 1 && strcmp(argv[1], "-f") == 0, i, r;
+
+	if (argc < 2 + now) {
+		kprintf("usage: rm <file or folder>, which goes to Trash;\n"
+			"       rm -f <file or folder> is for good\n");
 		return;
 	}
-	if (fs_delete(argv[1]) < 0)
-		kprintf("rm: %s: no such file\n", argv[1]);
+	for (i = 1 + now; i < argc; i++) {
+		r = now ? fs_delete(at(argv[i])) : fs_trash(at(argv[i]));
+		if (r == -1 && fs_exists(at(argv[i])))
+			kprintf("rm: %s stays; 'trash empty' empties the "
+				"trash\n", argv[i]);
+		else if (r == -1)
+			kprintf("rm: %s: no such file\n", argv[i]);
+		else if (r)
+			kprintf("rm: %s does not fit in Trash; rm -f deletes "
+				"it for good\n", argv[i]);
+	}
+	shell_set_cwd(cwd);
+}
+
+static void cmd_trash(int argc, char **argv)
+{
+	const char *what = argc > 1 ? argv[1] : "";
+	char b[FS_NAME_MAX], to[FS_NAME_MAX];
+	struct fs_file *f;
+	int n = fs_trash_count(), i;
+
+	if (strcmp(what, "empty") == 0) {
+		fs_empty_trash();
+		shell_set_cwd(cwd);
+		kprintf("%d thing%s gone for good\n", n, n == 1 ? "" : "s");
+	} else if (strcmp(what, "restore") == 0 && argc > 2) {
+		for (i = 2; i < argc; i++) {
+			if (!fs_path(FS_TRASH, argv[i], b) ||
+			    fs_restore(b, to))
+				kprintf("trash: there is no %s in it\n",
+					argv[i]);
+			else
+				kprintf("%s is back\n", to);
+		}
+	} else if (what[0]) {
+		kprintf("usage: trash, trash empty, or trash restore "
+			"<name>\n");
+	} else if (!n) {
+		kprintf("(nothing in it)\n");
+	} else {
+		for (f = next_in(FS_TRASH, NULL); f; f = next_in(FS_TRASH, f))
+			kprintf("  %-24s was %s\n", fs_base(f->name),
+				f->from[0] ? f->from : "in Trash");
+	}
 }
 
 static void cmd_cp(int argc, char **argv)
 {
-	struct fs_file *f = argc > 2 ? fs_find(argv[1]) : NULL;
+	const char *from, *to;
+	struct fs_file *f;
+	int i, n, r = 0;
 
-	if (argc != 3)
-		kprintf("usage: cp <file> <new file>\n");
-	else if (!f)
+	if (argc != 3) {
+		kprintf("usage: cp <file> <new file, or folder>\n");
+		return;
+	}
+	from = at(argv[1]);
+	to = goes_to(argv[2], from);
+	f = fs_find(from);
+	if (!fs_exists(from)) {
 		kprintf("cp: %s: no such file\n", argv[1]);
-	else if (fs_find(argv[2]))
-		kprintf("cp: %s is already there; rm it first\n", argv[2]);
-	else if (fs_write(argv[2], f->data ? f->data : "", f->size) < 0)
-		no_room("cp", argv[2]);
+	} else if (fs_exists(to)) {
+		kprintf("cp: %s is already there; rm it first\n",
+			from_here(to));
+	} else if (f) {
+		if (fs_write(to, f->data ? f->data : "", f->size) < 0)
+			no_room("cp", argv[2]);
+	} else if (fs_under(to, from)) {
+		kprintf("cp: a folder cannot go inside itself\n");
+	} else {
+		/* What is added goes on the end, past `n`. */
+		n = fs_count();
+		r = fs_mkdir(to);
+		for (i = 0; i < n && !r; i++) {
+			char b[FS_NAME_MAX * 2];
+
+			f = fs_at(i);
+			if (!fs_under(f->name, from))
+				continue;
+			snprintf(b, sizeof(b), "%s%s", to,
+				 f->name + strlen(from));
+			r = f->dir ? fs_mkdir(b) :
+			    fs_write(b, f->data ? f->data : "", f->size) < 0;
+		}
+		if (r)
+			kprintf("cp: not all of it could be copied\n");
+	}
 }
 
 static void cmd_mv(int argc, char **argv)
 {
+	const char *from, *to;
 	int r;
 
 	if (argc != 3) {
-		kprintf("usage: mv <file> <new name>\n");
+		kprintf("usage: mv <file> <new name, or folder>\n");
 		return;
 	}
-	r = fs_rename(argv[1], argv[2]);
+	from = at(argv[1]);
+	to = goes_to(argv[2], from);
+	r = fs_rename(from, to);
 	if (r == -1)
 		kprintf("mv: %s: no such file\n", argv[1]);
+	else if (r == -4)
+		kprintf("mv: a folder cannot go inside itself\n");
 	else if (r)
-		kprintf(fs_find(argv[2]) ? "mv: %s is already there; rm it "
+		kprintf(fs_exists(to) ? "mv: %s is already there; rm it "
 			"first\n" : "mv: %s: that name is too long\n",
-			argv[2]);
+			from_here(to));
+	shell_set_cwd(cwd);
 }
 
 /* The lines with these words in them, in one file or in all. */
 static void cmd_find(int argc, char **argv)
 {
+	const char *in = argc > 2 ? at(argv[2]) : cwd;
 	int i, found = 0;
 
 	if (argc < 2) {
-		kprintf("usage: find <text> [file]\n");
+		kprintf("usage: find <text> [file or folder]\n");
 		return;
 	}
 	for (i = 0; i < fs_count(); i++) {
@@ -325,7 +535,9 @@ static void cmd_find(int argc, char **argv)
 		char line[96];
 		u32 k;
 
-		if (!f || !f->size || (argc > 2 && strcmp(f->name, argv[2])))
+		if (!f->size || (!fs_under(f->name, in) && strcmp(f->name, in)) ||
+		    (fs_in_trash(f->name) && !fs_under(in, FS_TRASH) &&
+		     strcmp(in, FS_TRASH)))
 			continue;
 		for (k = 0; k < f->size && k < 512 && f->data[k]; k++)
 			;
@@ -340,7 +552,7 @@ static void cmd_find(int argc, char **argv)
 			line[n] = '\0';
 			if (!strstr_ci(line, argv[1]))
 				continue;
-			kprintf("%s: %s\n", f->name, line);
+			kprintf("%s: %s\n", from_here(f->name), line);
 			if (++found == 100) {
 				kprintf("... and more\n");
 				return;
@@ -367,16 +579,48 @@ static void cmd_calc(int argc, char **argv)
 	}
 }
 
+static void cmd_welcome(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	if (fb_ready())
+		app_welcome();
+}
+
+/* One that is not there yet as well. */
+static void cmd_edit(int argc, char **argv)
+{
+	char what[FS_NAME_MAX];
+
+	if (argc < 2) {
+		kprintf("usage: edit <file>\n");
+		return;
+	}
+	strcpy(what, at(argv[1]));
+	if (!*what || fs_is_dir(what))
+		kprintf("edit: %s: that is not a file\n", argv[1]);
+	else if (!fb_ready())
+		kprintf("edit: there are no windows here; try write\n");
+	else
+		app_notepad(what);
+}
+
 static void cmd_open(int argc, char **argv)
 {
-	if (argc < 2)
-		kprintf("usage: open <file>\n");
-	else if (!fs_find(argv[1]))
+	const char *what;
+
+	if (argc < 2) {
+		kprintf("usage: open <file or folder>\n");
+		return;
+	}
+	what = at(argv[1]);
+	if (!fs_exists(what))
 		kprintf("open: %s: no such file\n", argv[1]);
 	else if (!fb_ready())
 		kprintf("open: there are no windows here; try cat\n");
+	else if (fs_is_dir(what))
+		app_folder(what);
 	else
-		app_open_file(argv[1]);
+		app_open_file(what);
 }
 
 static void cmd_timer(int argc, char **argv)
@@ -501,7 +745,11 @@ static void cmd_update(int argc, char **argv)
 		if (update_back() < 0)
 			kprintf("update: there is no version to go back to\n");
 		else
-			kprintf("  %s: type reboot\n", update_line());
+			kprintf("  %s: type reboot\n"
+				"  If that is older than 1.9 it cannot read "
+				"folders. Your files are then\n  not there "
+				"to see, but safe, until you update again.\n",
+				update_line());
 		return;
 	}
 	if (strcmp(what, "from") == 0 && argc > 2) {
@@ -549,6 +797,8 @@ static void cmd_update(int argc, char **argv)
 static void cmd_reboot(int argc, char **argv)
 {
 	if (argc >= 2 && strcmp(argv[1], "now") == 0) {
+		if (vol_waits())
+			update_settle();
 		vol_flush();
 		cpu_reboot();
 	}
@@ -561,6 +811,8 @@ static void cmd_reboot(int argc, char **argv)
 static void cmd_halt(int argc, char **argv)
 {
 	if (argc >= 2 && strcmp(argv[1], "now") == 0) {
+		if (vol_waits())
+			update_settle();
 		vol_flush();
 		kprintf("\nIt is now safe to turn off your computer.\n");
 		cpu_halt();
@@ -755,7 +1007,7 @@ static void cmd_fetch(int argc, char **argv)
 		h->cut ? ", CUT SHORT" : "");
 	name = argc > 2 ? argv[2] : NULL;
 	if (name) {
-		if (fs_write(name, (char *)b, h->len) < 0)
+		if (fs_write(at(name), (char *)b, h->len) < 0)
 			kprintf("fetch: no room for %s\n", name);
 		else
 			kprintf("  saved as %s\n", name);
@@ -798,7 +1050,7 @@ static void pkg_from(const char *what, int yes)
 			goto out;
 		}
 	} else {
-		struct fs_file *f = fs_find(what);
+		struct fs_file *f = fs_find(at(what));
 
 		if (!f) {
 			kprintf("pkg: no file called %s\n", what);
@@ -1147,7 +1399,10 @@ static void cmd_df(int argc, char **argv)
 	kprintf("  used       %u KiB in %u blocks (%u%%)\n",
 		vol_used_kb(), vol_blocks_used(),
 		vol_blocks() ? vol_blocks_used() * 100 / vol_blocks() : 0);
-	kprintf("  files      %d of %d slots\n", fs_count(), vol_max_files());
+	kprintf("  files      %d, folders included, of %d\n", fs_count(),
+		vol_max_files());
+	if (fs_trash_count())
+		kprintf("  in Trash   %d\n", fs_trash_count());
 	kprintf("  state      %s, %u syncs over %u mount%s\n",
 		vol_status(), vol_syncs(), vol_mounts(),
 		vol_mounts() == 1 ? "" : "s");
@@ -1385,7 +1640,9 @@ static void cmd_beep(int argc, char **argv)
 	if (ms > 5000) ms = 5000;
 
 	kprintf("%u Hz for %u ms\n", hz, ms);
-	beep(hz, ms);
+	beep_on(hz);
+	sleep_ms(ms);
+	beep_off();
 }
 
 /* ------------------------------------------------------------------ *
@@ -1651,13 +1908,14 @@ static const struct cmd cmds[] = {
 	{ "about",   "what Orvix is and what is inside it",   cmd_about   },
 	{ "append",  "append a line to a file",               cmd_append  },
 	{ "banner",  "redraw the Orvix banner",               cmd_banner  },
-	{ "beep",    "sound the speaker: beep [hz] [ms]",     cmd_beep    },
+	{ "beep",    "play a tone: beep [hz] [ms]",           cmd_beep    },
 	{ "bench",   "time the blit and the screen clear",    cmd_bench   },
 	{ "calc",    "work out a sum: calc 19.99 * 3",         cmd_calc    },
 	{ "cat",     "print a file",                          cmd_cat     },
+	{ "cd",      "go to a folder; on its own, home",      cmd_cd      },
 	{ "clear",   "clear the screen",                      cmd_clear   },
 	{ "color",   "set foreground/background colour",      cmd_color   },
-	{ "cp",      "copy a file",                           cmd_cp      },
+	{ "cp",      "copy a file or folder",                 cmd_cp      },
 	{ "cpu",     "CPU vendor, model and feature flags",   cmd_cpu     },
 	{ "crash",   "fault on purpose: crash [page|opcode]", cmd_crash   },
 	{ "date",    "read the hardware clock",               cmd_date    },
@@ -1665,37 +1923,42 @@ static const struct cmd cmds[] = {
 	{ "disk",    "the ATA disk the volume lives on",      cmd_disk    },
 	{ "doom",    "run Doom; `doom info` just reports",    cmd_doom    },
 	{ "echo",    "print the arguments",                   cmd_echo    },
+	{ "edit",    "open a file in Notepad, or a new one",  cmd_edit    },
 	{ "fb",      "the framebuffer and where it came from", cmd_fb     },
 	{ "fetch",   "get a page or a file: fetch <url> [file]", cmd_fetch },
-	{ "find",    "lines with a word in them: find <text> [file]", cmd_find },
+	{ "find",    "lines with a word in them: find <text> [file or folder]", cmd_find },
 	{ "format",  "lay the volume down afresh",            cmd_format  },
 	{ "halt",    "save, then stop the machine",           cmd_halt    },
 	{ "help",    "list these commands",                   cmd_help    },
 	{ "hexdump", "dump memory at an address",             cmd_hexdump },
 	{ "history", "show the command history",              cmd_history },
 	{ "keys",    "keyboard shortcuts and editing keys",   cmd_keys    },
-	{ "ls",      "list the files on the volume",          cmd_ls      },
+	{ "ls",      "list what is in this folder, or that one", cmd_ls   },
 	{ "lspci",   "list the devices on the PCI bus",       cmd_lspci   },
 	{ "mem",     "physical and heap memory usage",        cmd_mem     },
 	{ "meminfo", "raw BIOS E820 memory map",              cmd_meminfo },
-	{ "mv",      "rename a file",                         cmd_mv      },
+	{ "mkdir",   "make a folder",                         cmd_mkdir   },
+	{ "mv",      "rename or move a file or folder",       cmd_mv      },
 	{ "net",     "the network card, and our address",    cmd_net     },
-	{ "open",    "open a file in a window",               cmd_open    },
+	{ "open",    "open a file or folder in a window",     cmd_open    },
 	{ "ping",    "see if a machine answers",             cmd_ping    },
 	{ "pkg",     "package manager: list/install/remove",  cmd_pkg     },
-	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },
+	{ "pwd",     "which folder this is",                  cmd_pwd     },
 	{ "reboot",  "save, then restart the machine",        cmd_reboot  },
-	{ "rm",      "delete a file",                         cmd_rm      },
+	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },
+	{ "rm",      "put a file or folder in Trash",         cmd_rm      },
 	{ "sector",  "hex dump one disk sector",              cmd_sector  },
 	{ "set",     "configure look and behaviour",          cmd_set     },
 	{ "sleep",   "pause for N milliseconds",              cmd_sleep   },
 	{ "sync",    "write the volume out now",              cmd_sync    },
 	{ "timer",   "ring in some minutes: timer 5, timer 30s", cmd_timer },
-	{ "update",  "get the latest version: update [status|back]", cmd_update },
+	{ "trash",   "what is in Trash; trash empty, or restore", cmd_trash },
 	{ "uname",   "one-line system identification",        cmd_uname   },
-	{ "usb",     "USB controller and attached devices",   cmd_usb     },
+	{ "update",  "get the latest version: update [status|back]", cmd_update },
 	{ "uptime",  "time since boot",                       cmd_uptime  },
+	{ "usb",     "USB controller and attached devices",   cmd_usb     },
 	{ "ver",     "version and build information",         cmd_ver     },
+	{ "welcome", "choose the look of it all again",       cmd_welcome },
 	{ "write",   "write a line to a file (overwrites)",   cmd_write   },
 	{ NULL, NULL, NULL }
 };
@@ -1760,6 +2023,10 @@ static void prompt(void)
 
 	vga_set_color(VGA_LGREEN, VGA_BLACK);
 	vga_puts("orvix");
+	if (cwd[0]) {
+		vga_puts(":");
+		vga_puts(fs_base(cwd));
+	}
 	vga_set_color(VGA_DGREY, VGA_BLACK);
 	vga_puts("> ");
 	vga_restore_color(saved);
@@ -1904,18 +2171,40 @@ static void readline(char *out)
 /* ------------------------------------------------------------------ *
  * Dispatch
  * ------------------------------------------------------------------ */
+/* Words end at a space. One that has to have spaces in it goes in quotes,
+ * or has a backslash before each. Quotes further on in a word are only
+ * letters: there are more of those in HTML than in file names. */
 static int tokenize(char *line, char **argv)
 {
 	int argc = 0;
+	char *out, *end;
 
 	while (*line && argc < ARGV_MAX) {
 		while (*line == ' ' || *line == '\t')
 			*line++ = '\0';
 		if (!*line)
 			break;
-		argv[argc++] = line;
-		while (*line && *line != ' ' && *line != '\t')
-			line++;
+		if (*line == '"') {
+			for (end = line + 1; *end && *end != '"'; end++)
+				;
+			if (*end && (!end[1] || end[1] == ' ')) {
+				argv[argc++] = line + 1;
+				*end = '\0';
+				line = end + 1;
+				continue;
+			}
+		}
+		argv[argc++] = out = line;
+		while (*line && *line != ' ' && *line != '\t') {
+			if (*line == '\\' && line[1] == ' ')
+				line++;
+			*out++ = *line++;
+		}
+		if (out != line) {
+			*out = '\0';
+			if (*line)
+				*line++ = '\0';
+		}
 	}
 	return argc;
 }
@@ -1988,14 +2277,14 @@ void shell_list_commands(void)
 /* ---- completion ----
  *
  * The first word completes against the command table; anything after it
- * completes against the filenames on the volume, because every command
+ * completes against what is in the folder it names, because every command
  * that takes an argument at all takes a filename. The candidates are
  * left in a table the caller can list, rather than printed here: the
  * windowed terminal has nowhere for a kprintf to go at this point.
  */
 #define CAND_MAX 48
-static const char *cands[CAND_MAX];
-static int         ncands;
+static char cands[CAND_MAX][FS_NAME_MAX + 16];
+static int  ncands;
 
 int         shell_candidate_count(void) { return ncands; }
 
@@ -2009,9 +2298,26 @@ static int word_start(const char *buf, int pos)
 {
 	int i = pos;
 
-	while (i > 0 && buf[i - 1] != ' ' && buf[i - 1] != '\t')
+	while (i > 0 && ((buf[i - 1] != ' ' && buf[i - 1] != '\t') ||
+			 (i > 1 && buf[i - 2] == '\\')))
 		i--;
 	return i;
+}
+
+/* A name the way it is typed, and a slash after a folder. 0: too long. */
+static int as_typed(const char *name, int dir, char *out, int room)
+{
+	int n = 0;
+
+	for (; *name && n < room - 3; name++) {
+		if (*name == ' ')
+			out[n++] = '\\';
+		out[n++] = *name;
+	}
+	if (dir)
+		out[n++] = '/';
+	out[n] = '\0';
+	return !*name;
 }
 
 /* The longest prefix every candidate shares, so that a partial match
@@ -2033,26 +2339,41 @@ static int common_prefix(int from)
 int shell_complete(char *buf, int cap, int *len, int *pos)
 {
 	int ws = word_start(buf, *pos);
-	int wl = *pos - ws;
+	int wl;
 	int first = (ws == 0);
-	int i, n;
+	int i, n, only = strncmp(buf, "cd ", 3) == 0;
 
 	ncands = 0;
 	if (*pos != *len)
 		return 0;		/* only at the end of the line */
 
 	if (first) {
+		wl = *pos;
 		for (i = 0; cmds[i].name && ncands < CAND_MAX; i++)
-			if (strncmp(cmds[i].name, buf + ws, (size_t)wl) == 0)
-				cands[ncands++] = cmds[i].name;
+			if (strncmp(cmds[i].name, buf, (size_t)wl) == 0)
+				strcpy(cands[ncands++], cmds[i].name);
 	} else {
-		int fn = fs_count();
+		char dir[FS_NAME_MAX], typed[FS_NAME_MAX];
 
-		for (i = 0; i < fn && ncands < CAND_MAX; i++) {
+		/* The folder is as far as the last slash. */
+		for (i = *pos; i > ws && buf[i - 1] != '/'; i--)
+			;
+		for (n = 0; ws < i && n < FS_NAME_MAX - 1; ws++)
+			if (buf[ws] != '\\')
+				typed[n++] = buf[ws];
+		typed[n] = '\0';
+		ws = i;
+		wl = *pos - ws;
+		if (!fs_path(cwd, typed, dir))
+			return 0;
+		for (i = 0; i < fs_count() && ncands < CAND_MAX; i++) {
 			struct fs_file *f = fs_at(i);
 
-			if (f && strncmp(f->name, buf + ws, (size_t)wl) == 0)
-				cands[ncands++] = f->name;
+			if (fs_in(f->name, dir) && (f->dir || !only) &&
+			    as_typed(fs_base(f->name), f->dir, cands[ncands],
+				     sizeof(cands[0])) &&
+			    strncmp(cands[ncands], buf + ws, (size_t)wl) == 0)
+				ncands++;
 		}
 	}
 
@@ -2064,8 +2385,9 @@ int shell_complete(char *buf, int cap, int *len, int *pos)
 		memcpy(buf + ws, cands[0], (size_t)n);
 		*len = *pos = ws + n;
 		/* A single match is finished, so leave the separator the
-		 * next word needs; a shared prefix is not. */
-		if (ncands == 1)
+		 * next word needs; a shared prefix is not, and nor is a
+		 * folder. */
+		if (ncands == 1 && buf[*len - 1] != '/')
 			buf[(*len)++] = ' ';
 		*pos = *len;
 		buf[*len] = '\0';

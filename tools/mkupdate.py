@@ -56,8 +56,9 @@ def version():
 def main(build, out):
     v = version()
     stage1, stage2, kernel = parts(build)
-    if v.encode() not in kernel:
-        sys.exit(f"mkupdate: {build}/kernel.bin is not version {v}")
+    with open(os.path.join(build, "kernel.raw"), "rb") as f:
+        if v.encode() not in f.read():
+            sys.exit(f"mkupdate: what is in {build} is not version {v}")
     data = pack(stage1, stage2, kernel)
     os.makedirs(out, exist_ok=True)
     name = f"orvix-{v}.bin"

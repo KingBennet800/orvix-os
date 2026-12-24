@@ -6,6 +6,8 @@
  */
 #include "gui.h"
 #include "dec.h"
+#include "icon.h"
+#include "files.h"
 
 #define SE_MAX   24
 #define SE_ROW   40
@@ -16,7 +18,7 @@ enum { SE_APP, SE_SUM, SE_PKG, SE_FILE, SE_SETTING, SE_WEB };
 
 struct hit {
 	int  kind, id;
-	char name[40];
+	char name[FS_NAME_MAX];		/* of a file, all of it */
 	char note[64];
 };
 
@@ -68,6 +70,22 @@ static int se_text(const struct fs_file *f)
 	return f->size > 0;
 }
 
+/* What was thrown away stays out of it, and what is not a person's. */
+static int se_looks(const struct fs_file *f)
+{
+	return f && strcmp(f->name, FS_TRASH) && !fs_in_trash(f->name) &&
+	       !fs_is_system(f->name);
+}
+
+static void se_where(const struct fs_file *f, char *out, int room)
+{
+	char up[FS_NAME_MAX];
+
+	fs_parent(f->name, up);
+	snprintf(out, (size_t)room, "%s in %s", f->dir ? "Folder" : "File",
+		 up[0] ? fs_base(up) : "Home");
+}
+
 static void se_find(struct search *s)
 {
 	const char *t = s->text;
@@ -108,11 +126,10 @@ static void se_find(struct search *s)
 	for (i = 0; i < fs_count(); i++) {
 		struct fs_file *f = fs_at(i);
 
-		if (f && strstr_ci(f->name, t)) {
+		if (*t && se_looks(f) && strstr_ci(fs_base(f->name), t)) {
 			h = se_add(s, SE_FILE, i, f->name);
 			if (h)
-				snprintf(h->note, sizeof(h->note),
-					 "File, %u bytes", f->size);
+				se_where(f, h->note, sizeof(h->note));
 		}
 	}
 	for (i = 0; i < S_COUNT; i++)
@@ -131,7 +148,8 @@ static void se_find(struct search *s)
 		struct fs_file *f = fs_at(i);
 		const char *at;
 
-		if (!f || strstr_ci(f->name, t) || !se_text(f))
+		if (!se_looks(f) || strstr_ci(fs_base(f->name), t) ||
+		    !se_text(f))
 			continue;
 		at = strstr_ci(f->data, t);
 		if (!at)
@@ -174,6 +192,7 @@ static void search_draw(struct window *w)
 		int sel = s->top + i == s->sel, nw;
 		u32 ink = sel ? C_WHITE : C_TEXT;
 		u32 dim = sel ? C_WHITE : C_TEXT_3;
+		const char *name;
 
 		y = w->y + SE_TOP + i * SE_ROW;
 		if (sel)
@@ -184,11 +203,10 @@ static void search_draw(struct window *w)
 		else if (h->kind == SE_SUM)
 			fb_text_f(x + 11, y + 9, "=", FONT_UI_BOLD, dim);
 		else if (h->kind == SE_FILE) {
-			fb_round_frame_aa(x + 9, y + 10, 14, 17, 2, dim, 255,
-					  1);
-			fb_hline(x + 12, y + 15, 8, dim);
-			fb_hline(x + 12, y + 19, 8, dim);
-			fb_hline(x + 12, y + 23, 5, dim);
+			const struct fs_file *f = fs_find(h->name);
+
+			icon_draw(f ? file_mark(f) : I_FOLDER, x + 16,
+				  y + SE_ROW / 2 - 2, 26, ICON_PLAIN);
 		} else if (h->kind == SE_PKG) {
 			rail_picture(-2, x + 16, y + SE_ROW / 2 - 2, 28);
 		} else if (h->kind == SE_SETTING) {
@@ -199,10 +217,11 @@ static void search_draw(struct window *w)
 			fb_hline(x + 10, y + 18, 13, dim);
 			fb_vline(x + 16, y + 12, 13, dim);
 		}
-		nw = fb_text_wf(h->name, FONT_UI_BOLD);
+		name = h->kind == SE_FILE ? fs_base(h->name) : h->name;
+		nw = fb_text_wf(name, FONT_UI_BOLD);
 		if (nw > w->w / 2)
 			nw = w->w / 2;
-		ui_text_fit(x + 38, y + 9, nw, h->name, FONT_UI_BOLD, ink);
+		ui_text_fit(x + 38, y + 9, nw, name, FONT_UI_BOLD, ink);
 		ui_text_fit(x + 50 + nw, y + 9, w->w - 28 - 74 - nw, h->note,
 			    FONT_UI, dim);
 	}
@@ -215,7 +234,6 @@ static void se_go(struct window *w, int i)
 	struct search *s = w->data;
 	struct hit h;
 	char words[SE_WORDS];
-	struct fs_file *f;
 
 	if (i < 0 || i >= s->n)
 		return;
@@ -240,9 +258,8 @@ static void se_go(struct window *w, int i)
 		break;
 	case SE_FILE:
 		/* By name: the list may have moved since it was made. */
-		f = fs_find(h.name);
-		if (f)
-			app_open_file(f->name);
+		if (fs_exists(h.name))
+			app_open_file(h.name);
 		break;
 	case SE_SETTING:
 		app_setting(h.id);

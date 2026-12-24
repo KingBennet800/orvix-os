@@ -187,10 +187,8 @@ static const char *hopeless(void)
 	return NULL;
 }
 
-/* It has run for a while: from now on this is the one to start. */
-static void settle_in(void)
+static void settle_disk(void)
 {
-	proven = 1;
 	if (hopeless() || !on_trial)
 		return;
 	if (sec[SEC_TRIAL]) {		/* the loader could not change them */
@@ -209,6 +207,20 @@ static void settle_in(void)
 	trying[0] = skip[0] = '\0';
 	conf_save();
 	serial_puts("[orvix] update: this version works, and stays\n");
+}
+
+/* It has run for a while, or well enough to be asked to stop: from now on
+ * this is the one to start. Only now may the volume become something the
+ * one before it cannot read. */
+void update_settle(void)
+{
+	if (proven)
+		return;
+	proven = 1;
+	settle_disk();
+	vol_hold(0);
+	if (vol_version() < 3)
+		fs_home();
 }
 
 /* Start the other one next time. */
@@ -284,7 +296,8 @@ void update_check(int now)
 		return;
 	next_at = timer_ms() + NEXT_CHECK;
 	by_hand = install = now;
-	no = hopeless();
+	no = on_trial ? "This version is still on trial: ask in a moment" :
+	     hopeless();
 	if (no) {
 		done(no);
 		return;
@@ -491,7 +504,7 @@ void update_poll(void)
 		next_at = now + FIRST_CHECK;
 	}
 	if (!proven && now - born >= PROVEN)
-		settle_in();
+		update_settle();
 	if (state == ST_ASK || state == ST_FETCH)
 		step_web();
 	else if (state != ST_IDLE)
@@ -505,10 +518,15 @@ void update_init(void)
 {
 	conf_load();
 	on_trial = our_slot() && g_boot->trial;
-	if (hopeless())
+	if (hopeless()) {
+		update_settle();
 		return;
+	}
 	if (sec[SEC_TRIAL])
 		on_trial = 1;
+	vol_hold(on_trial);
+	if (!on_trial && vol_version() < 3)
+		fs_home();
 	if (on_trial || ata_read(PREV_LBA, 1, prev) < 0 ||
 	    !is_sector0(prev) || !prev[SEC_TRIAL])
 		return;

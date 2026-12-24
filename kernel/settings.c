@@ -33,6 +33,7 @@ static const char *const ch_width[]   = { "Small", "Medium", "Large" };
 static const char *const ch_dbl[]     = { "Maximise", "Minimise" };
 static const char *const ch_open[]    = { "Cascade", "Centred" };
 static const char *const ch_update[]  = { "Automatic", "Ask", "Off" };
+static const char *const ch_volume[]  = { "Off", "Low", "Medium", "Full" };
 static const char *const ch_speed[]   = { "Auto", "Full", "Light" };
 static const char *const ch_scale[]   = { "Auto", "100%", "150%", "200%" };
 
@@ -122,6 +123,12 @@ static struct setting tbl[S_COUNT] = {
 	[S_SPEED] = ENUMV("system.effects", "Effects",
 			  "Light is for slow machines, UTM SE among them",
 			  SC_SYSTEM, 0, ch_speed),
+	[S_VOLUME] = ENUMV("sound.volume", "Volume",
+			   "For everything that makes a sound",
+			   SC_SYSTEM, 2, ch_volume),
+	[S_SOUNDS] = BOOL("sound.system", "System sounds",
+			  "Starting, notices, screenshots, emptying Trash",
+			  SC_SYSTEM, 1),
 	[S_SERIAL] = BOOL("system.serial", "Mirror to serial",
 			  "Copy console output to COM1",
 			  SC_SYSTEM, 1),
@@ -193,6 +200,17 @@ enum { THEME_PAPER, THEME_INK, THEME_SLATE, THEME_MONO };
 u32 cfg_accent(int i)
 {
 	return accents[i][0];
+}
+
+/* A window of a theme: itself, its title, its words and its lines. */
+void cfg_theme_sample(int t, u32 out[4])
+{
+	const struct palette *p = &palettes[t & 3];
+
+	out[0] = p->win;
+	out[1] = p->head;
+	out[2] = p->text;
+	out[3] = p->sep;
 }
 
 /* The new look has a little of the accent in all of its greys. Mono stays

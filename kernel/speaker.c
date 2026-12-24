@@ -3,9 +3,10 @@
  * PIT channel 2 drives the speaker instead of an interrupt line. Load it
  * with a divisor in square-wave mode and the output pin oscillates at
  * 1193182 / divisor Hz; port 0x61 bits 0 and 1 gate that signal through
- * to the cone.
+ * to the cone. With a sound card there is something better to do it.
  */
 #include "include/orvix.h"
+#include "sound.h"
 
 #define PIT_FREQ 1193182u
 
@@ -15,6 +16,11 @@ void beep_on(u32 hz)
 {
 	u32 div;
 
+	sounding = 1;
+	if (sound_ready()) {
+		sound_tone(hz);
+		return;
+	}
 	if (hz < 20)
 		hz = 20;
 	if (hz > 20000)
@@ -33,17 +39,23 @@ void beep_on(u32 hz)
 	 * chipset and clobbering it has been known to wedge the NMI
 	 * status latches. */
 	outb(0x61, (u8)(inb(0x61) | 0x03));
-	sounding = 1;
 }
 
 void beep_off(void)
 {
-	outb(0x61, (u8)(inb(0x61) & ~0x03));
+	if (sound_ready())
+		sound_tone(0);
+	else
+		outb(0x61, (u8)(inb(0x61) & ~0x03));
 	sounding = 0;
 }
 
 void beep(u32 hz, u32 ms)
 {
+	if (sound_ready()) {		/* nobody has to wait for that */
+		sound_note(hz, 0, ms, 30, 0);
+		return;
+	}
 	beep_on(hz);
 	sleep_ms(ms);
 	beep_off();

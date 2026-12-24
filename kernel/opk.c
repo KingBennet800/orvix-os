@@ -66,7 +66,8 @@ static int good_file(const char *s)
 	int n;
 
 	if (*s == '.' || ends(s, ".opk") || !strcmp(s, "pkg.state") ||
-	    !strcmp(s, "settings.cfg"))
+	    !strcmp(s, "settings.conf") || !strcmp(s, "update.conf") ||
+	    !strcmp(s, "clock.state"))
 		return 0;
 	for (n = 0; s[n]; n++)
 		if (!((s[n] >= 'a' && s[n] <= 'z') ||

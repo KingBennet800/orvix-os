@@ -52,8 +52,8 @@ anything](#building-without-losing-anything).
 | Browser (beta) | Text, pictures, links, tables and forms, over HTTPS |
 | Preview | PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, QOI, PNM, SVG and PDF, each with a decoder written here |
 | Packages | `.opk` files that can carry programs, versions, dependency resolution |
-| Storage | ATA PIO disk driver and its own on-disk filesystem; files, settings and packages survive a reboot |
-| Sound | PC speaker, PIT channel 2 |
+| Storage | ATA PIO disk driver and its own on-disk filesystem, with folders; files, settings and packages survive a reboot |
+| Sound | Intel HD Audio, AC'97 and Sound Blaster 16, through a mixer of its own; the PC speaker without them |
 | Userland | A shell with history, cursor editing and tab completion |
 
 It also understands Multiboot 1, so GRUB can boot `build/kernel.elf` directly
@@ -100,7 +100,7 @@ controls minimise, maximise and close.
 | Always present | |
 |---|---|
 | Terminal | The full shell, in a window. Several can run at once. |
-| Files | Everything on the volume: open, edit, rename and delete |
+| Files | Folders, drag and drop, undo and Trash: see [Files](#files) |
 | Tasks | What there is to do, kept in `tasks.txt` |
 | Package Manager | Browse, install and remove packages |
 | Browser | The web, or the parts of it that are mostly words. A beta |
@@ -108,6 +108,8 @@ controls minimise, maximise and close.
 | Calculator | Decimals to twelve digits, mouse or keyboard |
 | Disks | The volume, the drive under it, and what is stored |
 | Disk Sectors | Any sector of the disk, in hex |
+| Player | WAV files, with a scrubber |
+| Welcome | The first time only: the look, the theme and the accent. `welcome` brings it back |
 | About | Live memory bars, CPU, display and pointer |
 | Settings | Appearance, layout, behaviour, updates, and what is in beta |
 
@@ -118,7 +120,7 @@ controls minimise, maximise and close.
 | Notepad * | Text editor with undo, find, and copy and paste |
 | Sheet * | A small spreadsheet: sums, `SUM`, `AVG`, `MIN`, `MAX` and `COUNT` |
 | Paint * | Brushes, colours, fill and undo; saves PNG pictures |
-| Tones | A step sequencer for the PC speaker |
+| Tones | A step sequencer |
 | Monitor | Memory, heap and files in use, and the heap over two minutes |
 | Puzzle, Snake | Two games |
 | Doom | If the build was given the engine and the game data |
@@ -128,6 +130,27 @@ Those with a * are there from the start.
 ![Preview, Paint, Tasks and Search](docs/apps.png)
 
 ![Files and the viewer](docs/files.png)
+
+### Files
+
+It begins with Documents, Pictures and Downloads, and folders go as deep as
+you like. Drag things into a folder, onto one of the places at the side or
+into another Files window; Ctrl or Shift clicks choose several, and Ctrl-Z
+takes back the last move, rename or delete. A window that has a file open
+follows it when the file is moved.
+
+What you delete goes to Trash, which can put it back where it was. It is
+only gone once you empty Trash.
+
+Notepad, Paint, Sheet, Preview and the Browser all ask where to save with the
+same window, and it can make a folder on the way.
+
+### Sound
+
+Orvix plays through Intel HD Audio, AC'97 or a Sound Blaster 16, whichever it
+finds, and falls back to beeps from the PC speaker. Up to 24 notes sound at
+once. *Volume* and *System sounds* are in Settings, System. Player opens
+WAV files of 8 to 32 bits. There is no MP3.
 
 ### Preview
 
@@ -306,7 +329,7 @@ fetch <url> [file]    get a page, or save it
 ![The Browser](docs/browser.png)
 
 The Browser shows text, pictures, links, lists, tables and forms. It does not
-do CSS, JavaScript, sound or video, so sites that are built by a script come
+do CSS, JavaScript or video, nor sound, so sites that are built by a script come
 out empty. Text is ASCII: accents are dropped and other alphabets show as
 `?`.
 
@@ -391,20 +414,23 @@ cannot be written to. Every write is followed by an explicit `FLUSH CACHE`
 ### The volume
 
 On top of that sits a small FAT-style filesystem, 34 MiB into the disk, past
-the kernel and the EFI partition. It holds up to 64 files.
+the kernel and the EFI partition. It holds up to 2048 files and folders.
 
 | Offset from LBA 69632 | Contents |
 |---|---|
 | sector 0 | Superblock: magic, block size, block count, label, which table is current |
 | sectors 1–16 | Allocation table A, one 16-bit entry per block |
-| sectors 17–24 | Directory A, 64 entries of 64 bytes |
 | sectors 32+ | Data, in 4 KiB blocks |
-| after the data | Allocation table B and directory B |
+| after the data | Allocation table B |
 
 An allocation table is also the free map: `0` is a free block, `0xffff`
 ends a file, anything else is the next block of it. One structure rather
 than a bitmap plus an extent list means there is a single thing to keep
 consistent, which matters more here than packing density.
+
+The directory is a chain of blocks like any file, with 256 bytes an entry,
+and the superblock says where it begins. Names in it are whole paths, up to
+111 letters of them, so a folder is an entry with nothing in it.
 
 You can see it for yourself: **Disk Sectors** reads any LBA on the drive
 and names the region it falls in. LBA 69632 is the superblock, with `ORVX`
@@ -414,8 +440,9 @@ in the first four bytes and the volume label in plain text.
 
 ### Losing power half way
 
-A save never touches anything the last save wrote. The files go into blocks
-the current table marks free; the new table and directory go into whichever
+A save never touches anything the last save wrote. A file that has not
+changed stays where it is. One that has goes into blocks the current table
+marks free, and so does the new directory; the new table goes into whichever
 of A and B is not in use; and then one write, the superblock, says which
 copy is current. A disk either completes a one-sector write or does not, so
 at every moment there is one whole save on the disk, the old one or the new
@@ -428,13 +455,15 @@ power after every single sector of every save.
 The volume used to overwrite its data in place, and called that safe
 because the table went down last. It was not: the old table then described
 blocks holding somebody else's bytes. Volumes from then still mount, and
-move to the new layout the first time they are saved.
+move to the new layout the first time they are saved. So do those from
+before there were folders, though not while an update is on trial: the older
+Orvix it may have to go back to could not read them.
 
 ### When it writes
 
 Changing a file marks the volume dirty and stamps the time. The desktop
 and the shell both call `vol_tick()` from their idle paths, which writes
-everything out once about a second has passed with no further changes --
+what changed once about a second has passed with no further changes --
 so typing into Notepad is a memory copy per keystroke, not a disk write
 per keystroke, and the file is on the disk a moment after you stop.
 
@@ -486,14 +515,14 @@ boot log and `df` both say so.
 | Settings | `settings.conf`, written whenever a value changes, read at boot |
 | Packages | `pkg.state`, so the rail comes up with the same applications |
 | Calendar notes | `calendar.txt`, one `YYYY-MM-DD note` line per day |
-| Spreadsheets | `book1.sheet`, one `A1=content` line per cell |
+| Spreadsheets | Any `.sheet` file, one `A1=content` line per cell |
 | Snake high score | `snake.score` |
 | Tones patterns | `tones.seq` |
 | Tasks | `tasks.txt`, one `[ ] something` line each, `[x]` when done |
 | Alarm | `clock.state` |
 
-All of them are plain text you can `cat`, and the formats are the obvious
-ones, so the calendar file is readable without the calendar.
+Apart from pictures and sounds, all of them are plain text you can `cat`,
+and the formats are the obvious ones, so the calendar file is readable without the calendar.
 
 ### Building without losing anything
 
@@ -729,11 +758,14 @@ Ctrl-L to clear, Ctrl-C to abandon, Ctrl-Alt-Del to reboot.
 about     what Orvix is and what is inside it
 append    append a line to a file
 banner    redraw the Orvix banner
-beep      sound the speaker: beep [hz] [ms]
+beep      play a tone: beep [hz] [ms]
 bench     time the blit and the screen clear
+calc      work out a sum: calc 19.99 * 3
 cat       print a file
+cd        go to a folder; on its own, home
 clear     clear the screen
 color     set foreground/background colour
+cp        copy a file or folder
 cpu       CPU vendor, model and feature flags
 crash     fault on purpose: crash [page|opcode]
 date      read the hardware clock
@@ -741,33 +773,42 @@ df        how full the on-disk volume is
 disk      the ATA disk the volume lives on
 doom      run Doom; `doom info` just reports
 echo      print the arguments
+edit      open a file in Notepad, or a new one
 fb        the framebuffer and where it came from
 fetch     get something from the web
+find      lines with a word in them
 format    lay the volume down afresh
 halt      save, then stop the machine
 help      list these commands
 hexdump   dump memory at an address
 history   show the command history
 keys      keyboard shortcuts and editing keys
-ls        list the files on the volume
+ls        list what is in this folder, or that one
 lspci     list the devices on the PCI bus
 mem       physical and heap memory usage
 meminfo   raw BIOS E820 memory map
+mkdir     make a folder
+mv        rename or move a file or folder
 net       the network card and address
+open      open a file or folder in a window
 ping      see whether another machine answers
 pkg       package manager: list/install/remove
+pwd       which folder this is
 redraw    force a full repaint of the screen
 reboot    save, then restart the machine
-rm        delete a file
+rm        put a file or folder in Trash
 sector    hex dump one disk sector
 set       configure look and behaviour
 sleep     pause for N milliseconds
 sync      write the volume out now
+timer     ring in some minutes: timer 5
+trash     what is in Trash; trash empty, trash restore
 uname     one-line system identification
 update    get the latest version: update [status|back]
 usb       USB controller and attached devices
 uptime    time since boot
 ver       version and build information
+welcome   choose the look of it all again
 write     write a line to a file (overwrites)
 ```
 
@@ -797,7 +838,10 @@ BIOS
     │    selects a VESA linear-framebuffer mode
     │    installs a flat GDT, sets CR0.PE and jumps
     │
-    └─ kernel   (kernel/, loaded at 0x100000)
+    ├─ unzip    (boot/unzip.S, in front of the packed kernel)
+    │    moves itself out of the way, unpacks    -> 0x100000
+    │
+    └─ kernel   (kernel/)
          zeroes .bss, builds a stack, runs kmain()
 
 UEFI
@@ -815,7 +859,7 @@ UEFI
 |---|---|
 | 0 | Stage 1 boot sector, `0x55AA` signature, MBR partition table at 446, and at 404 which slot to start |
 | 1–31 | Stage 2 loader (reserved region; the build fails if it overflows) |
-| 32–2047 | Kernel, flat binary, loaded to 1 MiB (the build fails if it overflows) |
+| 32–2047 | Kernel, packed, loaded to 1 MiB (the build fails if it overflows) |
 | 2048–67583 | EFI System Partition, 32 MiB, FAT16 |
 | 67584 | The boot sector to go back to |
 | 67585–69631 | The second slot: a stage 2 and a kernel, laid out like 1–2047 |
@@ -936,6 +980,7 @@ stay. Importing a new zip makes a second machine, with a disk of its own.
 ```
 boot/stage1.S      512-byte boot sector: find and load stage 2
 boot/stage2.S      E820, A20, kernel load, VESA mode, GDT, protected mode
+boot/unzip.S       unpacks the kernel, once in memory; unzip.c
 boot/uefi.c        UEFI loader; uefi_enter.S leaves long mode for the kernel
 boot/*.ld          linker scripts with size assertions
 
@@ -960,7 +1005,9 @@ kernel/glass.c     liquid glass, for the dock and the buttons
 kernel/gui.c       window manager, rail, system menu, app registry
 kernel/wall.c      the wallpaper
 kernel/settings.c  every setting, the themes, settings.conf
-kernel/apps.c      terminal, about, files, viewer, calculator, alerts
+kernel/apps.c      terminal, about, viewer, calculator, alerts
+kernel/files.c     Files, and the window every application opens and saves with
+kernel/welcome.c   what a new disk starts with
 kernel/apps2.c     package manager, settings, puzzle, monitor
 kernel/apps3.c     disks, disk sectors
 kernel/apps4.c     calendar, sheet, snake, tones
@@ -1003,7 +1050,9 @@ kernel/uhci.c      USB 1 host controller
 kernel/usbhid.c    USB keyboards, mice and tablets
 kernel/keyboard.c  PS/2 scancode set 1
 kernel/mouse.c     PS/2 mouse on IRQ12, IntelliMouse wheel
-kernel/speaker.c   PC speaker
+kernel/sound.c     the mixer, HD Audio, AC'97 and Sound Blaster 16
+kernel/player.c    Player
+kernel/speaker.c   PC speaker, when there is nothing better
 kernel/timer.c     PIT
 kernel/rtc.c       CMOS clock
 kernel/serial.c    COM1 debug mirror
@@ -1013,6 +1062,7 @@ kernel/divmod64.c  64-bit division helpers, so no 32-bit libgcc is needed
 tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
 tools/boot-matrix.py   boot tests
 tools/app-test.py      uses every application
+tools/sound-test.py    listens to every sound card
 tools/crypto-test.py, page-test.py, picture-test.py, preview-test.py, hid-test.py, dec-test.py, net-test.py   the rest
 tools/mkupdate.py      packs a build for a running Orvix to update to
 tools/make-utm.py      packs the disk as a machine for UTM
@@ -1040,11 +1090,11 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
   loop, so a shell command that blocks also blocks the UI until it returns.
 - **Programs are not contained.** With no ring 3, a program from a package
   can do anything the kernel can. Packages are not signed.
-- **Small storage.** One flat list of up to 64 files, held in memory while
-  the machine runs, on ATA disks only. No SATA in AHCI mode, no NVMe, no USB
+- **Small storage.** Up to 2048 files in 16 MiB, held in memory while the
+  machine runs, on ATA disks only. No SATA in AHCI mode, no NVMe, no USB
   sticks.
 - **No SMP, no ACPI.** PCI is enumerated, but only to find the USB
-  controllers and the network card.
+  controllers, the network card and the sound card.
 - **Wired network only**, IPv4 only, and only Intel cards of one family.
 - **USB is keyboards, mice and tablets only.**
 - **No graphics driver.** The framebuffer comes from firmware and its

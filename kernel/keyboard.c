@@ -246,6 +246,7 @@ int kbd_caps(void) { return caps; }
  * break codes -- so this answers for either keyboard. */
 int kbd_alt_held(void) { return alt; }
 int kbd_shift_held(void) { return shift; }
+int kbd_ctrl_held(void) { return ctrl; }
 
 /* Push the lock state to the keyboard's LEDs.
  *

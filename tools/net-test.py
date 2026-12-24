@@ -26,6 +26,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -34,6 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PIL import Image
 
+import mkkernel
 import mkupdate
 import orvixvol
 
@@ -440,6 +442,8 @@ class Machine:
         time.sleep(2.5)
         self.m = socket.socket(socket.AF_UNIX)
         self.m.connect(self.path(".sock"))
+        self.key("esc")                 # Welcome, on a blank disk
+        time.sleep(.5)
 
     def log(self):
         try:
@@ -684,16 +688,16 @@ def group_pictures():
     on_screen("one on its own", RED_PNG)
     m.key("tab", "tab", "ret")          # past Open in Preview, to Save
     end = time.time() + 30
-    while time.time() < end and "red.png" not in \
+    while time.time() < end and "Downloads/red.png" not in \
             orvixvol.read(m.path(".img")):
         time.sleep(.5)
-    ok &= report(orvixvol.read(m.path(".img")).get("red.png") ==
+    ok &= report(orvixvol.read(m.path(".img")).get("Downloads/red.png") ==
                  PICS["/red.png"], "pictures", "saved")
     m.key("ctrl-l")
     m.type("about:start\n")
     on_screen("put away", RED_PNG, there=False)
     m.key("ctrl-l")
-    m.type("file:red.png\n")
+    m.type("file:Downloads/red.png\n")
     on_screen("and opened from the volume", RED_PNG)
     m.key("ctrl-l")
     m.type(f"http://a.test:{PORT['pics']}/red.png\n")
@@ -741,12 +745,12 @@ def group_browser():
     end = time.time() + 30              # the volume is written after a lull
     while True:
         have = orvixvol.read(m.path(".img"))
-        if "life.opk" in have or time.time() > end:
+        if "Downloads/life.opk" in have or time.time() > end:
             break
         time.sleep(.5)
-    ok &= report(have.get("life.opk") == FILES["life.opk"], "browser",
+    ok &= report(have.get("Downloads/life.opk") == FILES["life.opk"], "browser",
                  "which is saved", str(sorted(have)))
-    ok &= report("download" not in have and "download.html" not in have,
+    ok &= report(not [f for f in have if "/download" in f],
                  "browser", "a page cannot use the browser's own links")
     return ok & report(m.close(), "browser", "still running")
 
@@ -905,11 +909,22 @@ def group_badcable():
 # ---- updating itself --------------------------------------------------
 def edition(version, spoil=lambda k: k):
     """This build, going by another version."""
-    s1, s2, k = mkupdate.parts(WORK)
     mine = mkupdate.version()
     assert len(mine) == len(version)
-    return mkupdate.pack(s1, s2, spoil(k.replace(mine.encode(),
-                                                 version.encode())))
+    # The number is inside what is packed, and stage 2 knows how many sectors
+    # that comes to.
+    with tempfile.TemporaryDirectory(dir=WORK) as d:
+        raw, out = os.path.join(d, "kernel.raw"), os.path.join(d, "kernel.bin")
+        with open(os.path.join(WORK, "kernel.raw"), "rb") as f:
+            was = f.read()
+        with open(raw, "wb") as f:
+            f.write(was.replace(mine.encode(), version.encode()))
+        mkkernel.main(raw, os.path.join(WORK, "unzip.bin"), out)
+        subprocess.run(["make", "-s", "-C", ROOT, f"BUILD={d}", "-o", out,
+                        os.path.join(d, "stage1.bin")], check=True,
+                       stdout=subprocess.DEVNULL)
+        s1, s2, k = mkupdate.parts(d)
+    return mkupdate.pack(s1, s2, spoil(k))
 
 
 def publish(place, version, data, text=None):

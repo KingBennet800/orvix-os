@@ -40,6 +40,9 @@ jobs:
       - name: Using every application
         run: python3 tools/app-test.py
 
+      - name: Sound, on every card
+        run: python3 tools/sound-test.py
+
       - name: Boot every supported way
         run: python3 tools/boot-matrix.py
 

@@ -44,7 +44,9 @@ kernel_stack_bottom:
 	.skip 65536				/* 64 KiB kernel stack */
 kernel_stack_top:
 
-	.section .text
+	/* At 1 MiB + 512 exactly, and nothing between the jump above and
+	 * here that changes: see boot/unzip.S. */
+	.section .text.start, "ax"
 	.globl _kstart
 	.type _kstart, @function
 _kstart:
@@ -77,6 +79,8 @@ _kstart:
 	hlt
 	jmp	.Lhang
 	.size _kstart, . - _kstart
+
+	.section .text
 
 /* ------------------------------------------------------------------ *
  * Load a new GDT and reload every selector.

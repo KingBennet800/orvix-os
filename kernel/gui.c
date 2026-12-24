@@ -22,6 +22,8 @@
 #include "net.h"
 #include "opk.h"
 #include "update.h"
+#include "files.h"
+#include "sound.h"
 
 /* ------------------------------------------------------------------ *
  * Pointer
@@ -453,7 +455,7 @@ struct window *win_open(const char *title, int x, int y, int w, int h)
 	p->min_w = WIN_MIN_W;
 	p->min_h = WIN_MIN_H;
 
-	if (cfg(S_OPEN_SIDE) == 1) {			/* centre */
+	if (cfg(S_OPEN_SIDE) == 1 || x < 0) {		/* centre */
 		p->x = ax + (aw - p->w) / 2;
 		p->y = ay + (ah - p->h) / 2;
 	} else {					/* cascade */
@@ -479,6 +481,7 @@ void win_close(struct window *w)
 
 	if (!w || !w->used)
 		return;
+	files_forget(w);
 	if (w->closed)
 		w->closed(w);
 	if (w->data)
@@ -613,6 +616,54 @@ struct window *win_named(const char *title)
 		if (zorder[i]->used && strcmp(zorder[i]->title, title) == 0)
 			return zorder[i];
 	return NULL;
+}
+
+struct window *win_with(int app, const char *path)
+{
+	int i;
+
+	for (i = 0; path[0] && i < wcount; i++)
+		if (zorder[i]->app == app && !strcmp(zorder[i]->path, path))
+			return zorder[i];
+	return NULL;
+}
+
+void win_holds(struct window *w, const char *path)
+{
+	strzcpy(w->path, path, sizeof(w->path));
+	strzcpy(w->title, fs_base(path), sizeof(w->title));
+	gui_damage_win(w);
+}
+
+int first_run;
+
+static void file_moved(const char *from, const char *to)
+{
+	int i;
+
+	for (i = 0; i < wcount; i++)
+		if (zorder[i]->path[0] && fs_follow(zorder[i]->path, from, to))
+			win_holds(zorder[i], zorder[i]->path);
+	preview_moved(from, to);
+}
+
+struct window *gui_window(int i)
+{
+	return i >= 0 && i < wcount ? zorder[i] : NULL;
+}
+
+void gui_keep_on_screen(struct window *w)
+{
+	int ax, ay, aw, ah;
+
+	work_area(&ax, &ay, &aw, &ah);
+	if (w->x + w->w > ax + aw)
+		w->x = ax + aw - w->w;
+	if (w->y + w->h > ay + ah)
+		w->y = ay + ah - w->h;
+	if (w->x < ax)
+		w->x = ax;
+	win_clamp(w);
 }
 
 /* ------------------------------------------------------------------ *
@@ -944,7 +995,7 @@ void apps_launch(int a)
 	case APP_MONITOR: app_monitor();     break;
 	case APP_SNAKE:   app_snake();       break;
 	case APP_TONES:   app_tones();       break;
-	case APP_SHEET:   app_sheet();       break;
+	case APP_SHEET:   app_sheet(NULL);   break;
 	case APP_CALENDAR: app_calendar();   break;
 	case APP_DOOM:    app_doom();        break;
 	default:
@@ -984,7 +1035,7 @@ static void lx_set(void)   { app_settings(); }
 static void lx_disks(void) { app_disks(); }
 static void lx_sect(void)  { app_sectors(); }
 static void lx_cal(void)   { app_calendar(); }
-static void lx_sheet(void) { app_sheet(); }
+static void lx_sheet(void) { app_sheet(NULL); }
 static void lx_snake(void) { app_snake(); }
 static void lx_tones(void) { app_tones(); }
 static void lx_doom(void)  { app_doom(); }
@@ -2125,6 +2176,8 @@ static int ready_to_go(void)
 			return 0;
 		}
 	}
+	if (vol_waits())
+		update_settle();
 	/* Once is a warning. Twice is an instruction. */
 	if (vol_flush() < 0 && !warned && running) {
 		warned = 1;
@@ -2563,6 +2616,8 @@ void gui_notice(const char *head, const char *body, int rings)
 	strzcpy(note_body, body, sizeof(note_body));
 	note_rings = rings;
 	note_on = 1;
+	if (!rings && strcmp(head, "Screenshot"))	/* that has clicked */
+		sound_play(SND_NOTICE);
 	note_next = timer_ms();
 	note_end = note_next + (rings ? 30000 : 4500);
 	note_damage();
@@ -2590,7 +2645,10 @@ static void notice_poll(void)
 	}
 	if (!note_rings || (s32)(now - note_next) < 0)
 		return;
-	if (step & 1)
+	if (sound_ready()) {
+		if (!(step & 1))
+			sound_note(step ? 1175 : 880, 0, 500, 45, 0);
+	} else if (step & 1)
 		beep_off();
 	else
 		beep_on(step ? 1175 : 880);
@@ -2633,6 +2691,7 @@ static void screenshot(void)
 	u32 *px, bytes, room, n;
 	u8 *out;
 
+	sound_play(SND_SNAP);
 	note_on = 0;				/* not in the picture */
 	gui_invalidate();
 	gui_pump();
@@ -2647,7 +2706,8 @@ static void screenshot(void)
 	sw = sw * fb_scale() / 100;
 	sh = sh * fb_scale() / 100;
 	for (i = 1; i < 1000; i++) {
-		snprintf(name, sizeof(name), "screenshot%d.png", i);
+		snprintf(name, sizeof(name), "Pictures/screenshot%d.png",
+			 i);
 		if (!fs_find(name))
 			break;
 	}
@@ -2665,8 +2725,53 @@ static void screenshot(void)
 	if (out)
 		big_free(out, room);
 	gui_notice(ok ? "Screenshot" : "No screenshot",
-		   ok ? name : fs_full() ? "There is no room for another file."
+		   ok ? fs_base(name) : fs_full() ? "There is no room for another file."
 			     : "There is not enough memory for it.", 0);
+}
+
+/* ------------------------------------------------------------------ *
+ * What the pointer is carrying from one place to another
+ * ------------------------------------------------------------------ */
+static char carry_label[40];
+static int  carry_on, carry_mark, carry_x, carry_y, carry_ok, carry_w;
+#define CARRY_H 48
+
+static void carry_damage(void)
+{
+	gui_damage(carry_x - 2, carry_y - 2, carry_w + 4, CARRY_H + 4);
+}
+
+void gui_carry(const char *label, int mark)
+{
+	if (carry_on)
+		carry_damage();
+	carry_on = label != NULL;
+	if (!label)
+		return;
+	strzcpy(carry_label, label, sizeof(carry_label));
+	carry_mark = mark;
+	carry_w = 48 + fb_text_wf(carry_label, FONT_UI) + 20;
+	carry_x = -1000;
+}
+
+void gui_carry_to(int x, int y, int ok)
+{
+	carry_damage();
+	carry_x = x + 10;		/* clear of what it points at */
+	carry_y = y + 8;
+	carry_ok = ok;
+	carry_damage();
+}
+
+static void draw_carry(void)
+{
+	if (!carry_on)
+		return;
+	icon_draw(carry_mark, carry_x + 22, carry_y + 24, 40, ICON_PLAIN);
+	fb_round_rect_aa(carry_x + 48, carry_y + 12, carry_w - 48, 24, 8,
+			 carry_ok ? C_FILL : C_CHIP, 255);
+	fb_text_f(carry_x + 58, carry_y + 15, carry_label, FONT_UI,
+		  carry_ok ? C_WHITE : C_TEXT_2);
 }
 
 /* Where there is frosted glass: the dock, the system menu, a notice. */
@@ -2776,6 +2881,7 @@ static void compose(struct rect r)
 		draw_rail();
 	draw_sheet();
 	draw_notice();
+	draw_carry();
 }
 
 /* ------------------------------------------------------------------ *
@@ -2796,6 +2902,13 @@ static int win_index_at(int mx, int my)
 			return i;
 	}
 	return -1;
+}
+
+struct window *gui_window_at(int x, int y)
+{
+	int i = win_index_at(x, y);
+
+	return i < 0 ? NULL : zorder[i];
 }
 
 /* Which edges of a window the pointer is close enough to grab.
@@ -3267,6 +3380,7 @@ void gui_run(void)
 	int usb_checked = 0;
 
 	running = 1;
+	fs_moved = file_moved;
 	rail_count();
 	rail_layout();
 
@@ -3287,6 +3401,8 @@ void gui_run(void)
 		}
 	}
 	app_terminal();
+	if (first_run && !limited())
+		app_welcome();
 	/* The page draws from here on, and steers the pointer by these. */
 	say_layout();
 	if (limited())

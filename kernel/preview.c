@@ -12,6 +12,7 @@
 #include "co.h"
 #include "pdf.h"
 #include "picture.h"
+#include "files.h"
 
 #define BAR     48
 #define NOTE    30
@@ -25,6 +26,7 @@
 #define TILE_H  142
 #define THUMB_W 124
 #define THUMB_H 92
+#define NEAR    6			/* rows out of view that stay pixels */
 
 enum { V_HOME, V_OPENING, V_PIC, V_DRAWING, V_FILM, V_PDF, V_SAD };
 enum { FIT_FREE, FIT_WIDTH, FIT_ALL };
@@ -97,7 +99,7 @@ struct preview {
 	int  hot, down;			/* tool under the pointer, and held */
 	char note[72];
 
-	struct thumb thumb[FS_MAX_FILES];
+	struct thumb *thumb;
 	int  thumbs, sel, top;
 	u32  seen;			/* vol_changes() at the last look */
 };
@@ -558,6 +560,8 @@ static void thumbs_drop(void)
 		if (V->thumb[i].px)
 			big_free(V->thumb[i].px, thumb_bytes());
 	V->thumbs = 0;
+	kfree(V->thumb);
+	V->thumb = NULL;
 }
 
 static void open_bytes(const char *name, const void *d, u32 n)
@@ -565,6 +569,7 @@ static void open_bytes(const char *name, const void *d, u32 n)
 	u32 kb;
 
 	let_go();
+	files_forget(VW);
 	strzcpy(V->name, name, sizeof(V->name));
 	V->n = n;
 	V->sum = sum_of(d, n);
@@ -643,48 +648,60 @@ static int can_open(const struct fs_file *f, int *w, int *h)
 			   pic_size((const u8 *)f->data, f->size, w, h));
 }
 
+/* Folder by folder, and by name in each. */
 static void list_files(void)
 {
-	static struct thumb was[FS_MAX_FILES];
-	int i, k, n = V->thumbs, w, h;
+	struct thumb *was = V->thumb, *l;
+	int i, k, n = V->thumbs, m = 0, w, h, sel = V->sel;
+	char at[FS_NAME_MAX] = "";
 
 	V->seen = vol_changes();
 	if (V->job.what == J_THUMB)
 		job_drop();
-	memcpy(was, V->thumb, sizeof(was));
+	if (sel >= 0 && sel < n)
+		strcpy(at, was[sel].name);
+	for (i = 0; i < fs_count(); i++)
+		m += fs_at(i)->size > 0;
+	l = kcalloc((size_t)m + 1, sizeof(*l));
 	V->thumbs = 0;
-	for (i = 0; i < fs_count(); i++) {
+	for (i = 0; l && i < fs_count(); i++) {
 		struct fs_file *f = fs_at(i);
-		struct thumb *t = &V->thumb[V->thumbs];
+		struct thumb t;
 
-		if (!f || !can_open(f, &w, &h))
+		if (fs_in_trash(f->name) || !can_open(f, &w, &h))
 			continue;
-		memset(t, 0, sizeof(*t));
-		strzcpy(t->name, f->name, sizeof(t->name));
-		t->sum = sum_of(f->data, f->size);
+		memset(&t, 0, sizeof(t));
+		t.sum = sum_of(f->data, f->size);
 		for (k = 0; k < n; k++)
-			if (was[k].state && was[k].sum == t->sum) {
-				char name[FS_NAME_MAX];
-
-				strcpy(name, t->name);
-				*t = was[k];
-				strcpy(t->name, name);
+			if (was[k].state && was[k].sum == t.sum) {
+				t = was[k];
 				memset(&was[k], 0, sizeof(was[k]));
 				break;
 			}
+		strcpy(t.name, f->name);
+		for (k = V->thumbs; k && strcasecmp(l[k - 1].name, t.name) > 0;
+		     k--)
+			l[k] = l[k - 1];
+		l[k] = t;
 		V->thumbs++;
 	}
 	for (k = 0; k < n; k++)
 		if (was[k].px)
 			big_free(was[k].px, thumb_bytes());
+	kfree(was);
+	V->thumb = l;
+	for (i = 0; at[0] && i < V->thumbs; i++)
+		if (!strcmp(l[i].name, at))
+			V->sel = i;
 	if (V->sel >= V->thumbs)
 		V->sel = V->thumbs - 1;
 }
 
-/* The one before or after this one on the volume. */
+/* The one before or after this one in its folder. */
 static void step_file(int by)
 {
-	int i, n;
+	char here[FS_NAME_MAX];
+	int i, k, n;
 
 	if (V->seen != vol_changes() || !V->thumbs)
 		list_files();
@@ -692,12 +709,18 @@ static void step_file(int by)
 	for (i = 0; i < n; i++)
 		if (!strcmp(V->thumb[i].name, V->name))
 			break;
-	if (n < 1 || (n == 1 && i == 0))
-		return;
-	if (i == n)
+	if (i == n)			/* it is not one of them, or gone */
 		i = by > 0 ? -1 : n;
-	V->sel = (i + by + n) % n;
-	view_file(V->thumb[V->sel].name);
+	fs_parent(V->name, here);
+	for (k = 1; k <= n; k++) {
+		int to = (i + by * k + n * 2) % n;
+
+		if (to != i && fs_in(V->thumb[to].name, here)) {
+			V->sel = to;
+			view_file(V->thumb[to].name);
+			return;
+		}
+	}
 }
 
 static void go_home(void)
@@ -740,11 +763,25 @@ static int thumb_start(void)
 	struct job *j = &V->job;
 	int i, w, h;
 
+	int first = V->top / TILE_H, last = first + (VW->h - BAR) / TILE_H + 1;
+
+	/* Those far away give their pixels back. */
+	for (i = 0; i < V->thumbs; i++) {
+		struct thumb *t = &V->thumb[i];
+		int row = i / columns();
+
+		if (t->px && (row < first - NEAR || row > last + NEAR)) {
+			big_free(t->px, thumb_bytes());
+			t->px = NULL;
+			t->state = 0;
+		}
+	}
 	for (i = 0; i < V->thumbs; i++) {
 		struct thumb *t = &V->thumb[i];
 		struct fs_file *f;
 
-		if (t->state)
+		if (t->state || i / columns() < first - 1 ||
+		    i / columns() > last + 1)
 			continue;
 		t->state = 2;
 		f = fs_find(t->name);
@@ -1102,20 +1139,26 @@ static void turn_it(void)
 	changed();
 }
 
+static void keep_it(struct window *w, const char *path)
+{
+	(void)w;
+	if (!V->loose || !V->data)
+		return;
+	if (fs_write(path, (char *)V->data, V->n) < 0) {
+		strcpy(V->note, "There is no room for it.");
+	} else {
+		strzcpy(V->name, path, sizeof(V->name));
+		snprintf(V->note, sizeof(V->note), "Saved as %s",
+			 fs_base(path));
+		V->loose = 0;
+	}
+	changed();
+}
+
 static void edit_it(void)
 {
-	char b[72];
-
 	if (V->loose) {
-		if (fs_write(V->name, (char *)V->data, V->n) < 0) {
-			strcpy(V->note, "There is no room for it on the "
-					"volume.");
-		} else {
-			snprintf(b, sizeof(b), "Saved as %s", V->name);
-			strzcpy(V->note, b, sizeof(V->note));
-			V->loose = 0;
-		}
-		changed();
+		file_save_as(VW, V->name, NULL, keep_it);
 		return;
 	}
 	if (V->view == V_DRAWING)
@@ -1279,11 +1322,11 @@ static void draw_bar(void)
 	room = VW->x + tool_x(T_OUT, &w) - 10 - x;
 	size_text(size, sizeof(size), V->n);
 	if (V->view == V_HOME) {
-		snprintf(b, sizeof(b), V->thumbs == 1 ? "1 file on this volume"
-			 : "%d files on this volume", V->thumbs);
+		snprintf(b, sizeof(b), V->thumbs == 1 ? "1 picture or PDF"
+			 : "%d pictures and PDFs", V->thumbs);
 		ui_text_fit(x, y, room, "Preview", FONT_UI_BOLD, C_TEXT);
 	} else {
-		ui_text_fit(x, y, room, V->name, FONT_UI_BOLD, C_TEXT);
+		ui_text_fit(x, y, room, fs_base(V->name), FONT_UI_BOLD, C_TEXT);
 		if (V->page_typed)
 			snprintf(b, sizeof(b), "Go to page %d", V->page_typed);
 		else if (V->view == V_PDF && V->sheets > 1)
@@ -1363,10 +1406,9 @@ static void draw_home(void)
 		int y = VW->y + BAR + vh / 2 - 40;
 
 		middle(y, "Nothing to show yet", FONT_TITLE, C_TEXT);
-		middle(y + 34, "Pictures and PDFs you save on this volume "
-			       "appear here.", FONT_UI, C_TEXT_2);
-		middle(y + 54, "In Browser, open one and choose \"Save to the "
-			       "volume\".", FONT_UI, C_TEXT_3);
+		middle(y + 34, "Pictures and PDFs you save appear here.", FONT_UI, C_TEXT_2);
+		middle(y + 54, "In Browser, open one and choose \"Save to "
+			       "Downloads\".", FONT_UI, C_TEXT_3);
 		return;
 	}
 	for (i = 0; i < V->thumbs; i++) {
@@ -1374,6 +1416,7 @@ static void draw_home(void)
 		int x = left + i % cols * TILE_W + (TILE_W - THUMB_W) / 2;
 		int y = VW->y + BAR + 14 + i / cols * TILE_H - V->top;
 		int w = t->w * 100 / fb_scale(), h = t->h * 100 / fb_scale();
+		const char *name;
 		int tw;
 
 		if (y > VW->y + VW->h || y + TILE_H < VW->y + BAR)
@@ -1400,13 +1443,14 @@ static void draw_home(void)
 					  / 2, y + 32, "?", FONT_TITLE,
 					  C_TEXT_3);
 		}
-		tw = fb_text_wf(t->name, FONT_UI);
+		name = fs_base(t->name);
+		tw = fb_text_wf(name, FONT_UI);
 		if (tw > THUMB_W + 8)
 			ui_text_fit(x - 4, y + THUMB_H + 10, THUMB_W + 8,
-				    t->name, FONT_UI, C_TEXT);
+				    name, FONT_UI, C_TEXT);
 		else
 			fb_text_f(x + (THUMB_W - tw) / 2, y + THUMB_H + 10,
-				  t->name, FONT_UI, C_TEXT);
+				  name, FONT_UI, C_TEXT);
 	}
 	ui_scrollbar(VW->x + VW->w - 14, VW->y + BAR + 4, vh - 8, V->top,
 		     (V->thumbs + cols - 1) / cols * TILE_H + 24, vh);
@@ -1818,6 +1862,13 @@ static void view_file(const char *name)
 		return;
 	strzcpy(keep, name, sizeof(keep));	/* it may be in what goes */
 	open_bytes(keep, f->data, f->size);
+}
+
+/* What is open is called something else now. */
+void preview_moved(const char *from, const char *to)
+{
+	if (V && !V->loose)
+		fs_follow(V->name, from, to);
 }
 
 /* NULL to choose one. */

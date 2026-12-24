@@ -385,6 +385,8 @@ def drive(path, tag, lines, machine=None, timeout=TIMEOUT):
         time.sleep(GRACE)
         with socket.socket(socket.AF_UNIX) as m:
             m.connect(sock)
+            m.sendall(b"sendkey esc 20\n")     # Welcome, on a blank disk
+            time.sleep(.6)
             for ch in "".join(line + "\n" for line in lines):
                 m.sendall(f"sendkey {KEYS.get(ch, ch)} 20\n".encode())
                 time.sleep(0.12)
