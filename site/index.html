@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orvix, an operating system written from the first byte</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A small operating system with its own boot loader, its own desktop and its own way onto the internet. It runs in this page, and you can install it.">
+<meta name="theme-color" content="#110e10">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23151518'/><path d='M7 9h18' stroke='%23ef5b30' stroke-width='3'/><path d='M11 16h10M7 23h18' stroke='%238a8a96' stroke-width='3'/></svg>">
+<link rel="preload" href="assets/font/cantarell-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="scrollcraft.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<a class="skip" href="#machine">Skip to the running system</a>
+
+<nav class="rail" aria-label="Sections">
+  <a class="rail__mark" href="#top" aria-label="Orvix, back to the top"><i></i><i></i><i></i></a>
+  <span class="rail__here" aria-hidden="true"></span>
+  <a href="#machine" data-tip="Use it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6l6 6-6 6M13 18h6"/></svg><span>Use it</span></a>
+  <a href="#colours" data-tip="Colours"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h10M19 8h2M3 16h2M11 16h10"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/></svg><span>Colours</span></a>
+  <a href="#apps" data-tip="Apps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M12 4v16M4 12h16"/></svg><span>Apps</span></a>
+  <a href="#network" data-tip="Network"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.500c-5 5-5 12 0 17M12 3.500c5 5 5 12 0 17"/></svg><span>Network</span></a>
+  <a href="#install" data-tip="Install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M7 10l5 5 5-5M4 20h16"/></svg><span>Install</span></a>
+  <time class="rail__clock"><b>00:00</b><span></span></time>
+</nav>
+
+<main>
+
+<!-- 1. The desktop, as a place -->
+<section id="top" class="hero" data-sc-act="pin" data-sc-span="1.9">
+  <div data-sc-stage>
+    <canvas class="plane" id="far" aria-hidden="true"></canvas>
+    <div class="win win--cal" aria-hidden="true"><img src="assets/win/cal.webp" width="1120" height="992" alt=""></div>
+    <div class="win win--clock" aria-hidden="true"><img src="assets/win/clock.webp" width="600" height="885" alt=""></div>
+    <canvas class="plane" id="mid" aria-hidden="true"></canvas>
+    <div class="win win--term" aria-hidden="true"><img src="assets/win/term.webp" width="1336" height="994" alt=""></div>
+    <canvas class="plane" id="near" aria-hidden="true"></canvas>
+    <div class="hero__copy" data-sc-cue="0 0.42 0 0.5">
+      <h1>Written from the first byte.</h1>
+      <p>Orvix is an operating system with its own boot loader, its own desktop and its own way onto the internet.</p>
+      <div class="go">
+        <a class="btn" href="#machine">Use it here</a>
+        <a class="btn btn--quiet" href="#install">Install it</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2. Nothing underneath -->
+<section class="under" data-sc-act="pin" data-sc-span="2.4">
+  <div data-sc-stage>
+    <h2>Nothing underneath.</h2>
+    <ul class="rows">
+      <li style="--i:0"><s>GRUB</s><span>A boot loader of 2,431 bytes</span></li>
+      <li style="--i:1"><s>Linux</s><span>A kernel of its own, 702 KB with everything in it</span></li>
+      <li style="--i:2"><s>X11</s><span>Windows, shadows and text, drawn by that kernel</span></li>
+      <li style="--i:3"><s>lwIP</s><span>Its own Ethernet driver, TCP and DNS</span></li>
+      <li style="--i:4"><s>OpenSSL</s><span>Its own TLS 1.3</span></li>
+      <li style="--i:5"><s>WebKit</s><span>A browser for pages that are mostly words</span></li>
+    </ul>
+  </div>
+</section>
+
+<!-- 3. The peak: 512 bytes turn into a computer -->
+<section id="machine" class="machine" data-sc-act="pin" data-sc-span="5">
+  <div data-sc-stage>
+    <div class="machine__say">
+      <div data-sc-cue="0 0.19 0 0.3">
+        <h2>It starts with these 512 bytes.</h2>
+        <p>They are the first sector of the disk, all of it. Everything Orvix does begins here.</p>
+      </div>
+      <div data-sc-cue="0.19 0.45 0.2 0.2">
+        <h2>The computer reads them in order.</h2>
+        <dl class="beats">
+          <div style="--at:.23"><dt>FA</dt><dd>Let nothing interrupt.</dd></div>
+          <div style="--at:.29"><dt>4F 72 76 69 78</dt><dd>Say &ldquo;Orvix: loading&hellip;&rdquo;</dd></div>
+          <div style="--at:.35"><dt>55 AA</dt><dd>The mark of a disk that can start.</dd></div>
+        </dl>
+      </div>
+      <div data-sc-cue="0.45 0.66 0.2 0.25">
+        <h2>And then there is a desktop.</h2>
+        <p>This is not a recording. Your browser is a PC for a moment, and Orvix has just started on it.</p>
+      </div>
+      <div class="use" data-sc-cue="0.66">
+        <h2>Go on, use it.</h2>
+        <p><span class="mou">Drag a window. Open the Calendar.</span><span class="tch">Tap around. In full screen you can drag, too.</span> Or have a go at one of these:</p>
+        <div class="tries">
+          <button type="button" data-type="help">Type <code>help</code></button>
+          <button type="button" data-type="set look.accent teal"><span class="mou">Turn it teal</span><span class="tch">Teal</span></button>
+          <button type="button" data-type="set look.theme ink"><span class="mou">Dim the windows</span><span class="tch">Dark</span></button>
+        </div>
+        <p class="note" id="note" role="status">Some apps have a padlock in this page. Install Orvix and they all open.</p>
+      </div>
+    </div>
+
+    <div class="machine__body">
+      <div class="screen" id="screen">
+        <div id="vga"><div></div><canvas></canvas></div>
+        <canvas id="bytes" role="img" aria-label="The 512 bytes of the Orvix boot sector in hexadecimal, ending in 55 AA"></canvas>
+        <div id="glass" tabindex="0" role="application" aria-label="Orvix, running. Press Enter to give it your keyboard, Shift and Escape to take it back."></div>
+        <textarea id="soft" aria-label="Type into Orvix" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+        <button type="button" class="power" id="power" hidden>Turn it on<small>1.5 MB</small></button>
+        <p class="keys" id="keys">Shift + Esc gives your keyboard back</p>
+        <button type="button" class="leave" id="leave">Leave full screen</button>
+      </div>
+      <div class="strip">
+        <output id="log">Waiting for the bytes</output>
+        <span class="strip__do">
+          <button type="button" id="kbd">Keyboard</button>
+          <button type="button" id="full">Full screen</button>
+          <button type="button" id="again">Restart</button>
+        </span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4. Colour: the whole page goes with it -->
+<section id="colours" class="colours" data-sc-act="pin" data-sc-span="4.2" aria-label="Six colours">
+  <div data-sc-stage>
+    <div class="slides" id="slides" aria-hidden="true"></div>
+    <div class="colours__scrim" aria-hidden="true"></div>
+    <div class="colours__copy">
+      <h2>Pick one colour. All of it follows.</h2>
+      <p class="colours__name" id="cname" aria-live="polite">Vermilion</p>
+      <div class="swatches" id="swatches" role="group" aria-label="Accent colour"></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. Apps, on paper -->
+<section id="apps" class="apps" data-sc-act="pan" data-sc-span="4">
+  <div data-sc-stage>
+    <div class="shelf" data-sc-pan="0">
+      <header class="shelf__say">
+        <h2>Eighteen apps, none of them borrowed.</h2>
+        <p>Each one is drawn by the kernel, line by line, at whatever size your screen is.</p>
+      </header>
+      <figure style="--w:62;--y:3"><img loading="lazy" src="assets/win/sheet.webp" width="1240" height="1005" alt="Sheet, a spreadsheet, adding up the sizes of the parts of Orvix"><figcaption><b>Sheet</b> adds up. Here, itself.</figcaption></figure>
+      <figure style="--w:52;--y:15"><img loading="lazy" src="assets/win/paint.webp" width="1040" height="887" alt="Paint, with a sun over three hills drawn in pencil"><figcaption><b>Paint</b> has a pencil and an eraser. That is plenty.</figcaption></figure>
+      <figure style="--w:27;--y:0"><img loading="lazy" src="assets/win/calc.webp" width="546" height="802" alt="Calculator, showing 512"><figcaption><b>Calculator</b></figcaption></figure>
+      <figure style="--w:56;--y:18"><img loading="lazy" src="assets/win/tones.webp" width="1120" height="831" alt="Tones, a grid of notes with a tune in it"><figcaption><b>Tones</b> writes tunes for the speaker inside the PC.</figcaption></figure>
+      <figure style="--w:72;--y:4"><img loading="lazy" src="assets/win/set.webp" width="1440" height="952" alt="Settings, open at Appearance"><figcaption><b>Settings</b> saves as you change it.</figcaption></figure>
+      <figure style="--w:36;--y:12"><img loading="lazy" src="assets/win/puzzle.webp" width="720" height="926" alt="Puzzle, fifteen numbered tiles and one gap"><figcaption><b>Puzzle</b>, for later.</figcaption></figure>
+      <figure style="--w:60;--y:1"><img loading="lazy" src="assets/win/pkg.webp" width="1200" height="992" alt="Package Manager, with a list of packages and what each one is"><figcaption><b>Packages</b> brings in more, one file at a time.</figcaption></figure>
+      <figure style="--w:50;--y:17"><img loading="lazy" src="assets/win/mon.webp" width="1000" height="887" alt="Monitor, showing memory in use"><figcaption><b>Monitor</b> watches the memory.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<!-- 6. The network, and coming back from a bad update -->
+<section id="network" class="net" data-sc-act="flow">
+  <div class="net__web">
+    <div class="net__say" data-sc-in>
+      <h2>It opened this page by itself.</h2>
+      <p>Wikipedia, in Orvix&rsquo;s own browser. The driver for the network card, the connection, the encryption and the layout were all written for this. Plug in a cable and it finds its way.</p>
+    </div>
+    <div class="net__shot" data-sc-parallax="-1.1"><img loading="lazy" src="assets/win/web.webp" width="1520" height="1167" alt="The Orvix browser showing the Wikipedia article on booting, with a padlock in the address bar"></div>
+  </div>
+  <div class="size">
+    <p class="size__n"><span data-sc-count="0 705">705</span> KB</p>
+    <p class="size__t" data-sc-in>That is the entire system: the kernel, the desktop, every app, the browser and the fonts. One photo from your phone is bigger.</p>
+  </div>
+  <div class="slots" id="slots" data-state="idle">
+    <div class="slots__say" data-sc-in>
+      <h2>A bad update cannot take it away.</h2>
+      <p>Orvix updates itself from GitHub and keeps two copies. The new one has to run for ten seconds before it is trusted. If it does not, turn the machine off and on, and the old one is back.</p>
+      <div class="go">
+        <button type="button" class="btn" data-up="good">Send an update</button>
+        <button type="button" class="btn btn--quiet" data-up="bad">Send a broken one</button>
+      </div>
+    </div>
+    <div class="slots__fig" role="img" aria-label="Diagram: two places on the disk, each with room for a whole system">
+      <div class="slot" data-slot="a"><b>First place</b><em>Running</em><i></i></div>
+      <div class="slot" data-slot="b"><b>Second place</b><em>Free</em><i></i></div>
+      <p id="slotsay" role="status">One works. The other has room.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 7. Install, and stay -->
+<section id="install" class="install" data-sc-act="pin" data-sc-span="1.5">
+  <div data-sc-stage>
+    <canvas class="plane" id="end" aria-hidden="true"></canvas>
+    <div class="install__in">
+      <h2>Now give it a machine of its own.</h2>
+      <ol class="ways">
+        <li><a href="downloads/Orvix-for-UTM.zip" download><b>iPad, iPhone or Mac</b><span>Unzip it and open it in the free app UTM. On an iPad or iPhone, that is UTM SE.</span><em>Download, 720 KB</em></a></li>
+        <li><a href="downloads/orvix.iso" download><b>A PC, or QEMU</b><span>Put it on a USB stick and start from that, with Secure Boot off. It leaves the PC&rsquo;s own disk alone.</span><em>Download, 11 MB</em></a></li>
+        <li><a href="https://github.com/KingBennet800/orvix-os"><b>The source</b><span>About 36,000 lines of C and assembly. Read it, change it, build it with one command.</span><em>Open on GitHub</em></a></li>
+      </ol>
+      <p class="thanks">Borrowed, with thanks: the typefaces Cantarell and JetBrains Mono, a list of certificate authorities, <a href="https://github.com/copy/v86">v86</a>, which is the PC in this page, and <a href="https://github.com/nateherkai/scroll-craft">scroll-craft</a>, which moves it. <a href="licences.html">Licences</a></p>
+    </div>
+  </div>
+</section>
+
+</main>
+<script src="scrollcraft.js"></script>
+<script src="folds.js"></script>
+<script src="machine.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

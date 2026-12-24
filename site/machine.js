@@ -1,0 +1,202 @@
+/* The live machine: Orvix's own disk image, started in v86.
+ *
+ * v86 brings a PC with a PS/2 mouse, which only knows how far it moved. So the
+ * page keeps count: once it has pushed the pointer into the corner it knows
+ * where it is, and every step after that is exact. */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var screen = $('screen'), glass = $('glass'), log = $('log'), soft = $('soft'), power = $('power');
+  var canvas = document.querySelector('#vga canvas');
+  var small = matchMedia('(max-width:860px),(max-height:480px)').matches;
+  var W = small ? 800 : 1280, H = small ? 600 : 800;    /* Orvix's own units; it says when they change */
+  var M = window.OrvixMachine = { state: 'off', canvas: canvas, onstate: function () {}, onkept: function () {}, onfull: function () {} };
+  var emu, disk, code, want = false, line = '', gx = 0, gy = 0, homed = false, buttons = [false, false, false], pumping = 0;
+  document.getElementById('machine').style.setProperty('--ar', W / H);
+
+  function say(t) { log.textContent = t; }
+  function state(s) { M.state = s; screen.classList.toggle('live', s === 'live'); M.onstate(s); }
+
+  /* Both big files are packed. Some servers unpack them on the way, so look. */
+  function get(url) {
+    return fetch(url).then(function (r) {
+      if (!r.ok) throw new Error(r.status + ' for ' + url);
+      return r.arrayBuffer();
+    }).then(function (b) {
+      var u = new Uint8Array(b);
+      if (u[0] !== 0x1f || u[1] !== 0x8b) return b;
+      return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    });
+  }
+  function script(src) {
+    return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { no(new Error(src)); }; document.head.appendChild(s); });
+  }
+
+  M.start = function () {
+    if (M.state !== 'off') return;
+    power.hidden = true; state('loading'); say('Fetching a computer, 1.5 MB');
+    Promise.all([get('machine/orvix.bin'), get('machine/v86.bin'), window.V86 ? 0 : script('machine/libv86.js')]).then(function (r) {
+      disk = r[0]; code = r[1]; boot();
+    }).catch(function (e) {
+      console.error(e); state('off'); power.hidden = false; say('It did not arrive. Try again?');
+    });
+  };
+
+  function boot() {
+    state('booting'); homed = 0; line = ''; line_ = []; buttons = [false, false, false];
+    emu = new window.V86({
+      wasm_fn: function (env) { return WebAssembly.instantiate(code, env).then(function (m) { return m.instance.exports; }); }, memory_size: 64 << 20, vga_memory_size: (small ? 2 : 16) << 20,
+      screen_container: $('vga'), bios: { url: 'machine/seabios.bin' }, vga_bios: { url: 'machine/vgabios.bin' },
+      hda: { buffer: disk.slice(0) }, disable_speaker: true, autostart: true
+    });
+    emu.add_listener('emulator-ready', function () { emu.keyboard_set_enabled(false); emu.mouse_set_enabled(false); });
+    emu.add_listener('serial0-output-byte', function (b) {
+      if (b === 13) return;
+      if (b !== 10) { line += String.fromCharCode(b); return; }
+      var t = line.replace(/\x1b\[[0-9;]*m/g, '').trim(); line = '';
+      if (!t) return;
+      var kept = /^\[orvix\] kept back: (.+)/.exec(t);
+      if (kept) return M.onkept(kept[1]);
+      if (/^\[orvix\] full version/.test(t)) return M.onfull();
+      var size = /^\[orvix\] layout (\d+) (\d+)/.exec(t);
+      if (size) { W = +size[1]; H = +size[2]; homed = 0; return; }
+      if (M.state !== 'live' && /^\[|^cpu|^memory|^display/.test(t)) say(t.replace(/\s+/g, ' '));
+      if (/desktop ready/.test(t)) setTimeout(function () { state('live'); say('Running, with 64 MB of memory. Your browser gives it no network.'); M.visible(want); if (later) { later = false; enter(); } }, 500);
+    });
+  }
+
+  /* Only run while it can be seen. */
+  M.visible = function (on) {
+    want = on;
+    if (M.state !== 'live' || !emu) return;
+    if (on && !emu.is_running()) emu.run();
+    if (!on && emu.is_running()) { emu.stop(); release(); }
+  };
+  M.restart = function () {
+    if (!disk) return M.start();
+    release(); state('booting'); var old = emu; emu = null;
+    Promise.resolve(old && old.destroy ? old.destroy() : 0).then(boot);
+  };
+
+  /* ---- pointer. Its steps, clicks and pauses wait in one line, a few to a
+   * frame: the mouse can only hold about ten at a time, and drops the rest. */
+  var line_ = [], until = 0;
+  function delta(dx, dy) { emu.bus.send('mouse-delta', [dx, -dy]); }
+  function pump(now) {
+    pumping = 0;
+    if (M.state !== 'live' || !emu) { line_ = []; return; }
+    for (var n = 0; n < 6 && line_.length && performance.now() >= until;) {
+      var q = line_[0];
+      if (q.x !== undefined) {
+        if (!homed) { homed = Math.ceil(W / 100) + 2; gx = gy = 0; }
+        if (homed > 1) { delta(-100, -100); homed--; n++; continue; }
+        var dx = Math.max(-100, Math.min(100, q.x - gx)), dy = Math.max(-100, Math.min(100, q.y - gy));
+        if (dx || dy) { delta(dx, dy); gx += dx; gy += dy; n++; }
+        if (gx === q.x && gy === q.y) line_.shift();
+      } else {
+        line_.shift();
+        if (q.f) q.f();
+        else { buttons[q.b] = q.on; emu.bus.send('mouse-click', buttons.slice()); n++; }
+        if (q.w) until = performance.now() + q.w;
+      }
+    }
+    if (line_.length) pumping = requestAnimationFrame(pump);
+  }
+  function add(q) { line_.push(q); if (!pumping) pumping = requestAnimationFrame(pump); }
+  function point(x, y) {
+    x = Math.max(0, Math.min(W - 1, Math.round(x))); y = Math.max(0, Math.min(H - 1, Math.round(y)));
+    var l = line_[line_.length - 1];
+    if (l && l.x !== undefined) { l.x = x; l.y = y; } else add({ x: x, y: y });
+  }
+  function at(e) { point(e.offsetX / glass.clientWidth * W, e.offsetY / glass.clientHeight * H); }
+  /* Held long enough that Orvix, which looks once a frame, sees it. */
+  function press(i, on) { add({ b: i, on: on, w: 45 }); }
+  var which = { 0: 0, 1: 1, 2: 2 }, tap = null;
+
+  glass.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse' || full || tap === 'drag') at(e); });
+  glass.addEventListener('pointerdown', function (e) {
+    at(e); grab(e.pointerType === 'mouse');
+    if (e.pointerType === 'mouse') { e.preventDefault(); glass.setPointerCapture(e.pointerId); press(which[e.button] || 0, true); }
+    else if (full) { tap = 'drag'; glass.setPointerCapture(e.pointerId); press(0, true); }
+  });
+  glass.addEventListener('pointerup', function (e) {
+    if (e.pointerType === 'mouse') { at(e); press(which[e.button] || 0, false); }
+    else if (tap === 'drag') { tap = null; press(0, false); }
+  });
+  glass.addEventListener('pointercancel', function () { tap = null; press(0, false); });
+  /* In the page a finger still scrolls it, and a tap is a click. */
+  glass.addEventListener('click', function (e) {
+    if (full || e.pointerType === 'mouse' || !e.pointerType) return;
+    at(e); press(0, true); press(0, false);
+  });
+  glass.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  var turned = 0;
+  glass.addEventListener('wheel', function (e) {
+    if (!held) return;                    /* not in use: the page scrolls */
+    e.preventDefault(); turned += e.deltaMode ? e.deltaY * 30 : e.deltaY;
+    var n = Math.trunc(turned / 60); if (!n) return;
+    turned -= n * 60; n = Math.max(-7, Math.min(7, n));
+    add({ f: function () { emu.bus.send('mouse-wheel', [-n, 0]); } });
+  }, { passive: false });
+
+  /* ---- keyboard: only while the machine is being used */
+  var held = false, toldAt = 0;
+  function grab(mouse) {
+    if (held || M.state !== 'live') return;
+    held = true; emu.keyboard_set_enabled(true); screen.classList.add('on');
+    if (mouse && !full) { screen.classList.add('told'); clearTimeout(toldAt); toldAt = setTimeout(function () { screen.classList.remove('told'); }, 2600); }
+  }
+  function release() {
+    held = false; screen.classList.remove('on', 'told');
+    if (emu) { emu.keyboard_set_enabled(false); if (buttons[0]) press(0, false); }
+  }
+  M.release = release;
+  glass.addEventListener('keydown', function (e) { if (!held && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); grab(true); } });
+  window.addEventListener('keydown', function (e) {
+    if (held && e.key === 'Escape' && e.shiftKey) { e.stopImmediatePropagation(); e.preventDefault(); release(); if (full) leave(); }
+  }, true);
+  document.addEventListener('pointerdown', function (e) { if (held && !e.target.closest('.machine__body')) release(); });
+  window.addEventListener('blur', function () { if (held) release(); });
+
+  $('kbd').addEventListener('click', function () { soft.focus(); });
+  soft.addEventListener('focus', function () { if (emu) { held = true; emu.keyboard_set_enabled(true); } soft.value = '\u200b\u200b'; });
+  soft.addEventListener('input', function () {
+    var v = soft.value; if (!emu) return;
+    if (v.length < 2) emu.keyboard_send_scancodes([0x0e, 0x8e]);
+    else emu.keyboard_send_text(v.replace(/\u200b/g, ''));
+    soft.value = '\u200b\u200b';
+  });
+
+  /* Type a command into the Terminal, whatever is in front of it. */
+  var typing = false;
+  M.type = function (text) {
+    if (M.state !== 'live' || typing) return;
+    typing = true; release();
+    point(44, 90); press(0, true); press(0, false);
+    add({ w: 250, f: function () { emu.keyboard_set_enabled(true); } });
+    add({ f: function () {
+      var i = 0; (function next() {
+        if (!emu) { typing = false; return; }
+        emu.keyboard_send_text(i === text.length ? '\n' : text[i]);
+        if (i++ < text.length) setTimeout(next, 45);
+        else { typing = false; if (!held) emu.keyboard_set_enabled(false); }
+      })();
+    } });
+  };
+
+  /* ---- full screen, turned on its side on a phone held upright */
+  var full = false, later = false;
+  function enter() {
+    full = true; document.documentElement.classList.add('is-full');
+    var el = document.documentElement; if (el.requestFullscreen) el.requestFullscreen().catch(function () {});
+    grab(false); glass.focus({ preventScroll: true });
+  }
+  function leave() {
+    if (!full) return; full = false; document.documentElement.classList.remove('is-full');
+    if (document.fullscreenElement) document.exitFullscreen(); release();
+  }
+  $('full').addEventListener('click', function () { if (M.state === 'live') enter(); else { later = true; M.start(); } });
+  $('leave').addEventListener('click', leave);
+  document.addEventListener('fullscreenchange', function () { if (!document.fullscreenElement) leave(); });
+  $('again').addEventListener('click', M.restart);
+  power.addEventListener('click', M.start);
+})();
