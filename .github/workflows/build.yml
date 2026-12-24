@@ -25,15 +25,19 @@ jobs:
       - name: Build
         run: make
 
-      - name: Cryptography, and reading pages, pictures, packages and USB devices
+      - name: Cryptography, numbers, pages, pictures, packages and USB devices
         run: |
           python3 tools/crypto-test.py
           python3 tools/page-test.py
           python3 tools/picture-test.py
           python3 tools/hid-test.py
+          python3 tools/dec-test.py
 
       - name: Saving, and losing power while saving
         run: python3 tools/volume-test.py
+
+      - name: Using every application
+        run: python3 tools/app-test.py
 
       - name: Boot every supported way
         run: python3 tools/boot-matrix.py

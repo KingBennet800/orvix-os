@@ -107,6 +107,20 @@ int fs_delete(const char *name)
 	return 0;
 }
 
+/* -1 no such file, -2 the new name is taken or is no name. */
+int fs_rename(const char *from, const char *to)
+{
+	struct fs_file *f = fs_find(from);
+
+	if (!f)
+		return -1;
+	if (!to[0] || strlen(to) >= FS_NAME_MAX || fs_find(to))
+		return -2;
+	strzcpy(f->name, to, FS_NAME_MAX);
+	vol_touch();
+	return 0;
+}
+
 int fs_full(void)
 {
 	return fs_count() >= FS_MAX_FILES;

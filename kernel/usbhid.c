@@ -184,6 +184,8 @@ static void hid_keyboard(int slot, const u8 *r, int len)
 			 * can claim Alt-Left from a USB keyboard exactly as
 			 * it does from a PS/2 one. */
 			key |= KEY_ALT;
+		} else if (key && shift) {
+			key |= KEY_SHIFT;
 		} else if (!key && u < 104) {
 			int col = shift ^ (kbd_caps() && u >= 4 && u <= 29);
 

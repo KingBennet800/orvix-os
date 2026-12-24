@@ -20,6 +20,7 @@ static volatile u32 head, tail;
 static u8   rawbuf[BUF_SIZE];
 static volatile u32 rawhead, rawtail;
 
+static int shifted;		/* KEY_SHIFT, from the last key read */
 static int shift, ctrl, alt, caps, num, scroll, extended;
 static volatile int leds_dirty;
 
@@ -124,6 +125,8 @@ static void on_key(struct regs *r)
 	sc &= 0x7f;
 
 	if (extended) {
+		int mods = (alt ? KEY_ALT : 0) | (shift ? KEY_SHIFT : 0);
+
 		extended = 0;
 
 		/* Right Ctrl and right Alt arrive as 0xE0-prefixed 0x1D/0x38.
@@ -146,15 +149,15 @@ static void on_key(struct regs *r)
 		 * was indistinguishable from Left and the desktop could
 		 * not claim it. */
 		switch (sc) {
-		case 0x48: push(KEY_UP     | (alt ? KEY_ALT : 0)); return;
-		case 0x50: push(KEY_DOWN   | (alt ? KEY_ALT : 0)); return;
-		case 0x4b: push(KEY_LEFT   | (alt ? KEY_ALT : 0)); return;
-		case 0x4d: push(KEY_RIGHT  | (alt ? KEY_ALT : 0)); return;
-		case 0x47: push(KEY_HOME);   return;
-		case 0x4f: push(KEY_END);    return;
+		case 0x48: push(KEY_UP     | mods); return;
+		case 0x50: push(KEY_DOWN   | mods); return;
+		case 0x4b: push(KEY_LEFT   | mods); return;
+		case 0x4d: push(KEY_RIGHT  | mods); return;
+		case 0x47: push(KEY_HOME | mods);   return;
+		case 0x4f: push(KEY_END | mods);   return;
 		case 0x53: push(ctrl && alt ? KEY_CAD : KEY_DELETE); return;
-		case 0x49: push(KEY_PGUP);   return;
-		case 0x51: push(KEY_PGDN);   return;
+		case 0x49: push(KEY_PGUP | mods);  return;
+		case 0x51: push(KEY_PGDN | mods);  return;
 		default:                     return;
 		}
 	}
@@ -229,6 +232,8 @@ static void on_key(struct regs *r)
 	push((int)(u8)c);
 }
 
+int kbd_shifted(void) { return shifted; }
+
 int kbd_caps(void) { return caps; }
 
 /* Whether Alt is held right now, as opposed to whether an Alt chord has
@@ -239,6 +244,7 @@ int kbd_caps(void) { return caps; }
  * report, and usbhid.c turns both edges of them into set-1 make and
  * break codes -- so this answers for either keyboard. */
 int kbd_alt_held(void) { return alt; }
+int kbd_shift_held(void) { return shift; }
 
 /* Push the lock state to the keyboard's LEDs.
  *
@@ -286,6 +292,11 @@ int kbd_poll(void)
 		return 0;
 	k = buf[tail];
 	tail = (tail + 1) % BUF_SIZE;
+
+	/* Most of what reads keys has no use for Shift on an arrow, so
+	 * the flag comes off here and is there for whoever asks. */
+	shifted = (k & KEY_SHIFT) != 0;
+	k &= ~KEY_SHIFT;
 
 	/* Taken here, where the key is read rather than where it arrives,
 	 * so that it works in the desktop and the text shell alike and the

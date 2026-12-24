@@ -133,7 +133,9 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
         kernel/roots.c kernel/tls.c kernel/http.c \
         kernel/html.c kernel/browser.c kernel/opk.c kernel/update.c \
-        kernel/inflate.c kernel/picture.c kernel/limited.c
+        kernel/inflate.c kernel/picture.c kernel/pngout.c \
+        kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
+        kernel/limited.c
 KASM := kernel/entry.S kernel/isr.S
 
 # The UEFI loader is a 64-bit PE32+ application, so it is built with its
@@ -449,7 +451,9 @@ test: all
 	python3 tools/page-test.py
 	python3 tools/picture-test.py
 	python3 tools/hid-test.py
+	python3 tools/dec-test.py
 	python3 tools/volume-test.py
+	python3 tools/app-test.py
 	python3 tools/boot-matrix.py
 	python3 tools/net-test.py
 

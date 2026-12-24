@@ -220,6 +220,7 @@ void sleep_ms(u32 ms);
  * the key that closes it. Above every KEY_* above so the two never
  * collide. */
 #define KEY_ALT    0x200
+#define KEY_SHIFT  0x400	/* on the cursor keys; see kbd_shifted() */
 
 void keyboard_init(void);
 void sys_restart(void);		/* save, then restart; may ask instead */
@@ -229,7 +230,9 @@ void kbd_raw_inject(u8 scancode);	/* set-1 code, 0x80 bit = release */
 int  kbd_raw_poll(void);		/* 0 when empty */
 void kbd_raw_flush(void);
 int  kbd_alt_held(void);	/* for Alt as a mouse modifier */
+int  kbd_shift_held(void);	/* and Shift, to select as far as here */
 int  kbd_poll(void);		/* non-blocking, 0 if nothing ready */
+int  kbd_shifted(void);	/* Shift was down for the last kbd_poll() key */
 int  kbd_caps(void);		/* caps lock currently engaged */
 void kbd_inject(int key);	/* a key from a non-PS/2 keyboard */
 
@@ -359,6 +362,7 @@ struct fs_file  *fs_create(const char *name);
 int              fs_write(const char *name, const char *data, u32 len);
 int              fs_append(const char *name, const char *data, u32 len);
 int              fs_delete(const char *name);
+int              fs_rename(const char *from, const char *to);
 int              fs_full(void);		/* no slot for another file */
 int              fs_count(void);
 struct fs_file  *fs_at(int i);

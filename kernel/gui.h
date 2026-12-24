@@ -167,6 +167,18 @@ int  ui_eyebrow_w(const char *s);
 int  term_cw(void);
 int  term_ch(void);
 
+/* Closing with something unsaved: a bar along the bottom of the window with
+ * the question in it (apps.c). Both of the others say -1 for none of them. */
+enum { ASK_SAVE, ASK_DISCARD, ASK_CANCEL };
+void ui_ask_draw(struct window *w, const char *question);
+int  ui_ask_hit(struct window *w, int x, int y);
+int  ui_ask_key(int key);
+
+/* clip.c: what was last copied, for all of them */
+int         clip_set(const char *s, int n);
+const char *clip_get(int *n);
+int         clip_line(char *out, int room);	/* its first line; length */
+
 #define SCROLLBAR_W 12
 #define UI_LINE     19		/* fb_font_line(FONT_UI) */
 
@@ -181,7 +193,7 @@ void app_alert(const char *title, const char *l1, const char *l2);
 void app_puzzle(void);
 void app_clock(void);
 void app_notepad(const char *name);
-void app_paint(void);
+void app_paint(const char *name);
 void app_monitor(void);
 void app_packages(void);
 void app_settings(void);

@@ -69,3 +69,11 @@ s64 __moddi3(s64 a, s64 b)
 	__udivmoddi4((u64)a, (u64)b, &r);
 	return neg ? -(s64)r : (s64)r;
 }
+
+s64 __divmoddi4(s64 a, s64 b, s64 *rem)
+{
+	s64 q = __divdi3(a, b);
+
+	*rem = a - q * b;
+	return q;
+}

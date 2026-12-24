@@ -813,7 +813,7 @@ void apps_launch(int a)
 	case APP_NOTEPAD: app_notepad(NULL); break;
 	case APP_PUZZLE:  app_puzzle();      break;
 	case APP_CLOCK:   app_clock();       break;
-	case APP_PAINT:   app_paint();       break;
+	case APP_PAINT:   app_paint(NULL);   break;
 	case APP_MONITOR: app_monitor();     break;
 	case APP_SNAKE:   app_snake();       break;
 	case APP_TONES:   app_tones();       break;
@@ -848,7 +848,7 @@ static void lx_calc(void)  { app_calc(); }
 static void lx_note(void)  { app_notepad(NULL); }
 static void lx_puzz(void)  { app_puzzle(); }
 static void lx_clock(void) { app_clock(); }
-static void lx_paint(void) { app_paint(); }
+static void lx_paint(void) { app_paint(NULL); }
 static void lx_mon(void)   { app_monitor(); }
 static void lx_about(void) { app_about(); }
 static void lx_set(void)   { app_settings(); }
@@ -876,7 +876,7 @@ static struct launcher rail[RAIL_MAX] = {
 	{ "Calendar",   "Calendar",            APP_CALENDAR, lx_cal,  10, 0, 0 },
 	{ "Clock",      "Clock",               APP_CLOCK,   lx_clock,  6, 0, 0 },
 	/* what you play with */
-	{ "Paint",      "Paint",               APP_PAINT,   lx_paint,  7, 1, 0 },
+	{ "Paint",      NULL,                  APP_PAINT,   lx_paint,  7, 1, 0 },
 	{ "Tones",      "Tones",               APP_TONES,   lx_tones, 12, 1, 0 },
 	{ "Puzzle",     "Puzzle",              APP_PUZZLE,  lx_puzz,   5, 1, 0 },
 	{ "Snake",      "Snake",               APP_SNAKE,   lx_snake, 11, 1, 0 },
@@ -1385,7 +1385,7 @@ static void rail_activate(int r)
 		apps_launch(rail[r].app);	/* there is only ever one */
 		return;
 	}
-	p = rail[r].match ? win_named(rail[r].match) : NULL;
+	p = rail_window(r);
 
 	if (p && (limited() || p->minimised || p != win_front()))
 		win_focus(p);
