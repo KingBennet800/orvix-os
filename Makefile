@@ -489,6 +489,7 @@ update: all
 test: all
 	python3 tools/mkpkg.py --check
 	python3 tools/crypto-test.py
+	python3 tools/wire-test.py
 	python3 tools/page-test.py
 	python3 tools/picture-test.py
 	python3 tools/preview-test.py

@@ -212,6 +212,18 @@ class Web(http.server.BaseHTTPRequestHandler):
             for c in b"0123456789":
                 time.sleep(.2)
                 self.wfile.write(bytes([c]))
+        elif p == "/far":               # what a bad page would try
+            home = f"http://home.test:{PORT['http']}"
+            bare = f"http://10.0.2.2:{PORT['http']}"
+            self.reply(f"""<title>Far</title><p><a href="{home}/ok?link">a</a>
+<a href="{bare}/ok?bare">b</a> <a href="/hop-home">c</a>
+<form action="{home}/ok"><input name=set value=dns><button>Go</button></form>
+<form action="{home}/post" method=post><input name=p><button>Go</button></form>
+<img src="{home}/ok?pic1" alt=1><img src="{bare}/ok?pic2" alt=2>
+<img src="/hop-home?pic" alt=3>""".encode(), Content_Type="text/html")
+        elif p.startswith("/hop-home"):
+            self.reply(b"", 302, Location=f"http://10.0.2.2:{PORT['http']}"
+                                          "/ok?hop" + p[9:])
         elif p == "/page":
             self.reply(PAGE, Content_Type="text/html")
         elif p.startswith(("/ok?", "/find")):
@@ -326,7 +338,7 @@ class Cable:
                   free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)]
         for s in (self.vm, self.net):
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
-        self.lost = 0
+        self.lost, self.mac, self.said, self.away = 0, b"", [], set()
         self.gw = subprocess.Popen(
             ["qemu-system-i386", "-M", "none", "-display", "none",
              "-monitor", "none", "-serial", "none",
@@ -350,6 +362,39 @@ class Cable:
         return ["-netdev", self.dgram("n", self.p[2], self.p[0]),
                 "-device", model + ",netdev=n"]
 
+    # A second address for this machine, one that is out on the internet as
+    # far as Orvix can tell: outside.test.
+    FAR, HERE = bytes([203, 0, 113, 7]), bytes([10, 0, 2, 2])
+
+    def far(self, f, from_vm):
+        at = 30 if from_vm else 26
+        if len(f) < 54 or f[12:14] != b"\x08\0" or f[23] != 6:
+            return f
+        mine = f[34:36] if from_vm else f[36:38]
+        if from_vm:
+            self.away.discard(mine)
+            if f[30:34] != self.FAR:
+                return f
+            self.away.add(mine)
+        elif mine not in self.away or f[26:30] != self.HERE:
+            return f
+        f = f[:at] + (self.HERE if from_vm else self.FAR) + f[at + 4:]
+        end = 14 + struct.unpack(">H", f[16:18])[0]
+        f = f[:24] + b"\0\0" + f[26:50] + b"\0\0" + f[52:end]
+        sums = csum(f[14:34]), csum(f[26:34] + struct.pack(
+            ">HH", 6, end - 34) + f[34:])
+        return f[:24] + struct.pack(">H", sums[0]) + f[26:50] + \
+            struct.pack(">H", sums[1]) + f[52:]
+
+    def knock(self, proto, body):
+        """Something nobody asked for, from another machine near by."""
+        ip = struct.pack(">BBHHHBBH", 0x45, 0, 20 + len(body), 7, 0, 64,
+                         proto, 0) + self.HERE + bytes([10, 0, 2, 15])
+        ip = ip[:10] + struct.pack(">H", csum(ip)) + ip[12:]
+        self.vm.sendto(self.mac + bytes([82, 85, 10, 0, 2, 2]) + b"\x08\0" +
+                       (ip + body).ljust(46, b"\0"),
+                       ("127.0.0.1", self.p[2]))
+
     def pump(self, src, dst, port, from_vm):
         held = None
         while True:
@@ -358,10 +403,13 @@ class Cable:
             except OSError:
                 return
             if from_vm:
+                self.mac = f[6:12]
+                self.said.append(f)
                 a = self.name(f)
                 if a:
                     self.vm.sendto(a, ("127.0.0.1", self.p[2]))
                     continue
+            f = self.far(f, from_vm)
             out = [f]
             r = self.rnd.random() if self.faults else 1
             if r < .05:                         # lost
@@ -400,7 +448,8 @@ class Cable:
                 struct.pack(">HHHH", 1, 2 if known else 0, 0, 0) + q[12:end])
         if known:       # an alias first, as big sites have
             body += (b"\xc0\x0c\0\x05\0\x01\0\0\0\x3c\0\x04\x01c\xc0\x0c"
-                     b"\xc0\x0c\0\x01\0\x01\0\0\0\x3c\0\x04\x0a\0\x02\x02")
+                     b"\xc0\x0c\0\x01\0\x01\0\0\0\x3c\0\x04" +
+                     (self.FAR if b"outside" in labels else self.HERE))
         udp = struct.pack(">HHHH", 53, struct.unpack(">H", f[34:36])[0],
                           8 + len(body), 0) + body
         ip = struct.pack(">BBHHHBBH", 0x45, 0, 20 + len(udp), 1, 0, 64, 17,
@@ -1107,6 +1156,96 @@ def group_rogue_quiet():
     t = launch(m, "rogue", 5, "Rogue: ready")
     ok &= report("Rogue: ready" in t, "rogue", "closed, and opened again", t)
     return ok & report(m.close(), "rogue", "still running")
+
+
+def group_home():
+    """Pages from the internet, and what is at home."""
+    m = Machine("home")
+    ok = True
+    m.key("alt-f")
+    m.type("browser\n")
+    time.sleep(1)
+    far = f"http://outside.test:{PORT['http']}/far"
+
+    def visit():
+        m.key("ctrl-l")
+        m.type(far + "\n")
+        time.sleep(1.5)
+
+    # With Tab, the links, fields and buttons of the page one by one.
+    begin = len(SEEN)
+    visit()
+    got = SEEN[begin:]
+    ok &= report("GET /far" in got, "home", "a page out there", str(got))
+    ok &= report("GET /hop-home?pic" in got and not [
+        s for s in got if "/ok" in s], "home",
+        "gets no pictures from in here", str(got))
+    for name, n, keys in (("a link", 1, []), ("a link to a number", 2, []),
+                          ("one that is sent on", 3, []),
+                          ("a form", 5, []), ("a form that posts", 7, [])):
+        visit()
+        begin = len(SEEN)
+        m.key(*["tab"] * n, "ret")
+        time.sleep(1.2)
+        got = [s for s in SEEN[begin:] if "/ok" in s or "POST" in s]
+        ok &= report(not got, "home", name + " does not lead here", str(got))
+        m.key("ctrl-r")
+        time.sleep(1)
+        got = [s for s in SEEN[begin:] if "/ok" in s or "POST" in s]
+        ok &= report(not got, "home", "nor does trying again", str(got))
+    # Unless whoever is looking at it says so.
+    visit()
+    begin = len(SEEN)
+    m.key("tab", "ret")
+    time.sleep(1.2)
+    m.key("tab", "tab", "ret")
+    time.sleep(1.2)
+    ok &= report("GET /ok?link" in SEEN[begin:], "home",
+                 "open it anyway does", str(SEEN[begin:]))
+    begin = len(SEEN)
+    m.key("ctrl-l")
+    m.type(f"http://home.test:{PORT['http']}/ok?typed\n")
+    time.sleep(1.2)
+    ok &= report("GET /ok?typed" in SEEN[begin:], "home",
+                 "and so does typing it", str(SEEN[begin:]))
+    return ok & report(m.close(), "home", "still running")
+
+
+def group_quiet():
+    """Orvix says nothing to anybody it was not talking to."""
+    m = Machine("quiet")
+    m.cmd(f"fetch http://a.test:{PORT['http']}/ok")
+    c = m.cable
+    ping = struct.pack(">BBHHH", 8, 0, 0, 1, 1) + b"x" * 32
+    ping = ping[:2] + struct.pack(">H", csum(ping)) + ping[4:]
+    me = c.HERE + bytes([10, 0, 2, 15])
+
+    def tcp(flags, port):
+        t = struct.pack(">HHIIBBHHH", 40000, port, 1, 1, 0x50, flags, 1000,
+                        0, 0)
+        return t[:16] + struct.pack(">H", csum(me + struct.pack(
+            ">HH", 6, 20) + t)) + t[18:]
+    ok = report(len(c.mac) == 6, "quiet", "it is on the network")
+    del c.said[:]
+    for i in range(3):
+        c.knock(1, ping)
+        for port in (22, 23, 80, 139, 443, 445, 3389, 8080, 50000):
+            for flags in (2, 0x10, 1, 0, 0x29):
+                c.knock(6, tcp(flags, port))
+        for port in (53, 68, 137, 161, 1900, 5353):
+            c.knock(17, struct.pack(">HHHH", 40000, port, 12, 0) + b"hey!")
+        time.sleep(.3)
+    # What it keeps up with the server from before does not count.
+    said = [f for f in c.said if f[12:14] == b"\x08\0" and
+            (f[23] != 6 or f[36:38] == struct.pack(">H", 40000))]
+    ok &= report(not said, "quiet", "pings, ports, anything: no answer",
+                 str(said[:3]))
+    t = m.cmd("net")
+    n = re.search(r"refused\s+(\d+)", t)
+    ok &= report(n and int(n.group(1)) >= 40, "quiet", "and it counts them", t)
+    t = m.cmd(f"fetch http://a.test:{PORT['http']}/ok")
+    ok &= report("200, " in t, "quiet", "while its own still works", t)
+    return ok & report(m.close(), "quiet", "still running")
 
 
 def group_badcable():

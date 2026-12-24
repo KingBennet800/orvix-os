@@ -937,6 +937,8 @@ static void cmd_net(int argc, char **argv)
 		net_rx_bytes() / 1024);
 	kprintf("  sent       %u packets, %u KiB\n", net_tx_packets(),
 		net_tx_bytes() / 1024);
+	kprintf("  refused    %u, that nobody here had asked for\n",
+		net_refused());
 }
 
 static void cmd_ping(int argc, char **argv)

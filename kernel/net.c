@@ -2,7 +2,7 @@
  *
  * Enough of each to be a client: get an address, look up a name, open a
  * connection and move data over it. Nothing listens, so nothing outside
- * can start a conversation except a ping.
+ * can start a conversation, and nothing outside gets an answer to one.
  *
  * Every packet that arrives was written by somebody else. Lengths in it
  * are checked against how much really came before they are believed, and
@@ -20,7 +20,7 @@ static void put32(u8 *p, u32 v) { put16(p, v >> 16); put16(p + 2, v); }
 
 static int present, up;
 static u32 my_ip, my_mask, my_gw, my_dns[2];
-static u32 n_rx, n_tx, b_rx, b_tx;
+static u32 n_rx, n_tx, b_rx, b_tx, n_refused;
 
 static int past(u32 when) { return (s32)(timer_ms() - when) >= 0; }
 
@@ -53,6 +53,22 @@ int ip_parse(const char *s, u32 *ip)
 	return 1;
 }
 
+/* Not an address that a machine can have. */
+static int ip_silly(u32 ip)
+{
+	return !(ip >> 24) || ip >> 24 == 127 || ip >= 0xe0000000u;
+}
+
+/* Whether that is on this side of the router: the network Orvix is on, or
+ * any other that is not reachable from the internet. */
+int ip_near(u32 ip)
+{
+	return ip_silly(ip) || ip >> 24 == 10 || ip >> 20 == 0xac1 ||
+	       ip >> 16 == 0xc0a8 || ip >> 16 == 0xa9fe ||
+	       ip >> 22 == (100u << 2 | 1) || ip >> 17 == 0xc612 >> 1 ||
+	       (my_ip && my_mask && !((ip ^ my_ip) & my_mask));
+}
+
 /* ------------------------------------------------------------------ *
  * Ethernet and ARP
  * ------------------------------------------------------------------ */
@@ -83,7 +99,7 @@ static void eth_send(u8 *frame, const u8 *to, u16 type, u32 n)
 static struct arp {
 	u32 ip;
 	u8  mac[6];
-	u8  known, tries;
+	u8  known, tries, asked;
 	u32 at;				/* asked or learnt */
 	u32 held_len;
 	u8  held[1514];
@@ -129,12 +145,14 @@ static void arp_in(const u8 *a, u32 n)
 	from = get32(a + 14);
 	to = get32(a + 24);
 
-	/* Only answers to questions that were asked: taking anybody's word
-	 * unasked is how one machine on a network impersonates another. */
-	e = from ? arp_find(from) : NULL;
-	if (e && to == my_ip) {
+	/* Only answers to questions that were asked, and the first of them:
+	 * taking anybody's word unasked is how one machine on a network
+	 * impersonates another. */
+	e = from && get16(a + 6) == 2 ? arp_find(from) : NULL;
+	if (e && e->asked && to == my_ip && !(a[8] & 1)) {
 		memcpy(e->mac, a + 8, 6);
 		e->known = 1;
+		e->asked = 0;
 		e->tries = 0;
 		e->at = timer_ms();
 		if (e->held_len) {
@@ -180,6 +198,7 @@ static void arp_route(u32 ip, u32 n)
 		if (!past(e->at + 60000))
 			return;
 		e->at = timer_ms() - 30000;
+		e->asked = 1;
 		arp_send(1, NULL, ip);
 		return;
 	}
@@ -187,6 +206,7 @@ static void arp_route(u32 ip, u32 n)
 	e->held_len = n;
 	if (!e->tries || past(e->at + 1000)) {
 		e->tries = 1;
+		e->asked = 1;
 		e->at = timer_ms();
 		arp_send(1, NULL, ip);
 	}
@@ -277,11 +297,12 @@ static void udp_send(u32 to, u16 from_port, u16 port, u32 n)
 }
 
 /* ------------------------------------------------------------------ *
- * ICMP: answer pings, and send our own
+ * ICMP: sending pings. Nobody who sends one here hears anything back:
+ * Orvix has nothing to offer the network, and does not say that it is on it.
  * ------------------------------------------------------------------ */
 #define PING_ID 0x4f52
 
-static struct { u16 seq; u32 sent, ms; u8 ttl, got; } ping;
+static struct { u16 seq; u32 to, sent, ms; u8 ttl, got; } ping;
 
 int ping_send(u32 ip, u16 seq)
 {
@@ -299,6 +320,7 @@ int ping_send(u32 ip, u16 seq)
 		p[i] = (u8)i;
 	put16(p + 2, sum_end(sum_add(0, p, 64)));
 	ping.seq = seq;
+	ping.to = ip;
 	ping.sent = timer_ms();
 	ping.got = 0;
 	ip_send(ip, 1, 64);
@@ -319,15 +341,10 @@ static void icmp_in(u32 from, const u8 *p, u32 n, u8 ttl)
 {
 	if (n < 8 || sum_end(sum_add(0, p, n)))
 		return;
-	if (p[0] == 8 && L4_AT + n <= 1514) {
-		memcpy(pkt + L4_AT, p, n);
-		pkt[L4_AT] = 0;
-		put16(pkt + L4_AT + 2, 0);
-		put16(pkt + L4_AT + 2,
-		      sum_end(sum_add(0, pkt + L4_AT, n)));
-		ip_send(from, 1, n);
-	} else if (p[0] == 0 && get16(p + 4) == PING_ID &&
-		   get16(p + 6) == ping.seq && !ping.got) {
+	if (p[0] == 8)
+		n_refused++;
+	else if (p[0] == 0 && from == ping.to && get16(p + 4) == PING_ID &&
+		 get16(p + 6) == ping.seq && !ping.got) {
 		ping.ms = timer_ms() - ping.sent;
 		ping.ttl = ttl;
 		ping.got = 1;
@@ -413,14 +430,16 @@ static void dhcp_in(const u8 *b, u32 n)
 		if (b[i] == 54 && len == 4) server = get32(v);
 		i += 2 + len;
 	}
-	if (type == 2 && dh.state == DH_DISCOVER && get32(b + 16)) {
+	if ((type == 2 || type == 5) && ip_silly(get32(b + 16)))
+		return;
+	if (type == 2 && dh.state == DH_DISCOVER) {
 		dh.offered = get32(b + 16);
 		dh.server = server;
 		dh.state = DH_REQUEST;
 		dh.tries = 0;
 		dhcp_send();
 	} else if (type == 5 && (dh.state == DH_REQUEST ||
-				 dh.state == DH_RENEW) && get32(b + 16)) {
+				 dh.state == DH_RENEW)) {
 		my_ip = get32(b + 16);
 		my_mask = mask ? mask : 0xffffff00u;
 		my_gw = gw;
@@ -992,8 +1011,12 @@ static void tcp_in(u32 from, const u8 *h, u32 n)
 		    tcbs[i].ip == from && tcbs[i].port == get16(h) &&
 		    tcbs[i].lport == get16(h + 2))
 			t = &tcbs[i];
-	if (!t)
+	if (!t) {
+		/* Nothing here listens, so there is nothing to connect to.
+		 * It is not even told so. */
+		n_refused += (h[13] & (F_SYN | F_ACK)) == F_SYN;
 		return;
+	}
 	seq = get32(h + 4);
 	ack = get32(h + 8);
 	flags = h[13];
@@ -1037,11 +1060,15 @@ static void tcp_in(u32 from, const u8 *h, u32 n)
 		return;
 	}
 
-	/* Only believe a reset that knows where the conversation is. */
+	/* Only believe a reset that knows exactly where the conversation is.
+	 * One that is close may be a guess: say where it is, and the other
+	 * end will get it right if it was them. */
 	if (flags & F_RST) {
-		if (seq - t->rcv < 65536)
+		if (seq == t->rcv)
 			tcp_drop(t, "The connection was closed by the "
 				    "other end.");
+		else if (seq - t->rcv < RX_CAP)
+			t->ack_due = 1;
 		return;
 	}
 	if (flags & F_SYN) {
@@ -1050,6 +1077,11 @@ static void tcp_in(u32 from, const u8 *h, u32 n)
 	}
 	if (!(flags & F_ACK))
 		return;
+	/* An answer to something never said is not from who it says. */
+	if ((s32)(ack - t->top) > 0 || (s32)(t->una - ack) > (s32)TX_CAP) {
+		t->ack_due = 1;
+		return;
+	}
 	if ((s32)(ack - t->una) > 0 && (s32)(ack - t->top) <= 0) {
 		u32 k = ack - t->una;
 
@@ -1167,6 +1199,8 @@ static void ip_in(const u8 *h, u32 n)
 	to = get32(h + 16);
 	h += hl;
 	n = total - hl;
+	if (ip_silly(from) || (up && from == my_ip))
+		return;
 
 	if (h[-(s32)hl + 9] == 17) {
 		u32 len;
@@ -1182,6 +1216,8 @@ static void ip_in(const u8 *h, u32 n)
 			dhcp_in(h + 8, len - 8);
 		else if (up && to == my_ip && get16(h) == 53)
 			dns_in(from, get16(h + 2), h + 8, len - 8);
+		else if (up && to == my_ip)
+			n_refused++;
 		return;
 	}
 	if (!up || to != my_ip)
@@ -1286,6 +1322,7 @@ u32 net_lease(void)
 	return up && gone < dh.lease ? dh.lease - gone : 0;
 }
 u32 net_rx_packets(void) { return n_rx; }
+u32 net_refused(void) { return n_refused; }
 u32 net_tx_packets(void) { return n_tx; }
 u32 net_rx_bytes(void)   { return b_rx; }
 u32 net_tx_bytes(void)   { return b_tx; }
