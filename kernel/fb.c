@@ -17,6 +17,7 @@
  */
 #include "include/orvix.h"
 #include "picture.h"
+#include "glass.h"
 
 static u32 *back;
 static u8  *lfb;
@@ -911,6 +912,51 @@ void fb_frost(int lx, int ly, int lw, int lh, int lr, u32 tint, u8 alpha)
 	kfree(s);
 }
 
+static inline int luma(u32 c)
+{
+	return (int)(((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 +
+		      (c & 255) * 29) >> 8);
+}
+
+/* The other sort of glass: glass.c does all of it. */
+int fb_glass(int lx, int ly, int lw, int lh, int lr, const struct glass *g)
+{
+	if (!ready || cpu_light())
+		return 0;
+	glass_paint(back, width, &clip, P(lx), P(ly), PS(lx, lw), PS(ly, lh),
+		    P(lr), g);
+	return 1;
+}
+
+/* How bright what is painted there is, 0 to 255, and how much that varies:
+ * for choosing what to write on it with. */
+int fb_bright(int lx, int ly, int lw, int lh, int *busy)
+{
+	int x = P(lx), y = P(ly), x1 = x + PS(lx, lw), y1 = y + PS(ly, lh);
+	int xx, yy, mean;
+	u32 n = 0, sum = 0, off = 0;
+
+	*busy = 0;
+	if (x < 0) x = 0;
+	if (y < 0) y = 0;
+	if (x1 > width) x1 = width;
+	if (y1 > height) y1 = height;
+	if (!ready || x >= x1 || y >= y1)
+		return 0;
+	for (yy = y; yy < y1; yy += 2)
+		for (xx = x; xx < x1; xx += 2, n++)
+			sum += luma(back[yy * width + xx]);
+	mean = (int)(sum / n);
+	for (yy = y; yy < y1; yy += 2)
+		for (xx = x; xx < x1; xx += 2) {
+			int d = luma(back[yy * width + xx]) - mean;
+
+			off += (u32)(d < 0 ? -d : d);
+		}
+	*busy = (int)(off / n);
+	return mean;
+}
+
 void fb_round_frame_aa(int lx, int ly, int lw, int lh, int lr, u32 color,
 		       u8 alpha, int lt)
 {
@@ -1047,6 +1093,15 @@ void fb_shadow(int lx, int ly, int lw, int lh, int lr, int lspread, int dy)
 				ex = x + r - xx;
 			else if (xx >= x + w - r)
 				ex = xx - (x + w - r) + 1;
+
+			/* Nor in the round of the corners: glass would
+			 * show it. */
+			if (ex && yy >= y && yy < y + h) {
+				d = yy < y + r ? y + r - yy
+					       : yy - (y + h - r) + 1;
+				if (ex * ex + d * d <= (r - 1) * (r - 1))
+					continue;
+			}
 
 			d = (ex && ey ? isqrt(ex * ex + ey * ey) : ex + ey) - r;
 			if (d >= s)

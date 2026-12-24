@@ -501,8 +501,13 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 		if (!on)
 			fb_round_frame_aa(tx, ty, tw, th, th / 2, C_TEXT_3,
 					  255, 1);
-		fb_circle(on ? tx + tw - th / 2 : tx + th / 2, ty + th / 2,
-			  th / 2 - 4, on ? C_WHITE : C_TEXT_3, 255);
+		/* The knob of a glass one is a little too big for it, and
+		 * bends the end of the switch. */
+		if (!ui_glass(on ? tx + tw - 29 : tx - 3, ty - 2, 32, th + 4,
+			      BTN_QUIET, 0, 1))
+			fb_circle(on ? tx + tw - th / 2 : tx + th / 2,
+				  ty + th / 2, th / 2 - 4,
+				  on ? C_WHITE : C_TEXT_3, 255);
 		break;
 	}
 	case ST_INT: {
@@ -533,20 +538,24 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 			break;
 		}
 
-		fb_round_rect_aa(sx, ty, segw * n, th, 7, C_CHIP, 255);
-		fb_round_frame_aa(sx, ty, segw * n, th, 7, C_SEP, 255, 1);
+		fb_round_rect_aa(sx, ty, segw * n, th, LIQUID ? 13 : 7, C_CHIP,
+				 255);
+		if (!LIQUID)
+			fb_round_frame_aa(sx, ty, segw * n, th, 7, C_SEP, 255,
+					  1);
 		for (i = 0; i < n; i++) {
 			const char *c = cfg_choice(id, i);
 			int cw = fb_text_wf(c, FONT_UI);
 			int on = (cfg(id) == i);
 
-			if (on)
+			if (on && !ui_glass(sx + i * segw - 1, ty - 1, segw + 2,
+					    th + 2, BTN_PRIMARY, 0, 1))
 				fb_round_rect_aa(sx + i * segw + 1, ty + 1,
 						 segw - 2, th - 2, 6,
 						 C_FILL, 255);
 			fb_text_f(sx + i * segw + (segw - cw) / 2,
 				  ty + (th - UI_LINE) / 2, c, FONT_UI,
-				  on ? C_WHITE : C_TEXT_2);
+				  on ? ui_primary_ink() : C_TEXT_2);
 		}
 		break;
 	}

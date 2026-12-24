@@ -673,10 +673,98 @@ def new_look(o):
     return ok
 
 
+def glass(o):
+    """Liquid glass: clear in the middle, bent at the rim, and gone when it is
+    switched off."""
+    o.cmd("set beta.look on", "beta.look")
+    o.key("alt-w", "alt-w")             # as many as may have been open
+    o.to(o.w // 2, 60)
+    time.sleep(1.5)
+    frosty = o.shot()
+    o.cmd("set beta.glass on", "beta.glass")
+    o.key("alt-w")
+    time.sleep(1)
+    bare = o.shot()
+    o.cmd("clear")                      # Alt-1 again would open another
+    at = len(o.log())
+    o.type("help")
+    o.printed(at, "write a line")
+    time.sleep(.5)
+    a = o.shot()
+    box = ImageChops.difference(bare, a).crop((0, 0, o.w, o.h - 100)).getbbox()
+
+    # The Terminal, moved until its words are behind the dock.
+    x, y = (box[0] + box[2]) // 2, box[1] + 34
+    down = o.h - 230 - y
+    o.drag((x, y), (x, y + down))
+    o.to(o.w // 2, 60)
+    time.sleep(.6)
+    b = o.shot()
+    top = o.h - 78
+    pa, pb = a.load(), b.load()
+
+    def same(rows, cols):
+        """Of what is not plain there, how much is where it was."""
+        plain = pa[box[0] + 60, box[1] + 60]
+        dots = [(x, y) for y in rows for x in cols
+                if not near(pa[x, y - down], plain, 90)]
+        return len(dots), sum(near(pa[x, y - down], pb[x, y], 24)
+                              for x, y in dots) / max(len(dots), 1)
+
+    inside = range(max(box[0] + 40, (o.w - 1000) // 2), box[2] - 60)
+    under = [x for x in inside
+             if all(near(pb[x, y], pa[x, y - down], 24)
+                    for y in range(top + 28, top + 38))]
+    n, ratio = same(range(top + 27, top + 39), under)
+    ok = report(len(under) > 20 and n > 10 and ratio > .9,
+                "glass: clear in the middle", (len(under), n, ratio))
+    n, ratio = same(range(top + 1, top + 9), inside)
+    ok &= report(n > 30 and ratio < .6, "glass: what is behind the rim is bent",
+                 (n, ratio))
+
+    # Over all of it and away again.
+    for x in range(20, o.w, 26):
+        o.to(x, top + 33)
+    o.to(o.w // 2, 60)
+    time.sleep(.6)
+    crop = (0, top - 60, o.w - 220, o.h)        # not the clock
+    diff = ImageChops.difference(b.crop(crop), o.shot().crop(crop)).getbbox()
+    ok &= report(not diff or diff[2] - diff[0] < 20,    # the cursor, blinking
+                 "glass: the pointer leaves no trace", diff)
+
+    # A button, held down and let go of beside it: nothing is left of that.
+    o.key("alt-w", "alt-5")
+    time.sleep(1)
+    a = o.shot()
+    box = ImageChops.difference(bare, a).crop((0, 0, o.w, top)).getbbox()
+    x, y = box[0] + 60, box[3] - 160
+    o.to(x, y)
+    o.button(True)
+    time.sleep(.3)
+    held = ImageChops.difference(a, o.shot()).crop((0, 0, o.w, top)).getbbox()
+    o.to(o.w // 2, 60)
+    o.button(False)
+    time.sleep(.5)
+    diff = ImageChops.difference(a, o.shot()).crop((0, 0, o.w, top)).getbbox()
+    ok &= report(held and not diff, "glass: a button goes down and comes up",
+                 (box, held, diff))
+
+    o.key("alt-w")
+    o.cmd("set beta.glass off", "beta.glass")
+    o.key("alt-w", "alt-w")
+    o.to(o.w // 2, 60)
+    time.sleep(1)
+    crop = (0, 0, o.w - 220, o.h)
+    diff = ImageChops.difference(frosty.crop(crop), o.shot().crop(crop))
+    ok &= report(not diff.getbbox(), "glass: off, and it was never there",
+                 diff.getbbox())
+    return ok
+
+
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (first_half, second_half, handy, counting, writing, drawing,
-                          looking, new_look)
+                          looking, new_look, glass)
             if not want or j.__name__ in want]
 
     def run(job, work):

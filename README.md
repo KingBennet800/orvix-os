@@ -198,6 +198,23 @@ across them, and all the greys take a little of the accent. Themes, accents
 and scale work as before. It can be switched off the same way, and
 everything is then as it was.
 
+### Liquid glass, in beta
+
+![Liquid glass](docs/glass.png)
+
+**Settings → Beta → Liquid glass**, or `set beta.glass on`. The dock and the
+buttons become clear glass: what is behind them comes through as it is in the
+middle, is bent at the rim, and splits into colours where it bends the most.
+It works with the new look and with the rail. The clock and the marks on the
+dock turn white or black, whichever can be read on what is under them.
+
+It is [liquid-glass-webgpu](https://github.com/arya3d/liquid-glass-webgpu) by
+arya3d (MIT licence), a shader for a graphics card. Orvix has no graphics
+card to give it to, so `kernel/glass.c` does the same sums on the processor,
+in whole numbers. All of it depends on how far a point is from the edge, so
+that is worked out once for each size, and a dock takes the 2 ms it takes to
+frost one. With light effects (Settings → System) there is no glass.
+
 ### Display scale
 
 **Settings → Appearance → Display scale**, or `set look.scale 150%`. Auto
@@ -939,6 +956,7 @@ kernel/vga.c       80x25 text console with a hardware cursor
 kernel/fbcon.c     text console drawn on the framebuffer
 kernel/console.c   routes kprintf to whichever console is live
 
+kernel/glass.c     liquid glass, for the dock and the buttons
 kernel/gui.c       window manager, rail, system menu, app registry
 kernel/wall.c      the wallpaper
 kernel/settings.c  every setting, the themes, settings.conf

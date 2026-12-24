@@ -1376,16 +1376,20 @@ static void calc_draw(struct window *w)
 		if (calc_is_op(i)) {
 			int eq = (i == 11);
 
-			fb_round_rect_aa(x, y, bw, bh, 10,
-					 eq ? (pressed ? C_FILL_D : C_FILL)
-					    : C_ACCENT,
-					 eq ? 255 : (pressed ? 60 : 22));
+			if (!ui_glass(x, y, bw, bh, eq ? BTN_PRIMARY :
+				      BTN_NORMAL, pressed, 1))
+				fb_round_rect_aa(x, y, bw, bh, 10,
+						 eq ? (pressed ? C_FILL_D
+							       : C_FILL)
+						    : C_ACCENT,
+						 eq ? 255 : pressed ? 60 : 22);
 			calc_sign(calc_keys[i][0], x + bw / 2, y + bh / 2, 6,
-				  eq ? C_WHITE : C_ACCENT_T);
+				  eq ? ui_primary_ink() : C_ACCENT_T);
 			continue;
 		}
-		fb_round_rect_aa(x, y, bw, bh, 10,
-				 pressed ? C_SEP : C_CHIP, 255);
+		if (!ui_glass(x, y, bw, bh, BTN_NORMAL, pressed, 1))
+			fb_round_rect_aa(x, y, bw, bh, 10,
+					 pressed ? C_SEP : C_CHIP, 255);
 		tw = fb_text_wf(calc_keys[i], FONT_TITLE);
 		fb_text_f(x + (bw - tw) / 2,
 			  y + (bh - fb_font_line(FONT_TITLE)) / 2,
