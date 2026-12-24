@@ -1139,7 +1139,8 @@ static void tool(int x, int y, int what, int on)
 	u32 ink = on ? C_TEXT : C_OFF;
 	int cx = x + 15, cy = y + 15;
 
-	fb_round_rect_aa(x, y, 30, 30, 8, C_CHIP, 255);
+	if (!ui_glass(x, y, 30, 30, BTN_NORMAL, 0, on))
+		fb_round_rect_aa(x, y, 30, 30, 8, C_CHIP, 255);
 	switch (what) {
 	case 0:
 		fb_line(cx + 3, cy - 6, cx - 3, cy, 2, ink, 255);
@@ -1151,7 +1152,7 @@ static void tool(int x, int y, int what, int on)
 		break;
 	case 2:					/* a ring with a gap */
 		fb_round_frame_aa(cx - 7, cy - 7, 15, 15, 7, ink, 255, 2);
-		fb_fill(cx + 1, cy - 9, 8, 7, C_CHIP);
+		fb_fill(cx + 1, cy - 9, 8, 7, ui_glass_middle(C_WIN));
 		fb_line(cx + 1, cy - 9, cx + 1, cy - 3, 2, ink, 255);
 		fb_line(cx + 1, cy - 6, cx + 5, cy - 6, 2, ink, 255);
 		break;

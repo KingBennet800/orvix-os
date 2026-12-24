@@ -1191,9 +1191,13 @@ static void draw_tool(int t)
 	u32 ink = on ? C_TEXT : C_OFF;
 	char b[12];
 
-	if (t != T_ZOOM)
-		fb_round_rect_aa(x, y, w, 30, 8, V->down == t && V->hot == t &&
-				 on ? C_SEP : C_CHIP, 255);
+	if (t != T_ZOOM) {
+		int held = V->down == t && V->hot == t && on;
+
+		if (!ui_glass(x, y, w, 30, BTN_NORMAL, held, on))
+			fb_round_rect_aa(x, y, w, 30, 8, held ? C_SEP : C_CHIP,
+					 255);
+	}
 	switch (t) {
 	case T_HOME:
 		for (w = 0; w < 4; w++)
@@ -1234,7 +1238,7 @@ static void draw_tool(int t)
 		break;
 	case T_TURN:			/* a ring with a gap and a head */
 		fb_round_frame_aa(cx - 7, cy - 6, 14, 14, 7, ink, 255, 2);
-		fb_fill(cx + 1, cy - 8, 8, 8, C_CHIP);
+		fb_fill(cx + 1, cy - 8, 8, 8, ui_glass_middle(C_WIN));
 		fb_line(cx + 1, cy - 9, cx + 5, cy - 5, 2, ink, 255);
 		fb_line(cx + 5, cy - 5, cx + 1, cy - 1, 2, ink, 255);
 		break;

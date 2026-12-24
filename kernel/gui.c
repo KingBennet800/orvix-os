@@ -17,6 +17,7 @@
  */
 #include "gui.h"
 #include "icon.h"
+#include "glass.h"
 #include "picture.h"
 #include "net.h"
 #include "opk.h"
@@ -304,7 +305,7 @@ void gui_damage(int x, int y, int w, int h)
 
 	/* What is frosted is blurred from all of what is behind it, so it is
 	 * painted again as a whole or not at all. */
-	for (i = 0; i < 3 && NEW_LOOK && w > 0 && h > 0; i++) {
+	for (i = 0; i < 3 && (NEW_LOOK || LIQUID) && w > 0 && h > 0; i++) {
 		frosted(i, &g);
 		if (g.w && x < g.x + g.w && g.x < x + w && y < g.y + g.h &&
 		    g.y < y + h) {
@@ -727,6 +728,85 @@ void ui_shadow_frame(int x, int y, int w, int h)
 		fb_shadow(x, y, w, h, WIN_RADIUS, 22, 8);
 }
 
+/* ------------------------------------------------------------------ *
+ * Buttons of glass
+ *
+ * They are clear. On a plain window there is little to bend, so what makes
+ * one a button is its shadow, its rim and the line inside that. One that
+ * matters has the accent in it, the most where the glass is thickest.
+ * ------------------------------------------------------------------ */
+#define DARK_THEME (cfg(S_THEME) == 1)
+
+int ui_glass(int x, int y, int w, int h, int style, int pressed, int enabled)
+{
+	struct glass g = { C_WHITE, 0, 0, 255, DARK_THEME ? 70 : 40 };
+	int r = h < w ? h / 2 : w / 2;
+
+	if (!LIQUID || cpu_light())
+		return 0;
+	if (style == BTN_PRIMARY && enabled) {
+		g.tint = C_FILL;
+		g.dye = pressed ? 120 : 64;
+		g.edge = 190;
+		g.shade = 10;
+	} else if (style == BTN_QUIET) {	/* the knob of a switch */
+		g.dye = 70;
+	} else if (pressed) {
+		g.tint = C_TEXT;
+		g.dye = 36;
+		g.edge = 24;
+		g.shade = 90;
+	}
+	if (!enabled) {
+		g.shine = 120;
+		g.shade = 24;
+	} else if (!pressed) {
+		fb_shadow(x, y, w, h, r, h > 40 ? 8 : 5, 2);
+	}
+	return fb_glass(x, y, w, h, r, &g);
+}
+
+/* A mark with a gap in it needs the colour of what it is drawn on. */
+u32 ui_glass_middle(u32 ground)
+{
+	return LIQUID && !cpu_light() ? ground : C_CHIP;
+}
+
+u32 ui_primary_ink(void)
+{
+	return LIQUID && !cpu_light() ? C_TEXT : C_WHITE;
+}
+
+/* What is under a clear dock can be anything. White or black, whichever
+ * shows there, and over words or an edge a little of the other round it. */
+static u32 glass_ink(int x, int y, int w, int h, u32 usual, u32 *round)
+{
+	const u32 dark = RGB(0x12, 0x10, 0x14);
+	int busy, bright;
+	u32 ink;
+
+	*round = 0;
+	if (!LIQUID || cpu_light())
+		return usual;
+	bright = fb_bright(x, y, w, h, &busy);
+	ink = bright > 128 ? dark : C_WHITE;
+	if (busy > 9)
+		*round = ink == dark ? C_WHITE : dark;
+	return ink;
+}
+
+static void glass_words(int x, int y, const char *s, int font, u32 ink,
+			u32 round)
+{
+	int dx, dy;
+
+	for (dy = -1; dy <= 1 && round; dy++)
+		for (dx = -1; dx <= 1; dx++)
+			if (dx || dy)
+				fb_text_f(x + dx, y + dy, s, font, round);
+	fb_text_f(x, y, s, font, ink);
+}
+
 void ui_button(int x, int y, int w, int h, const char *label,
 	       int pressed, int enabled, int style)
 {
@@ -736,7 +816,7 @@ void ui_button(int x, int y, int w, int h, const char *label,
 
 	if (style == BTN_PRIMARY) {
 		bg = pressed ? C_FILL_D : C_FILL;
-		fg = C_WHITE;
+		fg = ui_primary_ink();
 	} else if (style == BTN_QUIET) {
 		bg = pressed ? C_CHIP : C_WIN;
 		fg = C_TEXT_2;
@@ -749,8 +829,12 @@ void ui_button(int x, int y, int w, int h, const char *label,
 		fg = C_OFF;
 	}
 
-	if (style != BTN_QUIET || pressed)
-		fb_round_rect_aa(x, y, w, h, r, bg, 255);
+	if (style != BTN_QUIET || pressed) {
+		if (ui_glass(x, y, w, h, style, pressed, enabled))
+			style = BTN_QUIET;	/* it has an edge */
+		else
+			fb_round_rect_aa(x, y, w, h, r, bg, 255);
+	}
 	if (style == BTN_NORMAL && !NEW_LOOK)
 		fb_round_frame_aa(x, y, w, h, r, C_SEP, 255, 1);
 
@@ -1206,7 +1290,8 @@ static const int logo_w[3] = { 28, 16, 28 };
 
 static void draw_logo(int rx, int rw, int top)
 {
-	u32 dim = RGB(0x6e, 0x6e, 0x7a);
+	u32 round, dim = glass_ink(rx + rw / 2 - 16, top - 4, 32, 26,
+				   RGB(0x6e, 0x6e, 0x7a), &round);
 	int lit = (logo_step >= 3) ? 0 : logo_step;
 	int k;
 
@@ -1470,19 +1555,31 @@ static void draw_dock(void)
 	struct rtc_time t;
 	char hm[16], day[16];
 	int i, last = -1, cy = DOCK_Y + DOCK_H / 2, x, y, w, h;
+	u32 ink, round;
 	int lit = logo_step >= 3 ? 0 : logo_step;
 
 	rail_layout();
 	if (cfg(S_SHADOWS))
-		fb_shadow(dock_x, DOCK_Y, dock_w, DOCK_H, 24, 24, 8);
-	fb_frost(dock_x, DOCK_Y, dock_w, DOCK_H, 24, C_RAIL, 150);
-	fb_round_frame_aa(dock_x, DOCK_Y, dock_w, DOCK_H, 24, C_WHITE,
-			  cfg(S_THEME) == 1 ? 40 : 120, 1);
+		fb_shadow(dock_x, DOCK_Y, dock_w, DOCK_H, LIQUID ? 33 : 24,
+			  24, 8);
+	if (!LIQUID || !fb_glass(dock_x, DOCK_Y, dock_w, DOCK_H, 33,
+				 &(struct glass){ C_WHITE, 0, 0, 255, 40 })) {
+		fb_frost(dock_x, DOCK_Y, dock_w, DOCK_H, 24, C_RAIL, 150);
+		fb_round_frame_aa(dock_x, DOCK_Y, dock_w, DOCK_H, 24, C_WHITE,
+				  cfg(S_THEME) == 1 ? 40 : 120, 1);
+	}
 
-	for (i = 0; i < 3; i++)
-		fb_round_rect_aa(dock_x + 32 - logo_w[i] / 2,
-				 cy - 10 + logo_y[i], logo_w[i], 4, 2,
-				 i == lit ? C_ACCENT : C_TEXT_2, 255);
+	ink = glass_ink(dock_x + 16, cy - 12, 32, 24, C_TEXT_2, &round);
+	for (i = 0; i < 3; i++) {
+		x = dock_x + 32 - logo_w[i] / 2;
+		y = cy - 10 + logo_y[i];
+		if (round)
+			fb_round_rect_aa(x - 1, y - 1, logo_w[i] + 2, 6, 3,
+					 round, 255);
+		fb_round_rect_aa(x, y, logo_w[i], 4, 2,
+				 i == lit && (round || !LIQUID) ? C_ACCENT :
+				 ink, 255);
+	}
 	if (cfg(S_CAPS) && kbd_caps())
 		fb_round_rect_aa(dock_x + 18, cy + 18, 28, 3, 1, C_WARN, 255);
 
@@ -1497,7 +1594,8 @@ static void draw_dock(void)
 		y = rail[i].y - (hot ? 3 : 0);
 		if (last >= 0 && rail[i].group != last)
 			fb_fill_alpha(x - RAIL_RULE / 2 - 5, cy - 14, 1, 28,
-				      C_TEXT, 50);
+				      glass_ink(x - RAIL_RULE / 2 - 7, cy - 14,
+						5, 28, C_TEXT, &round), 60);
 		last = rail[i].group;
 
 		tile_picture(i, x + s / 2, y + s / 2, s, kept);
@@ -1515,28 +1613,37 @@ static void draw_dock(void)
 		p = rail_window(i);
 		if (p && p == win_front())
 			fb_round_rect_aa(x + s / 2 - 8, DOCK_Y + DOCK_H - 7,
-					 16, 4, 2, C_ACCENT, 255);
+					 16, 4, 2,
+					 glass_ink(x + s / 2 - 8,
+						   DOCK_Y + DOCK_H - 7, 16, 4,
+						   C_ACCENT, &round), 255);
 		else if (p)
-			fb_circle(x + s / 2, DOCK_Y + DOCK_H - 5, 2, C_TEXT_2,
-				  255);
+			fb_circle(x + s / 2, DOCK_Y + DOCK_H - 5, 2,
+				  glass_ink(x + s / 2 - 4, DOCK_Y + DOCK_H - 7,
+					    8, 5, C_TEXT_2, &round), 255);
 	}
 
 	tile_box(NRAIL, &x, &y, &w, &h);
-	fb_fill_alpha(x, cy - 14, 1, 28, C_TEXT, 50);
+	ink = glass_ink(x + 8, cy - 14, 34, 28, C_TEXT, &round);
+	fb_fill_alpha(x, cy - 14, 1, 28, ink, 60);
 	if (rail_hot == NRAIL || sheet_open)
-		fb_round_rect_aa(x + 6, cy - 18, 38, 36, 12, C_TEXT, 24);
-	for (i = -1; i < 2; i++)
-		fb_circle(x + 25 + i * 7, cy, 2, C_TEXT, 255);
+		fb_round_rect_aa(x + 6, cy - 18, 38, 36, 12, ink, 30);
+	for (i = -1; i < 2; i++) {
+		if (round)
+			fb_circle(x + 25 + i * 7, cy, 3, round, 255);
+		fb_circle(x + 25 + i * 7, cy, 2, ink, 255);
+	}
 	if (update_pending())
 		fb_circle(x + 38, cy - 12, 3, C_ACCENT, 255);
 
 	rtc_read(&t);
 	clock_words(&t, hm, day, sizeof(hm));
 	x += 49;
-	fb_text_f(x + (56 - fb_text_wf(hm, FONT_UI_BOLD)) / 2, cy - 18, hm,
-		  FONT_UI_BOLD, C_TEXT);
-	fb_text_f(x + (56 - fb_text_wf(day, FONT_UI)) / 2, cy, day, FONT_UI,
-		  C_TEXT_2);
+	ink = glass_ink(x, cy - 18, 56, 36, C_TEXT, &round);
+	glass_words(x + (56 - fb_text_wf(hm, FONT_UI_BOLD)) / 2, cy - 18, hm,
+		    FONT_UI_BOLD, ink, round);
+	glass_words(x + (56 - fb_text_wf(day, FONT_UI)) / 2, cy, day, FONT_UI,
+		    LIQUID && !cpu_light() ? ink : C_TEXT_2, round);
 
 	if (rail_hot >= 0 && rail_hot < NRAIL) {	/* its name, above */
 		const char *name = rail[rail_hot].name;
@@ -1563,6 +1670,7 @@ static void draw_rail(void)
 	/* One set of greys, whatever the theme: the rail is dark in all
 	 * of them. Resting icons are 6:1 on it. */
 	const u32 rest = RGB(0x9c, 0x9c, 0xa8), lit = RGB(0xec, 0xec, 0xf2);
+	u32 round;
 	struct rtc_time t;
 	char buf[16], day[16];
 	int i, last = -1;
@@ -1579,8 +1687,12 @@ static void draw_rail(void)
 	 * little of the wallpaper comes through it. */
 	if (cfg(S_SHADOWS))
 		fb_shadow(rx, RAIL_Y, rw, RAIL_H, RAIL_R, 18, 6);
-	fb_round_rect_aa(rx, RAIL_Y, rw, RAIL_H, RAIL_R, C_RAIL, 236);
-	fb_round_frame_aa(rx, RAIL_Y, rw, RAIL_H, RAIL_R, C_WHITE, 26, 1);
+	if (!LIQUID || !fb_glass(rx, RAIL_Y, rw, RAIL_H, RAIL_R,
+				 &(struct glass){ C_WHITE, 0, 0, 220, 50 })) {
+		fb_round_rect_aa(rx, RAIL_Y, rw, RAIL_H, RAIL_R, C_RAIL, 236);
+		fb_round_frame_aa(rx, RAIL_Y, rw, RAIL_H, RAIL_R, C_WHITE, 26,
+				  1);
+	}
 
 	draw_logo(rx, rw, RAIL_Y + 30);
 
@@ -1599,7 +1711,9 @@ static void draw_rail(void)
 		if (last >= 0 && rail[i].group != last)
 			fb_fill_alpha(rx + rw / 2 - 10,
 				      rail[i].y - RAIL_RULE / 2 - 3, 20, 1,
-				      C_WHITE, 44);
+				      glass_ink(rx + rw / 2 - 10,
+						rail[i].y - RAIL_RULE / 2 - 5,
+						20, 5, C_WHITE, &round), 60);
 		last = rail[i].group;
 
 		p = rail_window(i);
@@ -1654,7 +1768,8 @@ static void draw_rail(void)
 	/* system tile, then the clock, pinned to the foot of the pill */
 	{
 		int sy = RAIL_Y + RAIL_H - 104, on = rail_hot == NRAIL;
-		u32 ink = on || sheet_open ? lit : rest;
+		u32 ink = glass_ink(rx + (rw - 44) / 2, sy, 44, RAIL_TILE,
+				    on || sheet_open ? lit : rest, &round);
 
 		if (on || sheet_open)
 			fb_round_rect_aa(rx + (rw - 44) / 2, sy - 1, 44,
@@ -1668,10 +1783,13 @@ static void draw_rail(void)
 
 	rtc_read(&t);
 	clock_words(&t, buf, day, sizeof(buf));
-	fb_text_f(rx + (rw - fb_text_wf(buf, FONT_UI_BOLD)) / 2,
-		  RAIL_Y + RAIL_H - 54, buf, FONT_UI_BOLD, C_WHITE);
-	fb_text_f(rx + (rw - fb_text_wf(day, FONT_UI)) / 2,
-		  RAIL_Y + RAIL_H - 35, day, FONT_UI, rest);
+	last = (int)glass_ink(rx + 6, RAIL_Y + RAIL_H - 54, rw - 12, 36,
+			      C_WHITE, &round);
+	glass_words(rx + (rw - fb_text_wf(buf, FONT_UI_BOLD)) / 2,
+		    RAIL_Y + RAIL_H - 54, buf, FONT_UI_BOLD, (u32)last, round);
+	glass_words(rx + (rw - fb_text_wf(day, FONT_UI)) / 2,
+		    RAIL_Y + RAIL_H - 35, day, FONT_UI,
+		    LIQUID && !cpu_light() ? (u32)last : rest, round);
 }
 
 static int rail_at(int mx, int my)
@@ -1898,12 +2016,21 @@ static void draw_window(struct window *w, int focused, int hotc)
 			/* Close fills red and turns its cross white. The
 			 * one control you must not hit by accident is the
 			 * one worth making unmistakable. */
-			fb_round_rect_aa(cx, cy, cw, ch, new ? cw / 2 : 5,
-					 RGB(0xd0, 0x45, 0x38), 255);
+			if (!LIQUID || !fb_glass(cx, cy, cw, ch, cw / 2,
+				&(struct glass){ RGB(0xd0, 0x45, 0x38), 255,
+						 200, 255, 40 }))
+				fb_round_rect_aa(cx, cy, cw, ch,
+						 new ? cw / 2 : 5,
+						 RGB(0xd0, 0x45, 0x38), 255);
 			ink = C_WHITE;
 		} else if (hot) {
-			fb_round_rect_aa(cx, cy, cw, ch, new ? cw / 2 : 5,
-					 w->dark ? C_WHITE : C_BLACK, 20);
+			if (!LIQUID || !fb_glass(cx, cy, cw, ch, cw / 2,
+				&(struct glass){ w->dark ? C_WHITE : C_BLACK,
+						 22, 8, 255, 50 }))
+				fb_round_rect_aa(cx, cy, cw, ch,
+						 new ? cw / 2 : 5,
+						 w->dark ? C_WHITE : C_BLACK,
+						 20);
 			ink = tint;
 		} else {
 			ink = focused ? (w->dark ? C_DTEXT_2 : C_TEXT_3)
@@ -2546,8 +2673,12 @@ static void screenshot(void)
 static void frosted(int i, struct rect *r)
 {
 	r->x = r->y = r->w = r->h = 0;
-	if (i == 0 && dock_w)
+	if (i == 0 && !NEW_LOOK)
+		*r = (struct rect){ RAIL_X, RAIL_Y, RAIL_W, RAIL_H };
+	else if (i == 0 && dock_w)
 		*r = (struct rect){ dock_x, DOCK_Y, dock_w, DOCK_H };
+	if (!NEW_LOOK)
+		return;
 	if (i == 1 && sheet_open)
 		sheet_rect(&r->x, &r->y, &r->w, &r->h);
 	if (i == 2 && note_on)

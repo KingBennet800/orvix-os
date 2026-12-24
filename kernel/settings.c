@@ -129,6 +129,9 @@ static struct setting tbl[S_COUNT] = {
 	[S_NEW_LOOK] = BOOL("beta.look", "New look",
 			    "A dock, a brighter desktop, softer windows",
 			    SC_BETA, 0),
+	[S_GLASS] = BOOL("beta.glass", "Liquid glass",
+			 "The dock and the buttons bend what is behind them",
+			 SC_BETA, 0),
 };
 
 /* ------------------------------------------------------------------ *

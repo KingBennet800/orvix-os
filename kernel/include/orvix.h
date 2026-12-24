@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.7.0"
+#define ORVIX_VERSION "1.8.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Search, Tasks, alarms and screenshots, a better Notepad, and Paint in colour"
+#define ORVIX_NEWS "Liquid glass, in Settings, Beta: a clear dock and buttons. And Preview, and new icons"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -510,6 +510,10 @@ void fb_scroll(int dy, u32 fill);
 u32  rgb_mix(u32 a, u32 b, int n, int d);	/* n/d of the way to b */
 void fb_round_gradient(int x, int y, int w, int h, int r, u32 top, u32 bottom);
 void fb_frost(int x, int y, int w, int h, int r, u32 tint, u8 alpha);
+struct glass;
+int  fb_glass(int x, int y, int w, int h, int r, const struct glass *g);
+int  fb_bright(int x, int y, int w, int h, int *busy);
+					/* glass.h; 0: too slow for it */
 void fb_flush(void);
 void fb_flush_rect(int x, int y, int w, int h);
 
@@ -534,7 +538,7 @@ enum {					/* setting ids */
 	S_DENSITY, S_SHADOWS, S_FOCUS_RULE, S_RULERS,
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
-	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE, S_NEW_LOOK,
+	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE, S_NEW_LOOK, S_GLASS,
 	S_COUNT
 };
 

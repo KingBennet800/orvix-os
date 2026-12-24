@@ -321,18 +321,20 @@ static void clock_draw(struct window *w)
 	int y = w->y + CL_TABS + 46;
 	char buf[32];
 
-	fb_round_rect_aa(w->x + 10, w->y + 10, w->w - 20, 32, 9, C_CHIP, 255);
+	fb_round_rect_aa(w->x + 10, w->y + 10, w->w - 20, 32, LIQUID ? 16 : 9,
+			 C_CHIP, 255);
 	for (i = 0; i < TABS; i++) {
 		int x = w->x + tab_x(w, i);
 		int tw = tab_x(w, i + 1) - tab_x(w, i);
 
-		if (i == c->tab)
+		if (i == c->tab && !ui_glass(x + 1, w->y + 11, tw - 2, 30,
+					     BTN_PRIMARY, 0, 1))
 			fb_round_rect_aa(x + 3, w->y + 13, tw - 6, 26, 7,
 					 C_FILL, 255);
 		fb_text_f(x + (tw - fb_text_wf(tab_name[i], FONT_UI)) / 2,
 			  w->y + 10 + (32 - fb_font_line(FONT_UI)) / 2,
 			  tab_name[i], FONT_UI,
-			  i == c->tab ? C_WHITE : C_TEXT_2);
+			  i == c->tab ? ui_primary_ink() : C_TEXT_2);
 	}
 	if (c->tab == T_CLOCK) {
 		face_draw(w, c->t);

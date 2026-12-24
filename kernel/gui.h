@@ -71,6 +71,7 @@ extern u32 theme[TH_COUNT];
 #define RAIL_W      cfg(S_RAIL_W)
 #define SCREEN_PAD  cfg(S_GAP)
 #define NEW_LOOK    cfg(S_NEW_LOOK)	/* Settings, Beta */
+#define LIQUID      cfg(S_GLASS)	/* and this one */
 #define WIN_RADIUS  (cfg(S_RADIUS) + (NEW_LOOK && cfg(S_RADIUS) ? 6 : 0))
 #define HEADER_H    (cfg(S_DENSITY) ? 34 : 44)
 #define RAIL_LEFT   (cfg(S_RAIL_SIDE) == 0)
@@ -161,6 +162,10 @@ enum { BTN_NORMAL, BTN_PRIMARY, BTN_QUIET };
 
 void ui_button(int x, int y, int w, int h, const char *label,
 	       int pressed, int enabled, int style);
+int  ui_glass(int x, int y, int w, int h, int style, int pressed,
+	      int enabled);		/* only the shape; 0: not wanted */
+u32  ui_primary_ink(void);		/* for words on a primary one */
+u32  ui_glass_middle(u32 ground);	/* what a plain one comes to */
 void ui_text_fit(int x, int y, int w, const char *s, int font, u32 color);
 int  ui_beta(int x, int y);			/* the tag; returns its width */
 int  ui_hit(int px, int py, int x, int y, int w, int h);
