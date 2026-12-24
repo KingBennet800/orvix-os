@@ -2,6 +2,7 @@
 #include "include/orvix.h"
 #include "net.h"
 #include "update.h"
+#include "sound.h"
 
 #define MULTIBOOT_MAGIC 0x2badb002
 
@@ -245,6 +246,7 @@ void kmain(u32 magic, u32 info)
 					 vol_status());
 				note(vl);
 			} else if (rc == 1) {
+				fs_home();
 				/* Nothing of ours was on the disk, so a
 				 * fresh volume was laid down. Write the
 				 * files that are in memory out to it, so
@@ -330,6 +332,9 @@ void kmain(u32 magic, u32 info)
 
 		net_init();
 		snprintf(nl, sizeof(nl), "network: %s", e1000_status());
+		note(nl);
+		sound_init();
+		snprintf(nl, sizeof(nl), "sound: %s", sound_card());
 		note(nl);
 	}
 
@@ -515,6 +520,7 @@ void kmain(u32 magic, u32 info)
 
 	if (graphical) {
 		serial_puts("[orvix] starting desktop\n");
+		sound_play(SND_HELLO);
 
 		if (hold_report) {
 			/* Left up long enough to read, or to photograph. */

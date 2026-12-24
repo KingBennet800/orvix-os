@@ -41,7 +41,7 @@ RAIL = ["Terminal", "Files", "Browser", "Notepad", "Calculator", "Sheet",
 
 
 class Orvix:
-    def __init__(self, work, tag, files=None):
+    def __init__(self, work, tag, files=None, extra=()):
         self.path = lambda e: os.path.join(work, tag + e)
         shutil.copy(os.path.join(ROOT, "build", "orvix.img"),
                     self.path(".img"))
@@ -57,7 +57,7 @@ class Orvix:
              "-rtc", "base=2026-06-15T12:00:00", "-display", "none",
              "-serial", f"file:{self.path('.log')}",
              "-qmp", f"unix:{self.path('.qmp')},server=on,wait=off",
-             "-usb", "-device", "usb-tablet"],
+             "-usb", "-device", "usb-tablet", *extra],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         end = time.time() + 90
         while "starting desktop" not in self.log() and time.time() < end:
@@ -292,11 +292,14 @@ def counting(o):
         o.key("left")
     o.key("home", "right", "right", *["pgup"] * 3)
     o.type("=c2+1\n")
-    f = o.files().get("book1.sheet", b"").decode()
+    f = o.files().get("Documents/book1.sheet", b"").decode()
     ok &= report("B3==sum(b1:b2)" in f and "A1=Coffee" in f and
                  "C1==c2+1" in f, "Sheet: what is typed is in the file", f)
     ok &= report("FAULT" not in o.log(), "Sheet: a cell that uses itself")
     return ok
+
+
+NOTE = "Documents/untitled1.txt"
 
 
 def writing(o):
@@ -305,10 +308,14 @@ def writing(o):
     o.type("one two three\nfour five\n")
     o.key("shift-up")
     o.type("FOUR\n")
-    o.key("ctrl-s")
-    got = o.files().get("untitled1.txt")
+    o.key("ctrl-s")				# as Documents/untitled1.txt
+    time.sleep(.4)
+    o.key("ret")
+    time.sleep(.3)
+    got = o.files().get(NOTE)
     ok &= report(got == b"one two three\nFOUR\n",
-                 "Notepad: typing over a selection", got)
+                 "Notepad: typing over a selection, and saving a new file",
+                 got)
     x, y, _ = o.open(3)
     o.key("ctrl-a", "ctrl-c", "ctrl-end")
     o.click(x + 14 + 4 * 8 + 10, y + 60, 2)		# the word "two"
@@ -321,7 +328,7 @@ def writing(o):
     o.key("esc")
     o.type("3")
     o.key("ctrl-s")
-    got = o.files().get("untitled1.txt")
+    got = o.files().get(NOTE)
     ok &= report(got == b"one two 3\nFOUR\n", "Notepad: undo, redo and find",
                  got)
     o.open(3)
@@ -330,50 +337,140 @@ def writing(o):
     time.sleep(.3)
     o.key("s")
     time.sleep(.3)
-    got = o.files().get("untitled1.txt")
+    got = o.files().get(NOTE)
     ok &= report(got == b"one two", "Notepad: dragging selects, and closing "
                  "asks first", got)
 
-    names = list(o.files())
-    x, y, wide = o.open(1)
-    row = names.index("untitled1.txt")
-    foot = y + 372 - 50 + 26
-    o.click(x + 100, y + 44 + row * 26 + 10)
-    o.click(x + wide - 16 - 68 - 6 - 38, foot)		# Rename
-    o.key(*["backspace"] * 20)
-    o.type("note.txt\n")
-    o.click(x + wide - 16 - 68 - 6 - 76 - 6 - 26, foot)	# Edit
-    time.sleep(.5)
-    o.key("end")
-    o.type(" more")
-    o.key("ctrl-s", "alt-w")
+    # A new one, thrown away or saved, is asked about; and there is a name
+    # in the way.
+    o.key("alt-4")
+    time.sleep(.4)
+    o.type("other")
+    o.key("ctrl-s")
+    time.sleep(.4)
+    o.type("untitled1\n")
+    time.sleep(.3)
+    o.key("esc")				# do not replace it
+    o.type("two words.txt\n")
+    time.sleep(.3)
+    o.key("alt-w")
     got = o.files()
-    ok &= report(got.get("note.txt") == b"one two more" and
-                 "untitled1.txt" not in got,
-                 "Files: rename, then edit what was saved before",
-                 {k: v for k, v in got.items() if "t" in k and len(v) < 40})
-    o.open(1)
-    o.click(x + 100, y + 44 + row * 26 + 10)
-    o.key("delete", "esc", "delete", "ret")
-    got = o.files()
-    ok &= report("note.txt" not in got and "readme.txt" in got,
-                 "Files: delete, once asked", list(got))
+    ok &= report(got.get(NOTE) == b"one two" and
+                 got.get("Documents/two words.txt") == b"other",
+                 "Saving: a name that is taken is asked about", list(got))
     return ok
+
+
+def filing(o):
+    """Files. Nothing in the first list but what is put there."""
+    ok = True
+    say = lambda line: o.cmd(line, timeout=.6)	# these print nothing
+    for name, data in o.files().items():
+        if "/" not in name and name.endswith(".txt"):
+            say("rm -f " + name)
+    for line in ("write one.txt first", "write two.txt second",
+                 "write three.txt third", "mkdir Work/Deep"):
+        say(line)
+    x, y, wide = o.open(1)
+    tree = lambda: sorted(n for n in o.files() if "conf" not in n and
+                          "state" not in n)
+    row = lambda i: (x + 300, y + 74 + 28 * i + 13)
+    place = lambda i: (x + 60, y + 27 + 32 * i + (i == 4) * 13)
+    show = lambda: o.key("alt-2") or time.sleep(.4)
+    base = ["Documents/", "Downloads/", "Pictures/", "Work/", "Work/Deep/"]
+    # Folders come first: Documents, Downloads, Pictures, Work, one, three
+    o.drag(row(4), row(3))
+    got = tree()
+    ok &= report("Work/one.txt" in got and "one.txt" not in got,
+                 "Files: dragging a file onto a folder", got)
+    show()
+    o.click(*row(4))
+    o.key("shift-down")				# three and two
+    o.drag(row(5), place(1))
+    got = tree()
+    ok &= report("Documents/three.txt" in got and "Documents/two.txt" in got,
+                 "Files: dragging several, to a place at the side", got)
+    show()
+    o.drag(row(3), row(0))			# Work, with all in it
+    got = tree()
+    ok &= report("Documents/Work/Deep/" in got and "Documents/Work/one.txt"
+                 in got and "Work/" not in got, "Files: moving a folder", got)
+    show()
+    o.click(x + wide - 16 - 40, y + 440 - 50 + 26)	# Undo
+    got = tree()
+    ok &= report("Work/one.txt" in got and "Documents/Work/" not in got,
+                 "Files: taking that back", got)
+    show()
+    o.click(*row(3), 2)				# into Work
+    time.sleep(.3)
+    o.click(x + wide - 70, y + 24)			# New folder
+    o.type("a b\n")
+    o.key("down", "down")				# Deep, one.txt
+    o.click(x + wide - 16 - 70 - 6 - 40, y + 440 - 50 + 26)	# Rename
+    o.type("uno.txt\n")
+    time.sleep(.3)
+    got = tree()
+    ok &= report("Work/a b/" in got and "Work/uno.txt" in got,
+                 "Files: a new folder, and renaming", got)
+    show()
+    o.key("delete", "backspace", "delete")	# uno.txt; up; then Work
+    got = tree()
+    ok &= report("Trash/uno.txt" in got and "Trash/Work/a b/" in got and
+                 "Work/" not in got, "Files: Delete puts it in Trash", got)
+    show()
+    o.click(*place(4))
+    time.sleep(.3)
+    o.click(*row(0))
+    o.click(x + wide - 16 - 120 - 6 - 40, y + 440 - 50 + 26)	# Put back
+    got = tree()
+    ok &= report("Work/a b/" in got and "Trash/uno.txt" in got,
+                 "Files: putting it back where it was", got)
+    show()
+    o.click(x + wide - 70, y + 24)			# Empty Trash
+    o.key("esc")
+    a = tree()
+    show()
+    o.click(x + wide - 70, y + 24)
+    o.key("ret")
+    got = tree()
+    ok &= report("Trash/uno.txt" in a and
+                 not any(n.startswith("Trash/") and n != "Trash/"
+                         for n in got) and set(base) <= set(got),
+                 "Files: emptying Trash, once asked", got)
+    # What is open follows its file.
+    say("edit Documents/two.txt")
+    time.sleep(.4)
+    o.key("ctrl-end")
+    o.type("X")
+    say("mv Documents/two.txt Pictures/moved.txt")
+    o.key("alt-4", "ctrl-s")
+    time.sleep(.3)
+    got = o.files()
+    ok &= report(b"X" in got.get("Pictures/moved.txt", b"") and
+                 "Documents/two.txt" not in got,
+                 "Moving a file that is open in Notepad", list(got))
+    return ok
+
+
+DRAWING = "Pictures/drawing1.png"
 
 
 def drawing(o):
     ok = True
     x, y, _ = o.open(RAIL.index("Paint"))
     X, Y = x + 10, y + 46 + 10			# the paper
-    ink = lambda i: (x + 10 + 128 + 12 + 28 * i + 12, Y + 320 + 10 + 22)
+    ink = lambda i: (x + 10 + 128 + 12 + 28 * i + 12, Y + 380 + 10 + 22)
     o.click(*ink(8))
     o.drag((X + 50, Y + 50), (X + 400, Y + 50), (X + 400, Y + 250),
            (X + 50, Y + 250), (X + 50, Y + 48))
     o.click(*ink(5))
     o.type("f")
     o.click(X + 200, Y + 150)
-    o.key("ctrl-s")
-    got = o.files().get("drawing1.png", b"")
+    o.key("ctrl-s")				# and the name it suggests
+    time.sleep(.4)
+    o.key("ret")
+    time.sleep(.5)
+    got = o.files().get(DRAWING, b"")
 
     def look(data):
         im = Image.open(io.BytesIO(data)).convert("RGB")
@@ -382,7 +479,7 @@ def drawing(o):
     paper = (255, 255, 255)
     try:
         size, inside, line, out = look(got)
-        good = size == (480, 320) and near(inside, (0xf7, 0xc9, 0x31), 3) \
+        good = size == (600, 380) and near(inside, (0xf7, 0xc9, 0x31), 3) \
             and near(line, (0x2f, 0x6b, 0xea), 3) and out == paper
         note = (size, inside, line, out)
     except Exception as e:			# noqa: BLE001
@@ -401,17 +498,18 @@ def drawing(o):
     o.key("s")
     time.sleep(.5)
     try:
-        size, inside, line, out = look(o.files().get("drawing1.png", b""))
+        size, inside, line, out = look(o.files().get(DRAWING, b""))
     except Exception as e:			# noqa: BLE001
         inside = e
     ok &= report(a == paper and near(b, (0xf7, 0xc9, 0x31), 3) and
                  inside == paper, "Paint: eraser, undo, redo, and saving "
                  "when it closes", (a, b, inside))
 
-    names = list(o.files())
-    fx, fy, wide = o.open(1)
-    o.click(fx + 100, fy + 44 + names.index("drawing1.png") * 26 + 10)
-    o.click(fx + wide - 16 - 68 - 6 - 76 - 6 - 26, fy + 372 - 50 + 26)
+    x, y, wide = o.open(1)
+    o.click(x + 60, y + 27 + 32 * 2)			# Pictures
+    time.sleep(.2)
+    o.click(x + 300, y + 74 + 13)
+    o.click(x + wide - 16 - 68 - 6 - 76 - 6 - 26, y + 440 - 50 + 26)
     time.sleep(.6)
     f = o.front()
     px = o.shot().getpixel((f[0] - 9 + 10 + 100, f[1] + 43 + 56 + 100)) \
@@ -474,7 +572,7 @@ def handy(o):
     time.sleep(1)
     w = o.front()
     try:
-        im = Image.open(io.BytesIO(o.files().get("screenshot1.png", b"")))
+        im = Image.open(io.BytesIO(o.files().get("Pictures/screenshot1.png", b"")))
         im.load()
         good = abs(im.width - w[2] - 20) < 6 and im.height > 300
         note = (im.size, w)
@@ -763,8 +861,8 @@ def glass(o):
 
 def main():
     want = sys.argv[1:]
-    jobs = [j for j in (first_half, second_half, handy, counting, writing, drawing,
-                          looking, new_look, glass)
+    jobs = [j for j in (first_half, second_half, handy, counting, writing, filing,
+                          drawing, looking, new_look, glass)
             if not want or j.__name__ in want]
 
     def run(job, work):

@@ -14,6 +14,7 @@
 #include "opk.h"
 #include "picture.h"
 #include "pdf.h"
+#include "files.h"
 
 #define BAR_H   48
 #define FOOT_H  28
@@ -550,14 +551,14 @@ static void page_start(void)
 		const char *f = fs_at(i)->name;
 		int l = (int)strlen(f);
 
-		if (l < 6 || strcasecmp(f + l - 5, ".html"))
+		if (l < 6 || strcasecmp(f + l - 5, ".html") || fs_in_trash(f))
 			continue;
 		n = put(n, k++ ? "<li>" : "<h3>Pages on this volume</h3>"
 					  "<ul><li>");
 		n = put(n, "<a href=\"file:");
 		n = esc(B->gen, sizeof(B->gen), n, f);
 		n = put(n, "\">");
-		n = esc(B->gen, sizeof(B->gen), n, f);
+		n = esc(B->gen, sizeof(B->gen), n, fs_base(f));
 		n = put(n, "</a>");
 	}
 	if (k)
@@ -607,14 +608,14 @@ static void pick_name(const struct http *h)
 {
 	const char *p = h->filename, *q;
 	char base[FS_NAME_MAX];
-	int n = 0, i, dot;
+	int n = 0;
 
 	if (!*p) {
 		for (p = q = h->u.path; *q && *q != '?'; q++)
 			if (*q == '/')
 				p = q + 1;
 	}
-	for (; *p && *p != '?' && n < FS_NAME_MAX - 5; p++) {
+	for (; *p && *p != '?' && n < 60; p++) {
 		char c = *p;
 
 		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -623,22 +624,13 @@ static void pick_name(const struct http *h)
 			base[n++] = c;
 	}
 	base[n] = '\0';
-	if (!n)
-		strcpy(base, "download");
-	strcpy(B->save_as, base);
-	for (dot = (int)strlen(base) - 1; dot > 0 && base[dot] != '.'; dot--)
-		;
-	for (i = 2; fs_find(B->save_as) && i < 100; i++) {
-		if (dot > 0) {
-			base[dot] = '\0';
-			snprintf(B->save_as, FS_NAME_MAX, "%s-%d.%s", base, i,
-				 base + dot + 1);
-			base[dot] = '.';
-		} else {
-			snprintf(B->save_as, FS_NAME_MAX, "%s-%d", base, i);
-		}
-	}
+	snprintf(B->save_as, FS_NAME_MAX, "Downloads/%s",
+		 n ? base : "download");
+	fs_free_name(B->save_as);
 }
+
+#define KEEP "<a href='orvix:save'>Save to Downloads</a> &nbsp; " \
+	     "<a href='orvix:saveas'>Save somewhere else</a>"
 
 static void page_download(const char *url)
 {
@@ -646,7 +638,7 @@ static void page_download(const char *url)
 	int opk = opk_looks(B->body.p, B->body_n), n;
 
 	n = put(0, "<title>Download</title><h2>");
-	n = esc(B->gen, sizeof(B->gen), n, B->save_as);
+	n = esc(B->gen, sizeof(B->gen), n, fs_base(B->save_as));
 	n = put(n, "</h2><p>");
 	snprintf(b, sizeof(b), "%u bytes, ", B->body_n);
 	n = put(n, b);
@@ -669,7 +661,7 @@ static void page_download(const char *url)
 		if (is_pdf(B->body.p, B->body_n))
 			n = put(n, "<a href='orvix:preview'>Open in Preview"
 				   "</a><p>");
-		n = put(n, "<a href='orvix:save'>Save to the volume</a>");
+		n = put(n, KEEP);
 	}
 	if (!B->secure)
 		n = put(n, "<p><small>It came without encryption, so it may "
@@ -694,7 +686,7 @@ static void page_picture(const char *url, const char *name, int keep)
 	n = put(n, b);
 	if (keep)
 		n = put(n, "<p><a href='orvix:preview'>Open in Preview</a>"
-			   "<p><a href='orvix:save'>Save to the volume</a>");
+			   "<p>" KEEP);
 	show_own(n, url);
 }
 
@@ -754,7 +746,7 @@ static void arrived(void)
 		int sec = h->secure;
 
 		pick_name(h);
-		page_picture(h->url, B->save_as, !h->cut);
+		page_picture(h->url, fs_base(B->save_as), !h->cut);
 		B->secure = sec;
 		B->tell = 1;
 	} else if (page || words) {
@@ -828,6 +820,17 @@ static void go_file(const char *url)
 		name[i] = url[5 + i];
 	name[i] = '\0';
 	f = fs_find(name);
+	if (!f) {			/* pages write a space as %20 */
+		for (i = w = 0; name[i]; i++, w++)
+			if (!strncmp(name + i, "%20", 3)) {
+				name[w] = ' ';
+				i += 2;
+			} else {
+				name[w] = name[i];
+			}
+		name[w] = '\0';
+		f = fs_find(name);
+	}
 	if (!f) {
 		page_error(url, "There is no file with that name.");
 		return;
@@ -835,7 +838,7 @@ static void go_file(const char *url)
 	B->body_n = f->size < B->body.n ? f->size : B->body.n;
 	memcpy(B->body.p, f->data, B->body_n);
 	if (pic_size(B->body.p, B->body_n, &w, &h)) {
-		page_picture(url, name, 0);
+		page_picture(url, fs_base(name), 0);
 		return;
 	}
 	show((char *)B->body.p, B->body_n,
@@ -848,6 +851,8 @@ static void go(const char *url, const char *post, int how)
 	const char *a = strchr(url, '#'), *b = strchr(B->url, '#');
 	u32 na = a ? (u32)(a - url) : strlen(url);
 	u32 nb = b ? (u32)(b - B->url) : strlen(B->url);
+
+	files_forget(BW);		/* it asks about what was here */
 	static char u[URL_MAX];
 
 	if (strlen(url) >= URL_MAX) {
@@ -977,9 +982,20 @@ static const char *base(void)
 
 static void resolve(const char *ref, char *out)
 {
-	/* file: has no folders, so a plain name is the file next to it. */
-	if (B->from == FROM_FILE && ref[0] != '#' && !strchr(ref, ':'))
-		snprintf(out, URL_MAX, "file:%s", ref);
+	char here[FS_NAME_MAX], path[FS_NAME_MAX];
+	int i;
+
+	if (B->from == FROM_FILE && ref[0] != '#' && !strchr(ref, ':')) {
+		/* From the folder that the page is in. */
+		for (i = 0; B->url[5 + i] && B->url[5 + i] != '#' &&
+		     i < FS_NAME_MAX - 1; i++)
+			here[i] = B->url[5 + i];
+		here[i] = '\0';
+		fs_parent(here, here);
+		if (strchr(ref, '#') || !fs_path(here, ref, path))
+			strzcpy(path, ref, sizeof(path));
+		snprintf(out, URL_MAX, "file:%s", path);
+	}
 	else if (B->from == FROM_FILE && ref[0] == '#')
 		snprintf(out, URL_MAX, "%.*s%s", strchr(B->url, '#') ?
 			 (int)(strchr(B->url, '#') - B->url) : 400, B->url,
@@ -997,17 +1013,30 @@ static int allowed(const char *url)
 	return B->from == FROM_US;
 }
 
+static void save_to(struct window *w, const char *path)
+{
+	char b[80], up[FS_NAME_MAX];
+
+	(void)w;
+	/* The page it was on may have gone since it was asked. */
+	if (!B->body_n)
+		return;
+	if (fs_write(path, (char *)B->body.p, B->body_n) < 0) {
+		say("There is no room for it.");
+		return;
+	}
+	strzcpy(B->save_as, path, sizeof(B->save_as));
+	fs_parent(path, up);
+	snprintf(b, sizeof(b), "Saved in %s", up[0] ? fs_base(up) : "Home");
+	say(b);
+}
+
 static void own_link(const char *what)
 {
-	char b[80];
-
 	if (!strcmp(what, "orvix:save")) {
-		if (fs_write(B->save_as, (char *)B->body.p, B->body_n) < 0)
-			say("There is no room for it.");
-		else {
-			snprintf(b, sizeof(b), "Saved as %s", B->save_as);
-			say(b);
-		}
+		save_to(BW, B->save_as);
+	} else if (!strcmp(what, "orvix:saveas")) {
+		file_save_as(BW, B->save_as, NULL, save_to);
 	} else if (!strcmp(what, "orvix:preview")) {
 		app_preview_bytes(B->save_as, B->body.p, B->body_n);
 	} else if (!strcmp(what, "orvix:install")) {

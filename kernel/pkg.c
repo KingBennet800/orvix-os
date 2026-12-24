@@ -244,7 +244,7 @@ static struct pkg repo[64] = {
 	  APP_SNAKE, 0, NULL },
 
 	{ "tones", "0.5.0",
-	  "A step sequencer for the PC speaker",
+	  "A step sequencer: eight notes, sixteen steps",
 	  "apps", { "soundnotes", NULL },
 	  { { NULL, NULL } },
 	  APP_TONES, 0, NULL },

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Make kernel/icons.c from the drawings in design/icons.
 
-Each application has one SVG there, 100 by 100. The kernel draws them itself
+Each application has one SVG there, 100 by 100, and so has each kind of file. The kernel draws them itself
 (kernel/svg.c), at the size they are shown at. It has no Cantarell to draw
 with as shapes, so words are turned into outlines here. The number on the
 Calendar changes with the date: that one is left out, and the ten digits come
@@ -26,6 +26,10 @@ HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORDER = """terminal files packages calculator notepad puzzle clock paint
 monitor sheet calendar snake tones disks sectors about settings doom browser
 tasks preview""".split()
+# And what is in Files, in the order of the enum in kernel/icon.h.
+ORDER += """folder folder-documents folder-pictures folder-downloads home trash
+trash-full file file-text file-pdf file-web file-sheet file-music file-picture
+file-package""".split()
 FONTS = {"Cantarell": "Cantarell-Bold.otf",
          "JetBrains Mono": "JetBrainsMono-Bold.ttf"}
 loaded = {}

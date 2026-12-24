@@ -8,10 +8,11 @@
  * same place twice in one stroke does not thicken them.
  */
 #include "gui.h"
+#include "files.h"
 #include "picture.h"
 
-#define PT_W     480			/* a new drawing */
-#define PT_H     320
+#define PT_W     600			/* a new drawing */
+#define PT_H     380
 #define PT_MAXW  1024			/* one that is opened */
 #define PT_MAXH  768
 #define PT_TOP   46
@@ -25,7 +26,6 @@
 struct pt_pile { u32 *at[PT_UNDO]; int n; };
 
 struct paint {
-	char name[FS_NAME_MAX];
 	int  cw, ch;
 	u32 *px;			/* opaque, as fb_image() takes it */
 	u32 *was;			/* the same before this stroke */
@@ -37,9 +37,11 @@ struct paint {
 	int  dirty, asking;
 };
 
-enum { B_SAVE, B_UNDO, B_REDO, B_BRUSH, B_ERASER, B_FILL, B_CLEAR, PT_BTNS };
+enum { B_OPEN, B_SAVE, B_SAVE_AS, B_UNDO, B_REDO, B_BRUSH, B_ERASER, B_FILL,
+       B_CLEAR, PT_BTNS };
 static const char *const pt_btn[PT_BTNS] = {
-	"Save", "Undo", "Redo", "Brush", "Eraser", "Fill", "Clear",
+	"Open", "Save", "Save as", "Undo", "Redo", "Brush", "Eraser", "Fill",
+	"Clear",
 };
 
 static const u8 pt_size[] = { 2, 5, 11, 22 };
@@ -267,18 +269,7 @@ static void pt_fill(struct paint *p, int x, int y)
 }
 
 /* ---- the file ------------------------------------------------------- */
-static void pt_name(char *name)
-{
-	int i;
-
-	for (i = 1; i < 1000; i++) {
-		snprintf(name, FS_NAME_MAX, "drawing%d.png", i);
-		if (!fs_find(name) && !win_named(name))
-			return;
-	}
-}
-
-static int pt_save(struct window *w)
+static int pt_write(struct window *w)
 {
 	struct paint *p = w->data;
 	u32 room = png_room(p->cw, p->ch), n = 0;
@@ -287,7 +278,7 @@ static int pt_save(struct window *w)
 
 	if (out) {
 		n = png_encode(p->px, p->cw, p->ch, out, room);
-		ok = n && fs_write(p->name, (const char *)out, n) >= 0;
+		ok = n && fs_write(w->path, (const char *)out, n) >= 0;
 		big_free(out, room);
 	}
 	if (!ok) {
@@ -298,6 +289,50 @@ static int pt_save(struct window *w)
 	}
 	p->dirty = 0;
 	return 1;
+}
+
+static void pt_save_to(struct window *w, const char *path)
+{
+	struct window *o = win_with(APP_PAINT, path);
+
+	if (o && o != w) {
+		if (((struct paint *)o->data)->dirty) {
+			app_alert("Paint", "That drawing is open, and has "
+				  "changes.", "Save it under another name.");
+			return;
+		}
+		win_close(o);
+	}
+	win_holds(w, path);
+	pt_write(w);
+	gui_invalidate();
+}
+
+static void pt_save_and_go(struct window *w, const char *path)
+{
+	pt_save_to(w, path);
+	if (!((struct paint *)w->data)->dirty)
+		win_close(w);
+}
+
+static void pt_save_as(struct window *w,
+		       void (*done)(struct window *, const char *))
+{
+	char like[FS_NAME_MAX];
+
+	if (w->path[0] && !fs_in_trash(w->path))
+		strcpy(like, w->path);
+	else
+		snprintf(like, sizeof(like), "Pictures/%s", w->title);
+	file_save_as(w, like, ".png", done);
+}
+
+static void pt_save(struct window *w)
+{
+	if (w->path[0] && !fs_in_trash(w->path))
+		pt_write(w);
+	else
+		pt_save_as(w, pt_save_to);
 }
 
 static int pt_blank(const struct paint *p)
@@ -314,7 +349,7 @@ static int pt_can_close(struct window *w)
 {
 	struct paint *p = w->data;
 
-	if (!p->dirty || (pt_blank(p) && !fs_find(p->name)))
+	if (!p->dirty || (pt_blank(p) && !w->path[0]))
 		return 1;
 	p->asking = 1;
 	p->drawing = 0;
@@ -327,9 +362,11 @@ static void pt_answer(struct window *w, int b)
 {
 	struct paint *p = w->data;
 
-	if (b == ASK_CANCEL)
+	if (b != ASK_DISCARD)
 		p->asking = 0;
-	else if (b == ASK_DISCARD || pt_save(w))
+	if (b == ASK_SAVE && !w->path[0])
+		pt_save_as(w, pt_save_and_go);
+	else if (b == ASK_DISCARD || (b == ASK_SAVE && pt_write(w)))
 		win_close(w);
 	gui_invalidate();
 }
@@ -364,7 +401,8 @@ static int pt_btn_at(int b, int *bw)
 			+ 20;
 		if (i == b)
 			return x;
-		x += *bw + 6 + (i == B_SAVE || i == B_REDO || i == B_FILL) * 6;
+		x += *bw + 6 +
+		     (i == B_SAVE_AS || i == B_REDO || i == B_FILL) * 6;
 	}
 }
 
@@ -406,7 +444,7 @@ static void paint_draw(struct window *w)
 	for (b = 0; b < PT_BTNS; b++) {
 		x = w->x + pt_btn_at(b, &bw);
 		ui_button(x, w->y + 8, bw, 30,
-			  b == B_SAVE && !p->dirty && fs_find(p->name) ?
+			  b == B_SAVE && !p->dirty && w->path[0] ?
 			  "Saved" : pt_btn[b], p->pressed == b,
 			  pt_btn_on(p, b), b == p->tool ||
 			  (b == B_SAVE && p->dirty) ? BTN_PRIMARY :
@@ -439,12 +477,25 @@ static void paint_draw(struct window *w)
 	}
 }
 
+static void pt_opened(struct window *w, const char *path)
+{
+	if (!w->path[0] && pt_blank(w->data))
+		win_close(w);
+	app_paint(path);
+}
+
 static void pt_do(struct window *w, int b)
 {
 	struct paint *p = w->data;
+	char dir[FS_NAME_MAX];
 
 	switch (b) {
+	case B_OPEN:
+		file_open(w, w->path[0] ? fs_parent(w->path, dir) : "Pictures",
+			  MARK(I_PICTURE), pt_opened);
+		break;
 	case B_SAVE: pt_save(w); break;
+	case B_SAVE_AS: pt_save_as(w, pt_save_to); break;
 	case B_UNDO: pt_back(p, &p->undo, &p->redo); break;
 	case B_REDO: pt_back(p, &p->redo, &p->undo); break;
 	case B_CLEAR:
@@ -568,6 +619,7 @@ static void paint_key(struct window *w, int key)
 	if (p->drawing)
 		return;
 	switch (key) {
+	case 15: pt_do(w, B_OPEN); break;
 	case 19: pt_do(w, B_SAVE); break;
 	case 25: pt_do(w, B_REDO); break;
 	case 26: pt_do(w, B_UNDO); break;
@@ -588,11 +640,12 @@ void app_paint(const char *name)
 	struct window *w;
 	struct paint *p;
 	int pw = PT_W, ph = PT_H, copy = 0, alpha = 0;
+	char title[FS_NAME_MAX];
 	u32 i;
 
 	if (f) {
-		w = win_named(name);
-		if (w && w->app == APP_PAINT) {
+		w = win_with(APP_PAINT, name);
+		if (w) {
 			win_focus(w);
 			return;
 		}
@@ -644,13 +697,12 @@ void app_paint(const char *name)
 					     rest * 0x010101);
 		}
 	}
-	if (f && !copy)
-		strzcpy(p->name, name, sizeof(p->name));
-	else
-		pt_name(p->name);
-
-	w = win_open(p->name, 0, 0, PT_W + PT_PAD * 2,
-		     PT_H + PT_TOP + PT_BOT + PT_PAD * 2);
+	/* Not the same file any more: called something like it, to begin
+	 * with, and asked about when it is saved. */
+	if (!f || copy)
+		file_new_name("Pictures", "drawing", ".png", title);
+	w = win_open(f && !copy ? "" : fs_base(title), 0, 0,
+		     PT_W + PT_PAD * 2, PT_H + PT_TOP + PT_BOT + PT_PAD * 2);
 	if (!w) {
 		pt_free(p);
 		kfree(p);
@@ -659,6 +711,8 @@ void app_paint(const char *name)
 	w->min_w = PT_W + PT_PAD * 2;
 	w->min_h = 260;
 	w->app = APP_PAINT;
+	if (f && !copy)
+		win_holds(w, name);
 	w->data = p;
 	w->draw = paint_draw;
 	w->click = paint_click;

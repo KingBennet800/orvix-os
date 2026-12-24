@@ -33,6 +33,7 @@ static const char *const ch_width[]   = { "Small", "Medium", "Large" };
 static const char *const ch_dbl[]     = { "Maximise", "Minimise" };
 static const char *const ch_open[]    = { "Cascade", "Centred" };
 static const char *const ch_update[]  = { "Automatic", "Ask", "Off" };
+static const char *const ch_volume[]  = { "Off", "Low", "Medium", "Full" };
 static const char *const ch_speed[]   = { "Auto", "Full", "Light" };
 static const char *const ch_scale[]   = { "Auto", "100%", "150%", "200%" };
 
@@ -122,6 +123,12 @@ static struct setting tbl[S_COUNT] = {
 	[S_SPEED] = ENUMV("system.effects", "Effects",
 			  "Light is for slow machines, UTM SE among them",
 			  SC_SYSTEM, 0, ch_speed),
+	[S_VOLUME] = ENUMV("sound.volume", "Volume",
+			   "For everything that makes a sound",
+			   SC_SYSTEM, 2, ch_volume),
+	[S_SOUNDS] = BOOL("sound.system", "System sounds",
+			  "Starting, notices, screenshots, emptying Trash",
+			  SC_SYSTEM, 1),
 	[S_SERIAL] = BOOL("system.serial", "Mirror to serial",
 			  "Copy console output to COM1",
 			  SC_SYSTEM, 1),

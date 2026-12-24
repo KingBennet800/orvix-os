@@ -111,9 +111,9 @@ static void dk_draw(struct window *w)
 	/* ---- what is on it ---- */
 	listy = w->y + DK_HEAD;
 	ui_hairline(x, listy - 10, w->w - 32);
-	snprintf(buf, sizeof(buf), "%d files, %d slots", fs_count(),
+	snprintf(buf, sizeof(buf), "%d of %d", fs_count(),
 		 vol_max_files());
-	ui_eyebrow(x, listy, "FILES", C_TEXT_3);
+	ui_eyebrow(x, listy, "FILES AND FOLDERS", C_TEXT_3);
 	fb_text_f(w->x + w->w - 16 - fb_text_wf(buf, FONT_UI), listy, buf,
 		  FONT_UI, C_TEXT_3);
 
@@ -135,9 +135,14 @@ static void dk_draw(struct window *w)
 			fb_round_rect_aa(x - 8, ry - 3, w->w - 28, DK_ROW, 6,
 					 C_FIELD, 255);
 
-		fb_text_f(x, ry, f->name, FONT_UI, C_TEXT);
+		ui_text_fit(x, ry, w->w - 260, f->name, FONT_UI, C_TEXT);
 
 		blocks = (f->size + vol_block_size() - 1) / vol_block_size();
+		if (f->dir) {
+			fb_text_f(w->x + w->w - 130, ry, "folder", FONT_UI,
+				  C_TEXT_3);
+			continue;
+		}
 		snprintf(buf, sizeof(buf), "%u", f->size);
 		fb_text_f(w->x + w->w - 150 - fb_text_wf(buf, FONT_MONO), ry,
 			  buf, FONT_MONO, C_TEXT_2);

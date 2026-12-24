@@ -12,7 +12,8 @@ FAT_SECS, DIR_SECS = 16, 8
 BSIZE = 4096
 MAGIC = b"ORVX"
 SUPER = "<4sIIIIIII"    # magic version bsize blocks mounts writes stamp slot
-DIRENT = "<32sIHHI"     # name size start flags stamp
+DIRENT = "<32sIHHI"     # name size start flags stamp, before version 3
+ENTRY = "<112s112sIHHI" # name from size start flags stamp, 256 bytes each
 
 
 def layout(blocks, slot):
@@ -21,24 +22,22 @@ def layout(blocks, slot):
     return at * 512, (at + FAT_SECS) * 512
 
 
-def parse(disk):
-    """The files on a disk image, or None if there is no volume on it.
-    Raises ValueError for one that contradicts itself."""
+def parse(disk, trash=None):
+    """The files on a disk image, or None if there is no volume on it. A
+    folder is a name that ends in a slash. `trash`, if given, is filled with
+    where what is in the trash was. Raises ValueError for a volume that
+    contradicts itself."""
     sb = struct.unpack_from(SUPER, disk, BASE * 512)
     magic, version, bsize, blocks, slot = sb[0], sb[1], sb[2], sb[3], sb[7]
     if magic != MAGIC:
         return None
-    if bsize != BSIZE or version not in (1, 2):
+    if bsize != BSIZE or version not in (1, 2, 3):
         raise ValueError(f"version {version}, block size {bsize}")
-    fat_at, dir_at = layout(blocks, slot if version == 2 else 0)
+    fat_at, dir_at = layout(blocks, slot if version > 1 else 0)
     fat = struct.unpack_from(f"<{blocks}H", disk, fat_at)
     files, seen = {}, set()
-    for i in range(64):
-        name, size, b, flags, _ = struct.unpack_from(DIRENT, disk,
-                                                     dir_at + i * 64)
-        if not flags & 1:
-            continue
-        name = name.split(b"\0")[0].decode()
+
+    def chain(name, b):
         data = b""
         while b != 0xffff:
             if b >= blocks or b in seen or not fat[b]:
@@ -47,9 +46,39 @@ def parse(disk):
             at = (BASE + DATA) * 512 + b * BSIZE
             data += disk[at:at + BSIZE]
             b = fat[b]
-        if len(data) < size or len(data) >= size + BSIZE:
-            raise ValueError(f"{name}: {size} bytes in {len(data)}")
-        files[name] = data[:size]
+        return data
+
+    if version < 3:
+        ents = [struct.unpack_from(DIRENT, disk, dir_at + i * 64)
+                for i in range(64)]
+        ents = [(e[0], b"") + e[1:] for e in ents]
+    else:
+        start, n = struct.unpack_from("<II", disk, BASE * 512 + 64)
+        d = chain("the directory", start)
+        if len(d) != (n * 256 + BSIZE - 1) // BSIZE * BSIZE:
+            raise ValueError(f"{n} entries in {len(d)} bytes")
+        ents = [struct.unpack_from(ENTRY, d, i * 256) for i in range(n)]
+    for name, was, size, b, flags, _ in ents:
+        if not flags & 1:
+            continue
+        name = name.split(b"\0")[0].decode()
+        if flags & 2:
+            files[name + "/"] = b""
+            if size or b != 0xffff:
+                raise ValueError(f"{name}: a folder with something in it")
+        else:
+            data = chain(name, b)
+            if len(data) < size or len(data) >= size + BSIZE:
+                raise ValueError(f"{name}: {size} bytes in {len(data)}")
+            files[name] = data[:size]
+        if trash is not None and was.strip(b"\0"):
+            trash[name] = was.split(b"\0")[0].decode()
+    for name in files if version > 2 else ():
+        up = name.rstrip("/").rpartition("/")[0]
+        if up and up + "/" not in files:
+            raise ValueError(f"{name}: its folder is not there")
+    if {b for b in range(blocks) if fat[b]} != seen:
+        raise ValueError("blocks are marked used that nothing uses")
     return files
 
 
@@ -58,9 +87,14 @@ def read(path):
         return parse(f.read())
 
 
-def write_v1(disk, files, blocks=4096):
+def version(disk):
+    return struct.unpack_from("<I", disk, BASE * 512 + 4)[0]
+
+
+def write_v1(disk, files, blocks=4096, version=1):
     """Lay a version 1 volume into a bytearray, as last year's kernel did:
-    one set of tables, data packed from block 0."""
+    one set of tables, data packed from block 0. With slot A in use, that
+    is a version 2 volume as well."""
     fat, ents, b = [0] * (FAT_SECS * 256), b"", 0
     for name, data in files.items():
         n = (len(data) + BSIZE - 1) // BSIZE
@@ -74,6 +108,6 @@ def write_v1(disk, files, blocks=4096):
     fat_at, dir_at = layout(blocks, 0)
     struct.pack_into(f"<{len(fat)}H", disk, fat_at, *fat)
     disk[dir_at:dir_at + DIR_SECS * 512] = ents.ljust(DIR_SECS * 512, b"\0")
-    struct.pack_into(SUPER, disk, BASE * 512, MAGIC, 1, BSIZE, blocks,
+    struct.pack_into(SUPER, disk, BASE * 512, MAGIC, version, BSIZE, blocks,
                      3, 9, 0, 0)
     disk[BASE * 512 + 32:BASE * 512 + 37] = b"Orvix"

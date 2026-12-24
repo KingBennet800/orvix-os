@@ -7,7 +7,9 @@
  * a reboot without anyone having to press save.
  */
 #include "gui.h"
+#include "files.h"
 #include "dec.h"
+#include "sound.h"
 
 /* ================================================================== *
  * Calendar
@@ -462,7 +464,7 @@ void app_calendar(void)
 #define SH_COLS  8
 #define SH_ROWS  24
 #define SH_CELL  32			/* characters per cell */
-#define SH_FILE  "book1.sheet"
+#define SH_FILE  "book1.sheet"		/* there was only one, once */
 #define SH_BAR   46
 #define SH_HDRH  24
 #define SH_ROWW  34			/* row-number gutter */
@@ -474,6 +476,7 @@ struct sheet {
 	int  editing;
 	char edit[SH_CELL];
 	char status[60];
+	int  pressed;			/* a button, from 1 */
 	u8   state[SH_ROWS][SH_COLS];	/* of the values below, SH_NEW etc. */
 	struct dec val[SH_ROWS][SH_COLS];
 	int  fresh;			/* they are all worked out */
@@ -801,8 +804,9 @@ int sheet_sum(const char *text, struct dec *out)
 }
 
 /* ---- the file ---- */
-static void sh_save(struct sheet *s)
+static void sh_save(struct window *w)
 {
+	struct sheet *s = w->data;
 	char *out;
 	u32 cap = SH_ROWS * SH_COLS * (SH_CELL + 6) + 64;
 	u32 n = 0;
@@ -822,14 +826,14 @@ static void sh_save(struct sheet *s)
 					   'A' + c, r + 1, s->cell[r][c]);
 		}
 	}
-	fs_write(SH_FILE, out, n);
+	r = fs_write(w->path, out, n);
 	kfree(out);
-	snprintf(s->status, sizeof(s->status), "saved to " SH_FILE);
+	strcpy(s->status, r < 0 ? "Not saved: no room" : "Saved");
 }
 
-static void sh_load(struct sheet *s)
+static void sh_load(struct sheet *s, const char *path)
 {
-	struct fs_file *f = fs_find(SH_FILE);
+	struct fs_file *f = fs_find(path);
 	const char *p;
 	int loaded = 0;
 
@@ -871,8 +875,8 @@ static void sh_load(struct sheet *s)
 			p++;
 		loaded++;
 	}
-	snprintf(s->status, sizeof(s->status), "%d cells from " SH_FILE,
-		 loaded);
+	snprintf(s->status, sizeof(s->status), "%d cell%s", loaded,
+		 loaded == 1 ? "" : "s");
 }
 
 /* ---- drawing ---- */
@@ -881,6 +885,30 @@ static int sh_colw(struct window *w)
 	int cw = (w->w - SH_ROWW - 8) / SH_COLS;
 
 	return cw < 56 ? 56 : cw;
+}
+
+enum { SH_NEWB, SH_OPEN, SH_AS, SH_BTNS };
+static const char *const sh_btn[SH_BTNS] = { "New", "Open", "Save as" };
+
+static int sh_btn_w(int b) { return fb_text_wf(sh_btn[b], FONT_UI) + 20; }
+
+static int sh_btn_x(struct window *w, int b)
+{
+	int x = w->w - 12 + 6;
+
+	for (; b < SH_BTNS; b++)
+		x -= sh_btn_w(b) + 6;
+	return x;
+}
+
+static int sh_btn_at(struct window *w, int x, int y)
+{
+	int b;
+
+	for (b = 0; b < SH_BTNS; b++)
+		if (ui_hit(x, y, sh_btn_x(w, b), 8, sh_btn_w(b), 30))
+			return b + 1;
+	return 0;
 }
 
 static int sh_rowh(void) { return UI_LINE + 7; }
@@ -915,7 +943,7 @@ static void sh_draw(struct window *w)
 		 * happens to be. */
 		const char *shown = s->editing ? s->edit : s->cell[s->cr][s->cc];
 		int sw = fb_text_wf(s->status, FONT_UI);
-		int fw = w->w - 70 - sw - 24;
+		int fw = sh_btn_x(w, 0) - 70 - sw - 24;
 
 		if (fw < 120)
 			fw = 120;
@@ -935,8 +963,12 @@ static void sh_draw(struct window *w)
 				w->y + 13, 2, UI_LINE - 2, C_ACCENT);
 		fb_clip_reset();
 
-		fb_text_f(w->x + w->w - 14 - sw, w->y + 13, s->status,
-			  FONT_UI, C_TEXT_3);
+		fb_text_f(w->x + sh_btn_x(w, 0) - 12 - sw, w->y + 13,
+			  s->status, FONT_UI, C_TEXT_3);
+		for (c = 0; c < SH_BTNS; c++)
+			ui_button(w->x + sh_btn_x(w, c), w->y + 8, sh_btn_w(c),
+				  30, sh_btn[c], s->pressed == c + 1, 1,
+				  BTN_NORMAL);
 	}
 
 	/* ---- column and row headers ---- */
@@ -1041,8 +1073,7 @@ static void sh_commit(struct window *w, struct sheet *s)
 	s->cell[s->cr][s->cc][SH_CELL - 1] = '\0';
 	s->editing = 0;
 	s->edit[0] = '\0';
-	sh_save(s);
-	(void)w;
+	sh_save(w);
 }
 
 /* A cell half typed is still something typed. */
@@ -1052,14 +1083,53 @@ static int sh_can_close(struct window *w)
 	return 1;
 }
 
+static void sh_saved_as(struct window *w, const char *path)
+{
+	struct window *o = win_with(APP_SHEET, path);
+
+	if (o && o != w)
+		win_close(o);
+	win_holds(w, path);
+	sh_save(w);
+}
+
+static void sh_opened(struct window *w, const char *path)
+{
+	(void)w;
+	app_sheet(path);
+}
+
+static void sh_do(struct window *w, int b)
+{
+	char p[FS_NAME_MAX];
+
+	sh_commit(w, w->data);
+	if (b == SH_NEWB) {
+		file_new_name("Documents", "book", ".sheet", p);
+		app_sheet(p);
+	} else if (b == SH_OPEN) {
+		file_open(w, fs_parent(w->path, p), MARK(I_SHEET), sh_opened);
+	} else {
+		file_save_as(w, w->path, ".sheet", sh_saved_as);
+	}
+}
+
 static void sh_click(struct window *w, int mx, int my, int down, int dbl)
 {
 	struct sheet *s = w->data;
 	int cw = sh_colw(w), rh = sh_rowh();
 	int r, c;
 
-	if (!down)
+	if (!down) {
+		c = s->pressed;
+		s->pressed = 0;
+		gui_damage_body(w);
+		if (c && sh_btn_at(w, mx, my) == c)
+			sh_do(w, c - 1);
 		return;
+	}
+	s->pressed = sh_btn_at(w, mx, my);
+	gui_damage_body(w);
 	if (my < SH_BAR + SH_HDRH)
 		return;
 
@@ -1081,8 +1151,9 @@ static void sh_click(struct window *w, int mx, int my, int down, int dbl)
 
 /* A tab starts the next column and a line end the next row, which is how
  * other spreadsheets hand theirs over. */
-static void sh_paste(struct sheet *s)
+static void sh_paste(struct window *w)
 {
+	struct sheet *s = w->data;
 	int n, r = s->cr, c = s->cc, i = 0;
 	const char *p = clip_get(&n), *end = p + n;
 
@@ -1113,7 +1184,7 @@ static void sh_paste(struct sheet *s)
 		c = p < end && *p == '\t' ? c + 1 : s->cc;
 		r += p < end && *p == '\n';
 	}
-	sh_save(s);
+	sh_save(w);
 }
 
 static void sh_key(struct window *w, int key)
@@ -1130,13 +1201,13 @@ static void sh_key(struct window *w, int key)
 			 (int)strlen(s->cell[s->cr][s->cc]));
 		if (key == 24) {
 			s->cell[s->cr][s->cc][0] = '\0';
-			sh_save(s);
+			sh_save(w);
 		}
 		snprintf(s->status, sizeof(s->status), "%s",
 			 key == 24 ? "Cut" : "Copied");
 		break;
 	case 22:					/* Ctrl-V */
-		sh_paste(s);
+		sh_paste(w);
 		break;
 	case '\n':
 		if (s->editing) {
@@ -1162,13 +1233,13 @@ static void sh_key(struct window *w, int key)
 			/* Clearing a cell is a change like any other, so it
 			 * is written straight out too. */
 			s->cell[s->cr][s->cc][0] = '\0';
-			sh_save(s);
+			sh_save(w);
 		}
 		break;
 	case KEY_DELETE:
 		s->cell[s->cr][s->cc][0] = '\0';
 		s->editing = 0;
-		sh_save(s);
+		sh_save(w);
 		break;
 	case KEY_UP:    if (!s->editing && s->cr > 0) s->cr--; break;
 	case KEY_DOWN:  if (!s->editing && s->cr < SH_ROWS - 1) s->cr++; break;
@@ -1219,30 +1290,47 @@ static void sh_wheel(struct window *w, int notches)
 	gui_damage_body(w);
 }
 
-void app_sheet(void)
+/* `path` may be NULL for the one that was in use last. */
+void app_sheet(const char *path)
 {
 	struct window *w;
 	struct sheet *s;
+	char p[FS_NAME_MAX] = "Documents/" SH_FILE;
+	int i;
+	u32 last = 0;
 
 	if (kept_app("Sheet"))
 		return;
-	/* There is one file, so there is one window on it: two would each
-	 * save over what the other one did. */
-	w = app_window(APP_SHEET);
+	for (i = 0; !path && i < fs_count(); i++) {
+		struct fs_file *f = fs_at(i);
+		int l = (int)strlen(f->name);
+
+		if (!f->dir && l > 6 && f->stamp >= last &&
+		    !strcasecmp(f->name + l - 6, ".sheet") &&
+		    !fs_in_trash(f->name)) {
+			last = f->stamp;
+			strcpy(p, f->name);
+		}
+	}
+	if (path)
+		strzcpy(p, path, sizeof(p));
+	/* One window on each: two would save over what the other one did. */
+	w = win_with(APP_SHEET, p);
 	if (w) {
 		win_focus(w);
 		return;
 	}
-	w = win_open("Sheet", 160, 100, 620, 466);
+	w = win_open("", 160, 100, 680, 466);
 	if (!w)
 		return;
+	win_holds(w, p);
 	s = kcalloc(1, sizeof(*s));
 	if (!s) {
 		win_close(w);
 		return;
 	}
 	snprintf(s->status, sizeof(s->status), "=A1+B2, =SUM(A1:A9)");
-	sh_load(s);
+	sh_load(s, p);
 
 	w->data  = s;
 	w->draw  = sh_draw;
@@ -1251,7 +1339,7 @@ void app_sheet(void)
 	w->click = sh_click;
 	w->key   = sh_key;
 	w->wheel = sh_wheel;
-	w->min_w = 480;
+	w->min_w = 540;
 	w->min_h = 260;
 	win_focus(w);
 }
@@ -1536,11 +1624,11 @@ void app_snake(void)
 }
 
 /* ================================================================== *
- * Tones - a step sequencer for the PC speaker
+ * Tones - a step sequencer
  *
- * Eight pitches by sixteen steps. The speaker can only hold one note at
- * a time, so a column with several marks plays the lowest of them; that
- * is a property of the hardware, not a simplification.
+ * Eight pitches by sixteen steps. With a sound card a column with several
+ * marks is a chord. The speaker can only hold one note at a time, so
+ * without one the lowest of them is played.
  * ================================================================== */
 #define TN_ROWS  8
 #define TN_STEPS 16
@@ -1628,6 +1716,12 @@ static void tn_voice(struct tones *t)
 {
 	int r;
 
+	if (sound_ready()) {			/* all of them at once */
+		for (r = 0; r < TN_ROWS; r++)
+			if (t->grid[r][t->step])
+				sound_note(tn_hz[r], 0, 420, 34, 0);
+		return;
+	}
 	for (r = TN_ROWS - 1; r >= 0; r--) {	/* lowest pitch wins */
 		if (t->grid[r][t->step]) {
 			beep_on(tn_hz[r]);
@@ -1764,7 +1858,7 @@ static void tn_click(struct window *w, int mx, int my, int down, int dbl)
 	if (r >= 0 && r < TN_ROWS && c >= 0 && c < TN_STEPS) {
 		t->grid[r][c] = !t->grid[r][c];
 		if (t->grid[r][c] && !t->playing)
-			beep(tn_hz[r], 70);	/* audition the note */
+			beep(tn_hz[r], sound_ready() ? 420 : 70);	/* audition the note */
 		tn_save(t);
 	}
 	gui_damage_body(w);

@@ -10,7 +10,7 @@
  * it is seen, which may be part of a longer one.
  */
 #include "gui.h"
-#include "picture.h"
+#include "files.h"
 
 #define NP_MAX   (256 * 1024)		/* walking it stays instant */
 #define NP_ROOM  4096			/* the buffer grows by this */
@@ -25,7 +25,6 @@ struct np_was { char *text; int len, caret; };
 struct np_pile { struct np_was at[NP_UNDO]; int n; };
 
 struct notepad {
-	char name[FS_NAME_MAX];
 	char *text;
 	int  cap, len;
 	int  caret;
@@ -321,11 +320,11 @@ static void np_find_next(struct notepad *n)
 	snprintf(n->status, sizeof(n->status), "Not in here");
 }
 
-static void np_save(struct window *w)
+static void np_write(struct window *w)
 {
 	struct notepad *n = w->data;
 
-	if (fs_write(n->name, n->text, (u32)n->len) < 0) {
+	if (fs_write(w->path, n->text, (u32)n->len) < 0) {
 		snprintf(n->status, sizeof(n->status),
 			 fs_full() ? "Not saved: there is no room for"
 				     " another file"
@@ -334,8 +333,53 @@ static void np_save(struct window *w)
 	}
 	n->dirty = 0;
 	n->group = G_NONE;
-	snprintf(n->status, sizeof(n->status), "Saved %d bytes to %s",
-		 n->len, n->name);
+	snprintf(n->status, sizeof(n->status), "Saved %d bytes", n->len);
+}
+
+/* One that is open in another window would have two ideas of what is in
+ * it, so that one goes, unless there is something in it to lose. */
+static void np_save_to(struct window *w, const char *path)
+{
+	struct window *o = win_with(APP_NOTEPAD, path);
+	struct notepad *n = w->data;
+
+	if (o && o != w) {
+		if (((struct notepad *)o->data)->dirty) {
+			snprintf(n->status, sizeof(n->status),
+				 "Not saved: that is open, and has changes");
+			return;
+		}
+		win_close(o);
+	}
+	win_holds(w, path);
+	np_write(w);
+}
+
+static void np_save_and_go(struct window *w, const char *path)
+{
+	np_save_to(w, path);
+	if (!((struct notepad *)w->data)->dirty)
+		win_close(w);
+}
+
+static void np_save_as(struct window *w,
+		       void (*done)(struct window *, const char *))
+{
+	char like[FS_NAME_MAX];
+
+	if (w->path[0] && !fs_in_trash(w->path))
+		strcpy(like, w->path);
+	else
+		snprintf(like, sizeof(like), "Documents/%s", w->title);
+	file_save_as(w, like, ".txt", done);
+}
+
+static void np_save(struct window *w)
+{
+	if (w->path[0] && !fs_in_trash(w->path))
+		np_write(w);
+	else
+		np_save_as(w, np_save_to);
 }
 
 /* ---- closing with something unsaved --------------------------------- *
@@ -348,7 +392,7 @@ static int np_can_close(struct window *w)
 
 	/* Typed and then deleted again is not work worth asking about,
 	 * unless there is a file it would be emptying. */
-	if (!n->dirty || (!n->len && !fs_find(n->name)))
+	if (!n->dirty || (!n->len && !w->path[0]))
 		return 1;
 	n->asking = 1;
 	n->finding = 0;
@@ -362,8 +406,13 @@ static void np_answer(struct window *w, int b)
 {
 	struct notepad *n = w->data;
 
+	if (b == ASK_SAVE && !w->path[0]) {
+		n->asking = 0;
+		np_save_as(w, np_save_and_go);
+		return;
+	}
 	if (b == ASK_SAVE) {
-		np_save(w);
+		np_write(w);
 		if (n->dirty)		/* it says why, in the bar */
 			return;
 	}
@@ -387,9 +436,11 @@ static void np_closed(struct window *w)
 }
 
 /* ---- the window ----------------------------------------------------- */
-enum { B_SAVE, B_UNDO, B_REDO, B_CUT, B_COPY, B_PASTE, B_FIND, NP_BTNS };
+enum { B_OPEN, B_SAVE, B_SAVE_AS, B_UNDO, B_REDO, B_CUT, B_COPY, B_PASTE,
+       B_FIND, NP_BTNS };
 static const char *const np_btn[NP_BTNS] = {
-	"Save", "Undo", "Redo", "Cut", "Copy", "Paste", "Find",
+	"Open", "Save", "Save as", "Undo", "Redo", "Cut", "Copy", "Paste",
+	"Find",
 };
 
 static int np_btn_at(int b, int *bw)
@@ -400,7 +451,8 @@ static int np_btn_at(int b, int *bw)
 		*bw = fb_text_wf(np_btn[i], FONT_UI) + 20;
 		if (i == b)
 			return x;
-		x += *bw + 6 + (i == B_SAVE || i == B_REDO || i == B_PASTE) * 8;
+		x += *bw + 6 +
+		     (i == B_SAVE_AS || i == B_REDO || i == B_PASTE) * 8;
 	}
 }
 
@@ -515,13 +567,30 @@ static void notepad_draw(struct window *w)
 		  FONT_UI, C_TEXT_3);
 }
 
+/* In place of one that nothing was ever typed in. */
+static void np_opened(struct window *w, const char *path)
+{
+	struct notepad *n = w->data;
+
+	if (!w->path[0] && !n->len)
+		win_close(w);
+	app_notepad(path);
+}
+
 static void np_do(struct window *w, int b)
 {
 	struct notepad *n = w->data;
+	char dir[FS_NAME_MAX];
 	int from, to;
 
 	switch (b) {
+	case B_OPEN:
+		file_open(w, w->path[0] ? fs_parent(w->path, dir) :
+			  "Documents", MARK(I_TEXT) | MARK(I_WEB) |
+			  MARK(I_SHEET), np_opened);
+		break;
 	case B_SAVE:  np_save(w); break;
+	case B_SAVE_AS: np_save_as(w, np_save_to); break;
 	case B_UNDO:  np_take_back(n, &n->undo, &n->redo); break;
 	case B_REDO:  np_take_back(n, &n->redo, &n->undo); break;
 	case B_COPY:  np_copy(n); break;
@@ -628,6 +697,7 @@ static void notepad_key(struct window *w, int key)
 		gui_damage_body(w);
 		return;				/* and stay where we are */
 	case 3:   np_do(w, B_COPY); break;
+	case 15:  np_do(w, B_OPEN); break;
 	case 19:  np_do(w, B_SAVE); break;
 	case 22:  np_do(w, B_PASTE); break;
 	case 24:  np_do(w, B_CUT); break;
@@ -801,8 +871,8 @@ void app_notepad(const char *name)
 	if (kept_app("Notepad"))
 		return;
 	if (f) {
-		w = win_named(name);
-		if (w && w->app == APP_NOTEPAD) {
+		w = win_with(APP_NOTEPAD, name);
+		if (w) {
 			win_focus(w);
 			return;
 		}
@@ -819,29 +889,20 @@ void app_notepad(const char *name)
 				return;
 			}
 	}
-	if (name) {
-		strzcpy(title, name, sizeof(title));
-	} else {
-		/* The first name nothing is using, saved or open. Counting
-		 * up from one each boot instead would hand out the name of
-		 * last week's untitled1.txt and save straight over it. */
-		for (i = 1; i < 1000; i++) {
-			snprintf(title, sizeof(title), "untitled%d.txt",
-				 (int)i);
-			if (!fs_find(title) && !win_named(title))
-				break;
-		}
-	}
-
-	w = win_open(title, 0, 0, 560, 420);
+	/* A name that nothing has, saved or open; what it is really to be
+	 * called is asked when it is saved. */
+	if (!name)
+		file_new_name("Documents", "untitled", ".txt", title);
+	w = win_open(name ? "" : fs_base(title), 0, 0, 640, 420);
 	if (!w)
 		return;
+	if (name)
+		win_holds(w, name);
 	n = kcalloc(1, sizeof(*n));
 	if (!n) {
 		win_close(w);
 		return;
 	}
-	strzcpy(n->name, title, sizeof(n->name));
 	n->mark = n->want = n->pressed = -1;
 	n->cap  = (f ? (int)f->size : 0) + NP_ROOM;
 	n->text = kmalloc((size_t)n->cap);
@@ -856,7 +917,7 @@ void app_notepad(const char *name)
 	}
 	n->text[n->len] = '\0';
 
-	w->min_w = 470;
+	w->min_w = 600;
 	w->min_h = 220;
 	w->can_close = np_can_close;
 	w->closed = np_closed;

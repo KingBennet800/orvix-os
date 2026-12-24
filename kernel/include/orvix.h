@@ -231,6 +231,7 @@ int  kbd_raw_poll(void);		/* 0 when empty */
 void kbd_raw_flush(void);
 int  kbd_alt_held(void);	/* for Alt as a mouse modifier */
 int  kbd_shift_held(void);	/* and Shift, to select as far as here */
+int  kbd_ctrl_held(void);	/* and Ctrl, for one more */
 int  kbd_poll(void);		/* non-blocking, 0 if nothing ready */
 int  kbd_shifted(void);	/* Shift was down for the last kbd_poll() key */
 int  kbd_caps(void);		/* caps lock currently engaged */
@@ -343,29 +344,61 @@ void rtc_read(struct rtc_time *t);
 int  rtc_second(void);		/* raw; -1 if it is changing */
 
 /* ------------------------------------------------------------------ *
- * ramfs.c - tiny in-memory filesystem
+ * ramfs.c - the files, in memory
+ *
+ * A name is a whole path, "Pictures/cat.png", with no slash in front.
  * ------------------------------------------------------------------ */
-#define FS_MAX_FILES 64		/* as many as the volume has slots */
-#define FS_NAME_MAX  32
+#define FS_MAX_FILES 2048		/* folders count */
+#define FS_NAME_MAX  112		/* with the 0 at the end */
+#define FS_PATH_MAX  98			/* what a new one may be */
+#define FS_TRASH     "Trash"
 
 struct fs_file {
 	char  name[FS_NAME_MAX];
+	char  from[FS_NAME_MAX];	/* where it was, for what is in Trash */
 	char *data;
 	u32   size;
 	u32   cap;
 	int   used;
+	u32   id;			/* no two ever have the same */
+	int   dir;			/* a folder; there is no data */
+	u32   stamp;			/* saved when: vol_unpack(), or 0 */
+	/* vol.c: is what is on the disk still right, and where is it */
+	int   saved;
+	u16   start, next_start;
 };
 
 void             ramfs_init(void);
-struct fs_file  *fs_find(const char *name);
-struct fs_file  *fs_create(const char *name);
-int              fs_write(const char *name, const char *data, u32 len);
-int              fs_append(const char *name, const char *data, u32 len);
-int              fs_delete(const char *name);
+struct fs_file  *fs_find(const char *path);	/* never a folder */
+struct fs_file  *fs_create(const char *path);	/* and the folders it is in */
+int              fs_write(const char *path, const char *data, u32 len);
+int              fs_append(const char *path, const char *data, u32 len);
+int              fs_delete(const char *path);	/* for good */
 int              fs_rename(const char *from, const char *to);
-int              fs_full(void);		/* no slot for another file */
-int              fs_count(void);
+int              fs_full(void);		/* no room on the list for another */
+int              fs_count(void);		/* files and folders */
 struct fs_file  *fs_at(int i);
+void             fs_clear(void);
+int              fs_mkdir(const char *path);
+int              fs_is_dir(const char *path);
+int              fs_exists(const char *path);
+int              fs_in(const char *path, const char *dir);
+int              fs_under(const char *path, const char *dir);
+int              fs_in_trash(const char *path);
+int              fs_is_system(const char *path);
+const char      *fs_base(const char *path);
+char            *fs_parent(const char *path, char *out);
+int              fs_path(const char *dir, const char *path, char *out);
+void             fs_free_name(char *path);	/* in FS_NAME_MAX bytes */
+int              fs_trash(const char *path);
+int              fs_restore(const char *path, char *to);
+void             fs_empty_trash(void);
+int              fs_trash_count(void);
+void             fs_from(const char *path, const char *from);
+int              fs_follow(char *path, const char *from, const char *to);
+extern void    (*fs_moved)(const char *from, const char *to);
+void             fs_home(void);
+int              fs_before(const struct fs_file *a, const struct fs_file *b);
 
 /* ------------------------------------------------------------------ *
  * console.c - routes kprintf output to whichever console is live
@@ -539,6 +572,7 @@ enum {					/* setting ids */
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
 	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE, S_NEW_LOOK, S_GLASS,
+	S_VOLUME, S_SOUNDS,
 	S_COUNT
 };
 
@@ -693,6 +727,9 @@ u32         vol_syncs(void);
 u32         vol_mounts(void);
 u32         vol_stamp(void);
 int         vol_max_files(void);
+int         vol_version(void);		/* of the layout on the disk */
+void        vol_hold(int on);		/* an update is on trial */
+int         vol_waits(void);		/* unsaved because of that */
 const char *vol_label(void);
 const char *vol_status(void);
 void        vol_unpack(u32 stamp, int *y, int *mo, int *d, int *h, int *mi);
@@ -798,6 +835,8 @@ const char *shell_candidate(int i);
 int         shell_history_count(void);
 const char *shell_history(int i);
 int         shell_word_back(const char *buf, int pos);
+const char *shell_cwd(void);		/* the folder it is in */
+void        shell_set_cwd(const char *path);
 void draw_banner(void);
 
 extern struct boot_info *g_boot;

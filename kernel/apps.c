@@ -4,6 +4,8 @@
  * and key. The window manager handles chrome, focus, dragging and closing.
  */
 #include "gui.h"
+#include "sound.h"
+#include "files.h"
 #include "picture.h"
 #include "pdf.h"
 #include "dec.h"
@@ -35,6 +37,7 @@ struct term {
 	int  ilen, ipos;
 	int  hidx;			/* position in the shell's history */
 	int  busy;
+	char cwd[FS_NAME_MAX];		/* the folder this one is in */
 };
 
 static struct term *active_term;	/* the one currently taking output */
@@ -130,12 +133,46 @@ static const struct console_ops term_ops = {
 	term_console_set_color, term_console_get_color
 };
 
-static void term_prompt(struct term *t)
+static void term_say(struct term *t, const char *p)
 {
-	const char *p = "orvix> ";
-
 	while (*p)
 		term_emit(t, *p++);
+}
+
+/* "orvix> " at home, "orvix:Pictures> " in there. */
+static void term_prompt(struct term *t)
+{
+	term_say(t, "orvix");
+	if (t->cwd[0]) {
+		term_say(t, ":");
+		term_say(t, fs_base(t->cwd));
+	}
+	term_say(t, "> ");
+}
+
+/* How much of a line is one. */
+static int term_prompt_len(const char *line)
+{
+	int i;
+
+	if (strncmp(line, "orvix> ", 7) == 0)
+		return 6;
+	if (strncmp(line, "orvix:", 6))
+		return 0;
+	for (i = 6; i < T_COLS - 1; i++)
+		if (line[i] == '>' && line[i + 1] == ' ')
+			return i + 1;
+	return 0;
+}
+
+/* One shell for all of them, but each stays in its own folder. */
+static void term_shell(struct term *t, char *line)
+{
+	shell_set_cwd(t->cwd);
+	t->busy = 1;
+	shell_execute(line);
+	t->busy = 0;
+	strcpy(t->cwd, shell_cwd());
 }
 
 int term_cw(void) { return fb_char_wf('M', FONT_MONO); }
@@ -165,7 +202,7 @@ static void term_draw(struct window *w)
 			continue;
 		/* The prompt in the accent, so that scrolling back through
 		 * a screenful it is plain where each command began. */
-		prompt = strncmp(t->cell[line], "orvix> ", 7) == 0 ? 6 : 0;
+		prompt = term_prompt_len(t->cell[line]);
 		for (c = 0; c < cols; c++) {
 			char ch = t->cell[line][c];
 
@@ -232,10 +269,8 @@ static void term_run(struct window *w)
 	if (line[0]) {
 		active_term = t;
 		console_set(&term_ops);
-		t->busy = 1;
 		shell_remember(line);
-		shell_execute(line);
-		t->busy = 0;
+		term_shell(t, line);
 		console_set(saved);
 		active_term = NULL;
 	}
@@ -345,6 +380,7 @@ static void term_key(struct window *w, int key)
 		int n;
 
 		t->input[t->ilen] = '\0';
+		shell_set_cwd(t->cwd);
 		n = shell_complete(t->input, (int)sizeof(t->input),
 				   &t->ilen, &t->ipos);
 		if (n > 1) {
@@ -537,9 +573,7 @@ void app_terminal_command(const char *why, const char *line)
 	saved = console_get();
 	active_term = t;
 	console_set(&term_ops);
-	t->busy = 1;
-	shell_execute(buf);
-	t->busy = 0;
+	term_shell(t, buf);
 	console_set(saved);
 	active_term = NULL;
 
@@ -743,337 +777,6 @@ int ui_ask_key(int key)
 	}
 }
 
-/* ================================================================== *
- * Files
- *
- * The volume's whole contents, with the sizes, and what can be done to
- * the one that is selected. Double-click opens it; there are no
- * directories, so there is nothing to navigate and no path to show.
- * ================================================================== */
-#define FL_HEAD 44
-#define FL_FOOT 50
-#define FL_ROW  26
-
-enum { FB_NEW, FB_OPEN, FB_EDIT, FB_RENAME, FB_DELETE, FL_BTNS };
-static const struct { const char *label; int w; } fl_btn[FL_BTNS] = {
-	{ "New", 52 }, { "Open", 58 }, { "Edit", 52 }, { "Rename", 76 },
-	{ "Delete", 68 },
-};
-
-struct files_state {
-	int  sel;
-	int  top;
-	int  pressed;			/* a button held down, or -1 */
-	int  mode;			/* 0 the buttons, or one of FB_ */
-	char name[FS_NAME_MAX];		/* the one being renamed or deleted */
-	char edit[FS_NAME_MAX];
-	const char *why;		/* a new name was no good */
-};
-
-static int fl_btn_x(struct window *w, int b)
-{
-	int x = w->w - 16;
-
-	for (; b < FL_BTNS; b++)
-		x -= fl_btn[b].w + (b < FL_BTNS - 1 ? 6 : 0);
-	return x;
-}
-
-static int fl_rows(struct window *w)
-{
-	int n = (w->h - FL_HEAD - FL_FOOT) / FL_ROW;
-
-	return n < 1 ? 1 : n;
-}
-
-static void fl_clamp(struct window *w, struct files_state *st)
-{
-	int rows = fl_rows(w), n = fs_count();
-
-	if (st->top > n - rows)
-		st->top = n - rows;
-	if (st->top < 0)
-		st->top = 0;
-}
-
-/* A page with a folded corner. Flat line art, like the rail's marks. */
-static void fl_icon(int x, int y, u32 ink)
-{
-	fb_round_frame_aa(x, y, 13, 16, 2, ink, 255, 1);
-	fb_line(x + 8, y + 1, x + 12, y + 5, 1, ink, 255);
-	fb_fill(x + 3, y + 6, 7, 1, ink);
-	fb_fill(x + 3, y + 9, 7, 1, ink);
-	fb_fill(x + 3, y + 12, 4, 1, ink);
-}
-
-static void fl_foot(struct window *w, struct files_state *st, int n)
-{
-	int x = w->x + 16, y = w->y + w->h - FL_FOOT, b, room;
-	char buf[80];
-
-	ui_hairline(x, y + 4, w->w - 32);
-	if (st->mode) {
-		int yes = w->w - 16 - 72 - 8 - 76;
-
-		room = yes - 16 - 12;
-		if (st->mode == FB_RENAME) {
-			int cw = fb_char_wf('0', FONT_MONO);
-			int l = (int)strlen(st->edit), fit = (room - 18) / cw;
-			const char *s = st->edit + (l > fit ? l - fit : 0);
-
-			ui_sunken(x, y + 11, room, 30);
-			fb_text_f(x + 8, y + 17, s, FONT_MONO, C_TEXT);
-			fb_fill(x + 8 + (int)strlen(s) * cw, y + 16, 2,
-				UI_LINE, C_ACCENT);
-			if (st->why) {
-				int tw = fb_text_wf(st->why, FONT_UI_BOLD);
-
-				fb_round_rect_aa(x, y - 28, tw + 20, 28, 7,
-						 C_WARN, 255);
-				fb_text_f(x + 10, y - 23, st->why,
-					  FONT_UI_BOLD, C_WHITE);
-			}
-		} else {
-			snprintf(buf, sizeof(buf), "Delete %s?", st->name);
-			ui_text_fit(x, y + 17, room, buf, FONT_UI_BOLD,
-				    C_TEXT);
-		}
-		ui_button(w->x + yes, y + 11, 76, 30, fl_btn[st->mode].label,
-			  0, 1, BTN_PRIMARY);
-		ui_button(w->x + w->w - 16 - 72, y + 11, 72, 30, "Cancel", 0,
-			  1, BTN_NORMAL);
-		return;
-	}
-	for (b = 0; b < FL_BTNS; b++)
-		ui_button(w->x + fl_btn_x(w, b), y + 11, fl_btn[b].w, 30,
-			  fl_btn[b].label, st->pressed == b,
-			  b == FB_NEW || st->sel >= 0, BTN_NORMAL);
-	if (vol_mounted())
-		snprintf(buf, sizeof(buf), "%d item%s", n, n == 1 ? "" : "s");
-	else
-		snprintf(buf, sizeof(buf), "Not saved");
-	ui_text_fit(x, y + 17, fl_btn_x(w, 0) - 24, buf, FONT_UI, C_TEXT_3);
-}
-
-static void files_draw(struct window *w)
-{
-	struct files_state *st = w->data;
-	int n = fs_count(), rows, i;
-	int x = w->x + 16, lw = w->w - 32 - SCROLLBAR_W;
-	int y;
-	char buf[64];
-
-	fl_clamp(w, st);
-	rows = fl_rows(w);
-
-	ui_eyebrow(x, w->y + 12, "name", C_TEXT_3);
-	snprintf(buf, sizeof(buf), "SIZE");
-	fb_text_f(x + lw - fb_text_wf(buf, FONT_UI_BOLD), w->y + 12,
-		  buf, FONT_UI_BOLD, C_TEXT_3);
-	ui_hairline(x, w->y + FL_HEAD - 8, lw);
-
-	y = w->y + FL_HEAD;
-	for (i = 0; i < rows; i++) {
-		int idx = st->top + i;
-		struct fs_file *f;
-		int sel = (idx == st->sel);
-		u32 ink;
-
-		if (idx >= n)
-			break;
-		f = fs_at(idx);
-		if (!f)
-			break;
-
-		if (sel)
-			fb_round_rect_aa(x - 8, y, lw + 16, FL_ROW - 2, 7,
-					 C_FILL, 255);
-		ink = sel ? C_WHITE : C_TEXT;
-
-		fl_icon(x, y + (FL_ROW - 18) / 2, sel ? C_WHITE : C_TEXT_3);
-		fb_text_f(x + 22, y + (FL_ROW - 2 - UI_LINE) / 2, f->name,
-			  FONT_UI, ink);
-		snprintf(buf, sizeof(buf), "%u", f->size);
-		fb_text_f(x + lw - fb_text_wf(buf, FONT_MONO),
-			  y + (FL_ROW - 2 - UI_LINE) / 2, buf, FONT_MONO,
-			  sel ? C_WHITE : C_TEXT_3);
-		y += FL_ROW;
-	}
-
-	if (!n)
-		fb_text_f(x, w->y + FL_HEAD + 6, "No files on this volume",
-			  FONT_UI, C_TEXT_3);
-
-	ui_scrollbar(w->x + w->w - 20, w->y + FL_HEAD, rows * FL_ROW,
-		     st->top, n, rows);
-
-	fl_foot(w, st, n);
-}
-
-/* What is opened to change it, rather than to look at it. */
-static void fl_edit(const char *name)
-{
-	struct fs_file *f = fs_find(name);
-	int w, h;
-
-	if (f && is_pdf((const u8 *)f->data, f->size))
-		app_preview(name);	/* there is no changing those */
-	else if (f && pic_size((const u8 *)f->data, f->size, &w, &h) &&
-		 !is_svg((const u8 *)f->data, f->size))
-		app_paint(name);
-	else
-		app_notepad(name);
-}
-
-static void fl_do(struct window *w, int b)
-{
-	struct files_state *st = w->data;
-	struct fs_file *f = fs_at(st->sel);
-
-	if (b == FB_NEW) {
-		app_notepad(NULL);
-		return;
-	}
-	if (!f || st->sel < 0)
-		return;
-	switch (b) {
-	case FB_OPEN: app_open_file(f->name); break;
-	case FB_EDIT: fl_edit(f->name); break;
-	default:
-		st->mode = b;
-		st->why = NULL;
-		strzcpy(st->name, f->name, sizeof(st->name));
-		strzcpy(st->edit, f->name, sizeof(st->edit));
-		break;
-	}
-}
-
-/* The answer to either question in the bar. */
-static void fl_done(struct window *w, int yes)
-{
-	struct files_state *st = w->data;
-
-	if (yes && st->mode == FB_DELETE)
-		fs_delete(st->name);
-	if (yes && st->mode == FB_RENAME && strcmp(st->edit, st->name) != 0 &&
-	    fs_rename(st->name, st->edit) == -2) {
-		st->why = st->edit[0] ? "That name is taken" : "Type a name";
-		return;
-	}
-	st->mode = 0;
-	st->why = NULL;
-	if (st->sel >= fs_count())
-		st->sel = fs_count() - 1;
-}
-
-static void files_click(struct window *w, int x, int y, int down, int dbl)
-{
-	struct files_state *st = w->data;
-	int b, idx;
-
-	if (!down) {
-		b = st->pressed;
-		st->pressed = -1;
-		if (b >= 0) {
-			if (ui_hit(x, y, fl_btn_x(w, b), w->h - FL_FOOT + 11,
-				   fl_btn[b].w, 30))
-				fl_do(w, b);
-			gui_invalidate();
-		}
-		return;
-	}
-	if (st->mode) {
-		if (ui_hit(x, y, w->w - 16 - 72, w->h - FL_FOOT + 11, 72, 30))
-			fl_done(w, 0);
-		else if (ui_hit(x, y, w->w - 16 - 72 - 8 - 76,
-				w->h - FL_FOOT + 11, 76, 30))
-			fl_done(w, 1);
-		gui_invalidate();
-		return;
-	}
-	if (y >= w->h - FL_FOOT) {
-		for (b = 0; b < FL_BTNS; b++)
-			if (ui_hit(x, y, fl_btn_x(w, b), w->h - FL_FOOT + 11,
-				   fl_btn[b].w, 30) &&
-			    (b == FB_NEW || st->sel >= 0))
-				st->pressed = b;
-		gui_damage_body(w);
-		return;
-	}
-	idx = st->top + (y - FL_HEAD) / FL_ROW;
-	if (y < FL_HEAD)
-		return;
-	if (idx < 0 || idx >= fs_count()) {
-		st->sel = -1;
-		gui_damage_body(w);
-		return;
-	}
-	st->sel = idx;
-	if (dbl)
-		fl_do(w, FB_OPEN);
-	gui_invalidate();
-}
-
-/* Here so that letting go somewhere else is heard of too. */
-static void files_motion(struct window *w, int x, int y)
-{
-	(void)w; (void)x; (void)y;
-}
-
-static void files_key(struct window *w, int key)
-{
-	struct files_state *st = w->data;
-	int n = fs_count(), rows = fl_rows(w), l = (int)strlen(st->edit);
-
-	if (st->mode) {
-		if (key == '\n' || key == 27) {
-			fl_done(w, key == '\n');
-		} else if (st->mode == FB_RENAME) {
-			st->why = NULL;
-			if (key == '\b' && l)
-				st->edit[l - 1] = '\0';
-			else if (key > ' ' && key < 0x7f && key != '/' &&
-				 l < FS_NAME_MAX - 1) {
-				st->edit[l] = (char)key;
-				st->edit[l + 1] = '\0';
-			}
-		}
-		gui_invalidate();
-		return;
-	}
-	switch (key) {
-	case KEY_UP:     st->sel--; break;
-	case KEY_DOWN:   st->sel++; break;
-	case KEY_PGUP:   st->sel -= rows - 1; break;
-	case KEY_PGDN:   st->sel += rows - 1; break;
-	case KEY_HOME:   st->sel = 0; break;
-	case KEY_END:    st->sel = n - 1; break;
-	case '\n':       fl_do(w, FB_OPEN); return;
-	case KEY_DELETE: fl_do(w, FB_DELETE); break;
-	default:         return;
-	}
-	if (st->sel > n - 1)
-		st->sel = n - 1;
-	if (st->sel < 0)
-		st->sel = n ? 0 : -1;
-	/* Keep the selection on screen, which is the whole reason the
-	 * keyboard path has to touch the scroll position at all. */
-	if (st->sel >= 0 && st->sel < st->top)
-		st->top = st->sel;
-	if (st->sel >= st->top + rows)
-		st->top = st->sel - rows + 1;
-	gui_invalidate();
-}
-
-static void files_wheel(struct window *w, int notches)
-{
-	struct files_state *st = w->data;
-
-	st->top -= notches * cfg(S_WHEEL);
-	fl_clamp(w, st);
-	gui_damage_body(w);
-}
-
 /* Whatever shows this kind of file best. */
 void app_open_file(const char *name)
 {
@@ -1081,7 +784,11 @@ void app_open_file(const char *name)
 	char url[FS_NAME_MAX + 8];
 	struct fs_file *f = fs_find(name);
 
-	if (f && n > 4 && !strcasecmp(name + n - 4, ".opk")) {
+	if (fs_is_dir(name))
+		app_folder(name);
+	else if (f && is_wave((const u8 *)f->data, f->size))
+		app_player(name);
+	else if (f && n > 4 && !strcasecmp(name + n - 4, ".opk")) {
 		app_install(f->data, f->size, "this volume");
 	} else if (f && (is_pdf((const u8 *)f->data, f->size) ||
 			 pic_size((const u8 *)f->data, f->size, &w, &h))) {
@@ -1089,35 +796,14 @@ void app_open_file(const char *name)
 	} else if (f && n > 5 && !strcasecmp(name + n - 5, ".html")) {
 		snprintf(url, sizeof(url), "file:%s", name);
 		app_browser(url);
-	} else if (!strcmp(name, "book1.sheet")) {
-		app_sheet();
+	} else if (f && n > 6 && !strcasecmp(name + n - 6, ".sheet")) {
+		app_sheet(name);
+	} else if (f && file_mark(f) == I_TEXT && f->size < 250000 &&
+		   !kept_back("Notepad")) {
+		app_notepad(name);
 	} else {
 		app_viewer(name);
 	}
-}
-
-void app_files(void)
-{
-	struct window *w = win_open("Files", 0, 0, 500, 372);
-	struct files_state *st;
-
-	if (!w)
-		return;
-	st = kcalloc(1, sizeof(*st));
-	if (!st) {
-		win_close(w);
-		return;
-	}
-	st->sel = st->pressed = -1;
-	w->data = st;
-	w->min_w = 440;
-	w->min_h = 200;
-	w->draw = files_draw;
-	w->click = files_click;
-	w->motion = files_motion;
-	w->key = files_key;
-	w->wheel = files_wheel;
-	win_focus(w);
 }
 
 /* ================================================================== *
@@ -1129,7 +815,7 @@ void app_files(void)
  * ================================================================== */
 #define VW_PAD 14
 
-struct viewer_state { char name[FS_NAME_MAX]; int top; };
+struct viewer_state { int top; };
 
 static int vw_rows(struct window *w)
 {
@@ -1157,7 +843,7 @@ static int vw_count(const struct fs_file *f)
 static void viewer_draw(struct window *w)
 {
 	struct viewer_state *st = w->data;
-	struct fs_file *f = fs_find(st->name);
+	struct fs_file *f = fs_find(w->path);
 	int rows = vw_rows(w), total, line = 0, drawn = 0;
 	int y = w->y + VW_PAD;
 	u32 i, start = 0;
@@ -1238,20 +924,20 @@ void app_viewer(const char *name)
 
 	/* One viewer per file: opening the same document twice from the
 	 * Files list should bring the existing window forward. */
-	w = win_named(name);
+	w = win_with(APP_NONE, name);
 	if (w && w->draw == viewer_draw) {
 		win_focus(w);
 		return;
 	}
-	w = win_open(name, 0, 0, 560, 400);
+	w = win_open("", 0, 0, 560, 400);
 	if (!w)
 		return;
+	win_holds(w, name);
 	st = kcalloc(1, sizeof(*st));
 	if (!st) {
 		win_close(w);
 		return;
 	}
-	strzcpy(st->name, name, sizeof(st->name));
 	w->data = st;
 	w->draw = viewer_draw;
 	w->key = viewer_key;
@@ -1606,6 +1292,7 @@ void app_alert(const char *title, const char *l1, const char *l2)
 		win_close(w);
 		return;
 	}
+	sound_play(SND_ERROR);
 	strzcpy(st->l1, l1, sizeof(st->l1));
 	strzcpy(st->l2, l2, sizeof(st->l2));
 	w->data = st;

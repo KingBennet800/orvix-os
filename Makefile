@@ -127,7 +127,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/glass.c kernel/vga.c kernel/serial.c
         kernel/paging.c kernel/fb.c kernel/fbcon.c \
         kernel/console.c kernel/mouse.c kernel/gui.c kernel/apps.c \
         kernel/apps2.c kernel/pkg.c kernel/fonts.c kernel/settings.c \
-        kernel/ata.c kernel/vol.c kernel/speaker.c \
+        kernel/ata.c kernel/vol.c kernel/speaker.c kernel/sound.c kernel/player.c \
         kernel/apps3.c kernel/apps4.c kernel/pci.c kernel/xhci.c \
         kernel/wadsrc.c kernel/doomapp.c kernel/usbhid.c kernel/ehci.c kernel/uhci.c \
         kernel/splash.c kernel/romfont.c \
@@ -138,7 +138,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/glass.c kernel/vga.c kernel/serial.c
         kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
         kernel/search.c kernel/tasks.c kernel/clock.c \
         kernel/limited.c kernel/co.c kernel/preview.c kernel/vec.c \
-        kernel/icon.c kernel/icons.c \
+        kernel/files.c kernel/icon.c kernel/icons.c \
         kernel/glyph.c kernel/glyphs.c kernel/svg.c kernel/picmore.c \
         kernel/webp.c kernel/unpack.c kernel/pdf.c kernel/pdfcrypt.c \
         kernel/pdffunc.c kernel/pdffont.c kernel/pdfpic.c kernel/pdfdraw.c
@@ -478,6 +478,7 @@ test: all
 	python3 tools/dec-test.py
 	python3 tools/volume-test.py
 	python3 tools/app-test.py
+	python3 tools/sound-test.py
 	python3 tools/boot-matrix.py
 	python3 tools/net-test.py
 
