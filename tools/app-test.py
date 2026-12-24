@@ -33,17 +33,24 @@ KEYS = {" ": "spc", ".": "dot", ",": "comma", "-": "minus", "/": "slash",
         "+": "shift-equal", "*": "shift-8", "(": "shift-9", ")": "shift-0",
         "[": "bracket_left", "]": "bracket_right"}
 ACCENT = (0xe0, 0x5a, 0x35)
+RED4, GREEN4, BLUE4 = (220, 30, 30), (30, 200, 30), (30, 30, 220)
 # The rail from the top, with every package that has an application.
 RAIL = ["Terminal", "Files", "Browser", "Notepad", "Calculator", "Sheet",
-        "Tasks", "Calendar", "Clock", "Paint", "Tones", "Puzzle", "Snake",
-        "Packages", "Monitor", "Disks", "Sectors", "Settings", "About"]
+        "Tasks", "Calendar", "Clock", "Preview", "Paint", "Tones", "Puzzle",
+        "Snake", "Packages", "Monitor", "Disks", "Sectors", "Settings", "About"]
 
 
 class Orvix:
-    def __init__(self, work, tag):
+    def __init__(self, work, tag, files=None):
         self.path = lambda e: os.path.join(work, tag + e)
         shutil.copy(os.path.join(ROOT, "build", "orvix.img"),
                     self.path(".img"))
+        if files:
+            with open(self.path(".img"), "r+b") as f:
+                disk = bytearray(f.read())
+                orvixvol.write_v1(disk, files)
+                f.seek(0)
+                f.write(disk)
         self.p = subprocess.Popen(
             ["qemu-system-i386", "-drive",
              f"file={self.path('.img')},format=raw,if=ide", "-m", "64M",
@@ -145,7 +152,7 @@ class Orvix:
 
     def open(self, i):
         """The i-th on the rail; where its contents start."""
-        y = 98 + i * 48 + (i > 8) * 13 + (i > 12) * 13
+        y = 98 + i * 48 + (i > 9) * 13 + (i > 13) * 13
         self.click(44, y)
         self.to(self.w - 5, self.h - 5)
         time.sleep(.6)
@@ -207,12 +214,12 @@ def report(ok, name, note=""):
 
 
 def first_half(o):
-    return poke(o, RAIL[:10])
+    return poke(o, RAIL[:11])
 
 
 def second_half(o):
     # Settings last: poking at those can change where everything is.
-    return poke(o, [n for n in RAIL[10:] if n != "Settings"] + ["Settings"])
+    return poke(o, [n for n in RAIL[11:] if n != "Settings"] + ["Settings"])
 
 
 def poke(o, names):
@@ -488,13 +495,105 @@ def handy(o):
     return ok
 
 
+def showable():
+    """A picture in four colours, in three formats, and two pages."""
+    four = Image.new("RGB", (400, 200), RED4)
+    four.paste(GREEN4, (200, 0, 400, 100))
+    four.paste(BLUE4, (0, 100, 200, 200))
+    four.paste((0, 0, 0), (200, 100, 400, 200))
+    out = {}
+    for name, how in (("a.png", "PNG"), ("b.jpg", "JPEG"), ("c.webp", "WEBP")):
+        f = io.BytesIO()
+        four.save(f, how, quality=95)
+        out[name] = f.getvalue()
+    out["d.svg"] = (b'<svg xmlns="http://www.w3.org/2000/svg" width="400" '
+                    b'height="200"><rect width="200" height="200" '
+                    b'fill="#dc1e1e"/><rect x="200" width="200" height="200" '
+                    b'fill="#1e1edc"/></svg>')
+    body, at = b"%PDF-1.4\n", []
+    for i, x in enumerate((
+            b"<</Type/Catalog/Pages 2 0 R>>",
+            b"<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2"
+            b"/MediaBox[0 0 400 400]>>",
+            b"<</Type/Page/Parent 2 0 R/Contents 5 0 R>>",
+            b"<</Type/Page/Parent 2 0 R/Contents 6 0 R>>",
+            b"<</Length 34>>stream\n.863 .118 .118 rg 0 0 400 400 re f\n"
+            b"endstream",
+            b"<</Length 34>>stream\n.118 .118 .863 rg 0 0 400 400 re f\n"
+            b"endstream")):
+        at.append(len(body))
+        body += b"%d 0 obj" % (i + 1) + x + b"endobj\n"
+    out["e.pdf"] = (body + b"xref\n0 7\n0000000000 65535 f \n" +
+                    b"".join(b"%010d 00000 n \n" % a for a in at) +
+                    b"trailer<</Size 7/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" %
+                    len(body))
+    out["f.txt"] = b"only words\n"
+    return out
+
+
+def looking(o):
+    """Preview, by way of the terminal, the keys and the mouse."""
+    o.open(0)
+    o.type("open a.png\n")
+    time.sleep(1.5)
+    x, y, wide = o.front()
+    x, y, wide = x - 9, y + 43, wide + 20
+    cx, cy = x + wide // 2, y + 48 + (600 - 48) // 2
+
+    def sees(left_up, right_down, what, wait=6):
+        """Either side of the middle, once it has been drawn."""
+        end = time.time() + wait
+        while True:
+            im = o.shot()
+            a = im.getpixel((cx - 60, cy - 40))
+            b = im.getpixel((cx + 60, cy + 40))
+            ok = near(a, left_up, 40) and near(b, right_down, 40)
+            if ok or time.time() > end:
+                return report(ok, what, f"{a} and {b}")
+            time.sleep(.2)
+
+    black = (0, 0, 0)
+    ok = sees(RED4, black, "Preview: a PNG")
+    o.key("r")
+    ok &= sees(BLUE4, GREEN4, "Preview: turned a quarter")
+    o.key("right")
+    ok &= sees(RED4, black, "Preview: the next one, a JPEG")
+    o.key("right")
+    ok &= sees(RED4, black, "Preview: and a WebP")
+    o.key("right")
+    ok &= sees(RED4, BLUE4, "Preview: an SVG")
+    o.key("right")
+    ok &= sees(RED4, RED4, "Preview: a PDF")
+    o.key("2", "ret")
+    ok &= sees(BLUE4, BLUE4, "Preview: its second page, by number")
+    o.key("esc")
+    time.sleep(3)
+    im = o.shot().crop((x, y + 48, x + wide, y + 48 + 300))
+    seen = [sum(n for n, p in im.resize((wide // 4, 75), Image.NEAREST)
+                .getcolors(1 << 20) if near(p, c, 40))
+            for c in (RED4, GREEN4, BLUE4)]
+    ok &= report(all(n > 60 for n in seen), "Preview: all of them, small",
+                 seen)
+    o.key("home", "e")
+    # The first of them is the PNG; its pencil opens Paint.
+    o.key("ret")
+    time.sleep(1)
+    o.key("e")
+    time.sleep(1.5)
+    im = o.shot()
+    f = o.front()
+    ok &= report(f and f[2] + 20 < wide, "Preview: hands a picture to Paint", f)
+    return ok
+
+
 def main():
     want = sys.argv[1:]
-    jobs = [j for j in (first_half, second_half, handy, counting, writing, drawing)
+    jobs = [j for j in (first_half, second_half, handy, counting, writing, drawing,
+                          looking)
             if not want or j.__name__ in want]
 
     def run(job, work):
-        o = Orvix(work, job.__name__)
+        o = Orvix(work, job.__name__, showable() if job is looking else None)
         try:
             ok = job(o)
         except Exception as e:			# noqa: BLE001

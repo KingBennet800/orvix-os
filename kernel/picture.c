@@ -29,14 +29,7 @@ static int sane(u32 w, u32 h)
  * Widths are measured so that one pixel of the result is `sw` wide and one
  * of the source is `tw`. Everything then divides exactly.
  * ------------------------------------------------------------------ */
-struct out {
-	int sw, sh, tw, th, y;
-	u32 *dst;
-	u32 *line, *acc;		/* tw * 4 each */
-	int alpha;
-};
-
-static void row(struct out *o, const u8 *p)
+void pic_row(struct pic_out *o, const u8 *p)
 {
 	u32 *l = o->line, sw = (u32)o->sw, tw = (u32)o->tw;
 	u32 sh = (u32)o->sh, th = (u32)o->th, x, pos, left;
@@ -44,6 +37,7 @@ static void row(struct out *o, const u8 *p)
 
 	if (o->y >= o->sh)
 		return;
+	work_beat();
 	memset(l, 0, tw * 16);
 	for (x = 0; x < sw; x++, p += 4) {
 		u32 a = p[3], v[4], at = x * tw, d = at / sw * 4;
@@ -107,7 +101,7 @@ struct png {
 	int pass, pw, ph, py;
 	u8  *full;			/* interlaced: all of it, RGBA */
 	u8  *rgba;
-	struct out *o;
+	struct pic_out *o;
 };
 
 static const u8 lace_x[] = { 0, 4, 0, 2, 0, 1, 0 };
@@ -233,7 +227,7 @@ static int png_out(void *ctx, const u8 *p, u32 n)
 		g->cur = g->prev;
 		g->prev = t;
 		if (!g->lace) {
-			row(g->o, g->rgba);
+			pic_row(g->o, g->rgba);
 			if (++g->py >= g->h)
 				return 0;
 			continue;
@@ -307,7 +301,7 @@ static int is_png(const u8 *s, u32 n)
 	       !memcmp(s + 12, "IHDR", 4);
 }
 
-static int png_decode(const u8 *src, u32 n, struct out *o)
+int png_decode(const u8 *src, u32 n, struct pic_out *o)
 {
 	static const u8 chans[] = { 1, 0, 3, 1, 2, 0, 4 };
 	struct png *g = kcalloc(1, sizeof(*g));
@@ -348,7 +342,7 @@ static int png_decode(const u8 *src, u32 n, struct out *o)
 			inflate(&io, 1);
 			if (g->lace && (g->pass || g->py))
 				for (i = 0; i < g->h; i++)
-					row(o, g->full + (u32)i * (u32)g->w *
+					pic_row(o, g->full + (u32)i * (u32)g->w *
 					       4);
 		}
 	}
@@ -503,45 +497,160 @@ static int gif_frame(const u8 *p, const u8 *end, const u8 *pal, u32 npal,
 	return any;
 }
 
-static int gif_decode(const u8 *src, u32 n, struct out *o)
+/* On to the next frame: its place, or NULL at the end. `ctl` gets the four
+ * bytes that say how long it stays and what becomes of it. */
+static const u8 *gif_next(const u8 *p, const u8 *end, u8 *ctl)
 {
-	const u8 *p = src + 13, *end = src + n, *pal = NULL;
-	u32 npal = 0, size = (u32)o->sw * (u32)o->sh * 4;
-	int clear_ix = -1, ok = 0, i;
-	u8 *full;
-
-	if (src[10] & 0x80) {
-		npal = 2u << (src[10] & 7);
-		pal = p;
-		if ((u32)(end - p) < npal * 3)
-			return 0;
-		p += npal * 3;
+	memset(ctl, 0, 4);
+	while (end - p > 2) {
+		if (*p == 0x2c)
+			return p + 1;
+		if (*p != 0x21)
+			break;
+		if (p[1] == 0xf9 && end - p > 7 && p[2] == 4)
+			memcpy(ctl, p + 3, 4);
+		for (p += 2; p < end && *p; p += *p + 1)
+			if (end - p <= *p)
+				return NULL;
+		p++;
 	}
-	full = big_alloc(size);
+	return NULL;
+}
+
+/* Past a frame that starts at `p`. */
+static const u8 *gif_skip(const u8 *p, const u8 *end)
+{
+	if (end - p < 11)
+		return end;
+	if (p[8] & 0x80)
+		p += 6u << (p[8] & 7);
+	for (p += 10; p < end && *p; p += *p + 1)
+		if (end - p <= *p)
+			return end;
+	return p < end ? p + 1 : end;
+}
+
+static const u8 *gif_pal(const u8 *src, const u8 *end, const u8 **pal,
+			 u32 *npal)
+{
+	const u8 *p = src + 13;
+
+	*pal = NULL;
+	*npal = 0;
+	if (src[10] & 0x80) {
+		*npal = 2u << (src[10] & 7);
+		*pal = p;
+		if ((u32)(end - p) < *npal * 3)
+			return NULL;
+		p += *npal * 3;
+	}
+	return p;
+}
+
+static int gif_decode(const u8 *src, u32 n, struct pic_out *o)
+{
+	const u8 *p, *end = src + n, *pal;
+	u32 npal, size = (u32)o->sw * (u32)o->sh * 4;
+	int ok, i;
+	u8 *full, ctl[4];
+
+	p = gif_pal(src, end, &pal, &npal);
+	p = p ? gif_next(p, end, ctl) : NULL;
+	full = p ? big_alloc(size) : NULL;
 	if (!full)
 		return 0;
 	memset(full, 0, size);
-	while (end - p > 2) {
-		if (*p == 0x2c) {
-			ok = gif_frame(p + 1, end, pal, npal, clear_ix, full,
-				       o->sw, o->sh);
-			break;
-		}
-		if (*p != 0x21)
-			break;
-		if (p[1] == 0xf9 && end - p > 7 && p[2] == 4 && (p[3] & 1))
-			clear_ix = p[6];
-		for (p += 2; p < end && *p; p += *p + 1)
-			if (end - p <= *p) {
-				p = end - 1;
-				break;
-			}
-		p++;
-	}
+	ok = gif_frame(p, end, pal, npal, ctl[0] & 1 ? ctl[3] : -1, full,
+		       o->sw, o->sh);
 	for (i = 0; ok && i < o->sh; i++)
-		row(o, full + (u32)i * (u32)o->sw * 4);
+		pic_row(o, full + (u32)i * (u32)o->sw * 4);
 	big_free(full, size);
 	return ok;
+}
+
+int gif_open(struct gif_film *g, const u8 *src, u32 n)
+{
+	const u8 *p, *pal;
+	u8 ctl[4];
+	u32 npal;
+
+	memset(g, 0, sizeof(*g));
+	if (!is_gif(src, n) || !pic_size(src, n, &g->w, &g->h))
+		return 0;
+	g->src = src;
+	g->n = n;
+	for (p = gif_pal(src, src + n, &pal, &npal); p &&
+	     (p = gif_next(p, src + n, ctl)) != NULL; g->frames++)
+		p = gif_skip(p, src + n);
+	if (g->frames < 2)
+		return 0;
+	g->size = (u32)g->w * (u32)g->h * 4;
+	g->full = big_alloc(g->size);
+	g->kept = g->full ? big_alloc(g->size) : NULL;
+	if (!g->kept) {
+		gif_close(g);
+		return 0;
+	}
+	return 1;
+}
+
+void gif_close(struct gif_film *g)
+{
+	if (g->full)
+		big_free(g->full, g->size);
+	if (g->kept)
+		big_free(g->kept, g->size);
+	memset(g, 0, sizeof(*g));
+}
+
+int gif_step(struct gif_film *g, u32 *px)
+{
+	const u8 *end = g->src + g->n, *pal, *p;
+	u8 ctl[4], *q;
+	u32 npal, i;
+	int x, y, ms;
+
+	p = gif_pal(g->src, end, &pal, &npal);
+	if (g->at)
+		p = g->src + g->at;
+	p = p ? gif_next(p, end, ctl) : NULL;
+	if (!p) {
+		if (!g->at)
+			return 0;
+		g->at = 0;		/* and round again */
+		p = gif_pal(g->src, end, &pal, &npal);
+		p = p ? gif_next(p, end, ctl) : NULL;
+		if (!p)
+			return 0;
+	}
+	if (!g->at) {
+		memset(g->full, 0, g->size);
+		g->undo = 0;
+	}
+	/* First, what the one before wanted done with it. */
+	if (g->undo == 3)
+		memcpy(g->full, g->kept, g->size);
+	for (y = g->uy; g->undo == 2 && y < g->uy + g->uh && y < g->h; y++)
+		for (x = g->ux; x < g->ux + g->uw && x < g->w; x++)
+			memset(g->full + ((u32)y * (u32)g->w + (u32)x) * 4, 0,
+			       4);
+	g->undo = ctl[0] >> 2 & 7;
+	if (g->undo == 3)
+		memcpy(g->kept, g->full, g->size);
+	if (end - p >= 11) {
+		g->ux = (int)le16(p);
+		g->uy = (int)le16(p + 2);
+		g->uw = (int)le16(p + 4);
+		g->uh = (int)le16(p + 6);
+	}
+	gif_frame(p, end, pal, npal, ctl[0] & 1 ? ctl[3] : -1, g->full, g->w,
+		  g->h);
+	g->at = (u32)(gif_skip(p, end) - g->src);
+	for (i = 0, q = g->full; i < g->size / 4; i++, q += 4)
+		px[i] = q[3] ? 0xff000000 | (u32)q[0] << 16 | (u32)q[1] << 8 |
+			q[2] : 0;
+	ms = (int)le16(ctl + 1) * 10;
+	return ms < 20 ? 100 : ms;	/* as browsers do */
 }
 
 /* ------------------------------------------------------------------ *
@@ -577,7 +686,7 @@ struct jpeg {
 	u16 q[4][64];
 	struct jhuff dc[4], ac[4];
 	u8 *rgba;
-	struct out *o;
+	struct pic_out *o;
 };
 
 static const u8 zig[64] = {
@@ -847,11 +956,20 @@ static void idct(const s16 *b, const u16 *q, u8 *out, u32 stride)
 
 static u8 clamp8(s32 v) { return (u8)(v < 0 ? 0 : v > 255 ? 255 : v); }
 
+static void unyuv(int *v)
+{
+	int cb = v[1] - 128, cr = v[2] - 128, k = v[0] * 65536 + 32768;
+
+	v[0] = clamp8((k + 91881 * cr) >> 16);
+	v[1] = clamp8((k - 22554 * cb - 46802 * cr) >> 16);
+	v[2] = clamp8((k + 116130 * cb) >> 16);
+}
+
 /* A row of MCUs is ready: `my` says which. */
 static void jrows(struct jpeg *j, int my)
 {
 	const u8 *l[4];
-	int i, x, y, k;
+	int i, x, y;
 
 	for (i = 0; i < j->nc; i++) {
 		struct comp *c = &j->c[i];
@@ -876,25 +994,27 @@ static void jrows(struct jpeg *j, int my)
 
 			for (i = 0; i < j->nc; i++)
 				v[i] = l[i][x * j->c[i].h / j->hmax];
+			if (j->o->map) {	/* as they are, then */
+				if (j->adobe && j->nc > 2)
+					unyuv(v);
+				for (i = 0; i < 4; i++)
+					q[i] = (u8)v[i];
+				continue;
+			}
 			q[3] = 255;
 			if (j->nc == 1) {
 				q[0] = q[1] = q[2] = (u8)v[0];
 				continue;
 			}
-			if (j->adobe != 0) {
-				int cb = v[1] - 128, cr = v[2] - 128;
-
-				k = v[0] * 65536 + 32768;
-				v[0] = clamp8((k + 91881 * cr) >> 16);
-				v[1] = clamp8((k - 22554 * cb - 46802 * cr) >>
-					      16);
-				v[2] = clamp8((k + 116130 * cb) >> 16);
-			}
+			if (j->adobe != 0)
+				unyuv(v);
 			for (i = 0; i < 3; i++)
 				q[i] = (u8)(j->nc == 4 ? v[i] * v[3] / 255 :
 						      v[i]);
 		}
-		row(j->o, j->rgba);
+		if (j->o->map)
+			j->o->map(j->o->ctx, j->rgba, j->w, j->nc);
+		pic_row(j->o, j->rgba);
 	}
 }
 
@@ -931,6 +1051,8 @@ static int jscan(struct jpeg *j, struct comp **s, int ns)
 
 	jreset(j);
 	for (y = 0; y < mh; y++) {
+		if (work_beat())
+			return 0;
 		if (!j->whole)
 			for (i = 0; i < j->nc; i++)
 				memset(j->c[i].coef, 0, j->c[i].ncoef * 2);
@@ -1169,7 +1291,7 @@ static void jmain(struct jpeg *j)
 			jrows(j, i);
 }
 
-static int jpeg_decode(const u8 *src, u32 n, struct out *o)
+static int jpeg_decode(const u8 *src, u32 n, struct pic_out *o)
 {
 	struct jpeg *j = kcalloc(1, sizeof(*j));
 	int i;
@@ -1199,7 +1321,41 @@ static int jpeg_decode(const u8 *src, u32 n, struct out *o)
 /* ------------------------------------------------------------------ *
  * Any of them
  * ------------------------------------------------------------------ */
-int pic_size(const u8 *s, u32 n, int *w, int *h)
+static int stored_size(const u8 *s, u32 n, int *w, int *h);
+
+/* Photographs say which way up the camera was. */
+static int jpeg_turn(const u8 *s, u32 n)
+{
+	const u8 *p = s + 2, *d;
+	u32 k;
+	int m;
+
+	while ((m = jmark(&p, s + n, &d, &k)) >= 0 && m != 0xd9 && m != 0xda)
+		if (m == 0xe1 && k > 14 && !memcmp(d, "Exif\0", 6))
+			return tiff_turn(d + 6, k - 6);
+	return 1;
+}
+
+int pic_comps(const u8 *s, u32 n, int *w, int *h)
+{
+	const u8 *p = s + 2, *d;
+	u32 k;
+	int m;
+
+	if (!is_jpeg(s, n) || !stored_size(s, n, w, h))
+		return 0;
+	while ((m = jmark(&p, s + n, &d, &k)) >= 0 && m != 0xd9 && m != 0xda)
+		if (is_sof(m) && k >= 6)
+			return d[5];
+	return 0;
+}
+
+static int turn_of(const u8 *s, u32 n)
+{
+	return is_jpeg(s, n) ? jpeg_turn(s, n) : tiff_turn(s, n);
+}
+
+static int stored_size(const u8 *s, u32 n, int *w, int *h)
 {
 	u32 a = 0, b = 0;
 
@@ -1221,35 +1377,127 @@ int pic_size(const u8 *s, u32 n, int *w, int *h)
 				a = be16(d + 3);
 				break;
 			}
+	} else if (!webp_size(s, n, &a, &b) && !more_size(s, n, &a, &b)) {
+		a = b = 0;
 	}
 	*w = (int)a;
 	*h = (int)b;
 	return sane(a, b);
 }
 
-int pic_decode(const u8 *src, u32 n, u32 *dst, int tw, int th, int *alpha)
+int pic_size(const u8 *s, u32 n, int *w, int *h)
 {
-	struct out o;
+	int t;
+
+	if (is_svg(s, n))
+		return svg_size(s, n, w, h);
+	if (!stored_size(s, n, w, h))
+		return 0;
+	if (turn_of(s, n) > 4) {
+		t = *w;
+		*w = *h;
+		*h = t;
+	}
+	return 1;
+}
+
+const char *pic_kind(const u8 *s, u32 n)
+{
+	u32 a, b;
+
+	return is_png(s, n) ? "PNG" : is_gif(s, n) ? "GIF" :
+	       is_jpeg(s, n) ? "JPEG" : webp_size(s, n, &a, &b) ? "WebP" :
+	       is_svg(s, n) ? "SVG" : more_kind(s, n);
+}
+
+int pic_begin(struct pic_out *o, u32 *dst, int tw, int th)
+{
+	o->tw = tw;
+	o->th = th;
+	o->dst = dst;
+	o->line = kmalloc((u32)tw * 16);
+	o->acc = kcalloc(1, (u32)tw * 16);
+	memset(dst, 0, (u32)tw * (u32)th * 4);
+	return o->line && o->acc;
+}
+
+void pic_end(struct pic_out *o)
+{
+	kfree(o->line);
+	kfree(o->acc);
+}
+
+int pic_jpeg(const u8 *src, u32 n, u32 *dst, int tw, int th,
+	     void (*map)(void *, u8 *, int, int), void *ctx)
+{
+	struct pic_out o;
+	int ok;
+
+	memset(&o, 0, sizeof(o));
+	o.map = map;
+	o.ctx = ctx;
+	if (!is_jpeg(src, n) || !stored_size(src, n, &o.sw, &o.sh) || tw < 1 ||
+	    th < 1 || tw > o.sw || th > o.sh)
+		return 0;
+	ok = pic_begin(&o, dst, tw, th) && jpeg_decode(src, n, &o);
+	pic_end(&o);
+	return ok;
+}
+
+static int stored_decode(const u8 *src, u32 n, u32 *dst, int tw, int th,
+			 int *alpha)
+{
+	struct pic_out o;
 	int ok = 0;
 
 	memset(&o, 0, sizeof(o));
 	*alpha = 0;
-	if (!pic_size(src, n, &o.sw, &o.sh) || tw < 1 || th < 1 ||
+	if (!stored_size(src, n, &o.sw, &o.sh) || tw < 1 || th < 1 ||
 	    tw > o.sw || th > o.sh)
 		return 0;
-	o.tw = tw;
-	o.th = th;
-	o.dst = dst;
-	o.line = kmalloc((u32)tw * 16);
-	o.acc = kcalloc(1, (u32)tw * 16);
-	memset(dst, 0, (u32)tw * (u32)th * 4);
-	if (o.line && o.acc)
+	if (pic_begin(&o, dst, tw, th))
 		ok = is_png(src, n) ? png_decode(src, n, &o) :
 		     is_gif(src, n) ? gif_decode(src, n, &o) :
-				      jpeg_decode(src, n, &o);
+		     is_jpeg(src, n) ? jpeg_decode(src, n, &o) :
+		     webp_decode(src, n, &o) || more_decode(src, n, &o);
 	/* What never arrived is see-through. */
 	*alpha = o.alpha || o.y < o.sh;
-	kfree(o.line);
-	kfree(o.acc);
+	pic_end(&o);
+	return ok;
+}
+
+int pic_decode(const u8 *src, u32 n, u32 *dst, int tw, int th, int *alpha)
+{
+	int t, x, y, ok;
+	u32 *px, size;
+
+	if (is_svg(src, n)) {
+		*alpha = 1;
+		return tw > 0 && th > 0 && tw <= SIDE_MAX && th <= SIDE_MAX &&
+		       svg_draw(src, n, dst, tw, th);
+	}
+	t = turn_of(src, n);
+	if (t == 1)
+		return stored_decode(src, n, dst, tw, th, alpha);
+	*alpha = 0;
+	if (tw < 1 || th < 1 || tw > SIDE_MAX || th > SIDE_MAX)
+		return 0;
+	size = (u32)tw * (u32)th * 4;
+	px = big_alloc(size);
+	if (!px)
+		return 0;
+	ok = t > 4 ? stored_decode(src, n, px, th, tw, alpha) :
+	     stored_decode(src, n, px, tw, th, alpha);
+	for (y = 0; ok && y < th; y++)
+		for (x = 0; x < tw; x++) {
+			int a = t == 2 || t == 3 || t == 6 || t == 7 ?
+				tw - 1 - x : x;
+			int b = t == 3 || t == 4 || t == 7 || t == 8 ?
+				th - 1 - y : y;
+
+			dst[y * tw + x] = t > 4 ? px[a * th + b] :
+						  px[b * tw + a];
+		}
+	big_free(px, size);
 	return ok;
 }

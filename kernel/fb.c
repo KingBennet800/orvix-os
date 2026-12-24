@@ -16,6 +16,7 @@
  * that touch in the layout touch on the glass, at any scale.
  */
 #include "include/orvix.h"
+#include "picture.h"
 
 static u32 *back;
 static u8  *lfb;
@@ -84,6 +85,30 @@ static inline int PT(int t) { int p = t * sc2 / 2; return p < 1 ? 1 : p; }
 #define AUTO_150 1440
 #endif
 
+/* The letters for a scale, unpacked the first time. */
+static int letters(int s)
+{
+	const struct font_pack *k = &font_packs[s];
+	u32 len = 0;
+	u8 *p;
+	int i;
+
+	if (fonts[s][0].bits)
+		return 1;
+	p = big_alloc(k->size);
+	if (!p)
+		return 0;
+	if (gunzip(k->z, k->n, p, k->size, &len) != 1 || len != k->size) {
+		big_free(p, k->size);
+		return 0;
+	}
+	for (i = 0; i < FONT_COUNT; i++) {
+		fonts[s][i].bits = p;
+		p += fonts[s][i].nbits;
+	}
+	return 1;
+}
+
 int fb_set_scale(int percent)
 {
 	int want = percent / 50;
@@ -99,6 +124,8 @@ int fb_set_scale(int percent)
 			    height * 2 / want < MIN_LAYOUT_H))
 		want--;
 	if (want < 2)
+		want = 2;
+	if (!letters(want - 2))
 		want = 2;
 	if (want == sc2)
 		return 0;

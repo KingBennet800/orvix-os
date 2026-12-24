@@ -867,6 +867,7 @@ static void lx_snake(void) { app_snake(); }
 static void lx_tones(void) { app_tones(); }
 static void lx_doom(void)  { app_doom(); }
 static void lx_web(void)   { app_browser(NULL); }
+static void lx_prev(void)  { app_preview(NULL); }
 
 /* `match` is the title of the panel the launcher owns. The label and the
  * panel title are not always the same word, and matching on the label
@@ -883,6 +884,7 @@ static struct launcher rail[RAIL_MAX] = {
 	{ "Tasks",      "Tasks",               APP_NONE,    lx_tasks, 19, 0, 0 },
 	{ "Calendar",   "Calendar",            APP_CALENDAR, lx_cal,  10, 0, 0 },
 	{ "Clock",      "Clock",               APP_CLOCK,   lx_clock,  6, 0, 0 },
+	{ "Preview",    "Preview",             APP_NONE,    lx_prev,  20, 0, 0 },
 	/* what you play with */
 	{ "Paint",      NULL,                  APP_PAINT,   lx_paint,  7, 1, 0 },
 	{ "Tones",      "Tones",               APP_TONES,   lx_tones, 12, 1, 0 },
@@ -1261,6 +1263,14 @@ static void rail_mark(int i, int cx, int cy, u32 ink)
 		fb_fill(cx + 1, cy - 5, 8, 2, ink);
 		fb_round_frame_aa(cx - 8, cy + 2, 6, 6, 1, ink, 255, 2);
 		fb_fill(cx + 1, cy + 4, 8, 2, ink);
+		break;
+	case 20:				/* Preview: hills in a frame */
+		fb_round_frame_aa(cx - 9, cy - 8, 19, 17, 3, ink, 255, 2);
+		fb_line(cx - 6, cy + 5, cx - 2, cy, 2, ink, 255);
+		fb_line(cx - 2, cy, cx + 1, cy + 3, 2, ink, 255);
+		fb_line(cx + 1, cy + 3, cx + 3, cy + 1, 2, ink, 255);
+		fb_line(cx + 3, cy + 1, cx + 6, cy + 4, 2, ink, 255);
+		fb_circle(cx + 4, cy - 3, 2, ink, 255);
 		break;
 	default:				/* Settings: sliders */
 		fb_line(cx - 8, cy - 5, cx + 8, cy - 5, 2, ink, 255);

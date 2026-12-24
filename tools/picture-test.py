@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Pictures and compressed pages, decoded outside the machine.
 
-Compiles kernel/picture.c and kernel/inflate.c for this computer with the
-address and undefined behaviour sanitizers. Then it compares what they make
-of every kind of PNG, JPEG and GIF with what Pillow makes of them, and
-feeds them damaged ones.
+Compiles kernel/picture.c, kernel/inflate.c and the other decoders for this
+computer with the address and undefined behaviour sanitizers. Then it
+compares what they make of every kind of PNG, JPEG, GIF, WebP, TIFF, BMP and
+the rest with what Pillow makes of them, and feeds them damaged ones.
 
 Needs gcc-multilib and python3-pil.
 """
@@ -18,7 +18,8 @@ import tempfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
+from PIL import (Image, ImageChops, ImageDraw, ImageFilter, ImageOps,
+                 ImageStat)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GREEN, RED, OFF = "\033[32m", "\033[31m", "\033[0m"
@@ -105,6 +106,21 @@ int main(int argc, char **argv)
 		}
 		return 0;
 	}
+	if (argv[1][0] == 'm') {	/* every frame of a GIF, twice round */
+		struct gif_film f;
+		u32 *px;
+		if (!gif_open(&f, in, n)) return 1;
+		write(1, &f.frames, 4);
+		px = malloc(f.w * f.h * 4);
+		for (r = 0; r < f.frames * 2; r++) {
+			k = gif_step(&f, px);
+			write(1, &k, 4);
+			write(1, px, f.w * f.h * 4);
+		}
+		gif_close(&f);
+		free(px);
+		return out_now != 0;
+	}
 	seed = atoi(argv[2]);
 	for (r = 0; r < atoi(argv[3]); r++) {
 		u32 m = n, i, c = rnd() % 8 + 1;
@@ -139,6 +155,14 @@ int main(int argc, char **argv)
 			if (pic_size(x, m, &w, &h) && w * h < 1500000)
 				if (once(x, m, rnd() % 90, rnd() % 90, 0) == 9)
 					return 9;
+			struct gif_film f;
+			if (pic_size(x, m, &w, &h) && w * h < 100000 &&
+			    gif_open(&f, x, m)) {
+				u32 *px = malloc(w * h * 4);
+				for (i = 0; i < 12; i++) gif_step(&f, px);
+				gif_close(&f);
+				free(px);
+			}
 		}
 		free(x);
 		if (out_now) { printf("%u bytes never given back\n", out_now); return 6; }
@@ -352,6 +376,183 @@ def pictures(run):
         s.quantize(64).convert("RGB"))
 
 
+def qoi(im):
+    """Pillow only reads these."""
+    w, h = im.size
+    out = b"qoif" + struct.pack(">IIBB", w, h, 4, 0)
+    seen, last, run = [(0, 0, 0, 0)] * 64, (0, 0, 0, 255), 0
+    raw = im.convert("RGBA").tobytes()
+    for p in zip(*(raw[i::4] for i in range(4))):
+        if p == last:
+            run += 1
+            if run == 62:
+                out += bytes([0xc0 | 61])
+                run = 0
+            continue
+        if run:
+            out += bytes([0xc0 | run - 1])
+            run = 0
+        k = (p[0] * 3 + p[1] * 5 + p[2] * 7 + p[3] * 11) % 64
+        r, g, b = ((p[i] - last[i] + 128) % 256 - 128 for i in range(3))
+        if seen[k] == p:
+            out += bytes([k])
+        elif p[3] != last[3]:
+            out += b"\xff" + bytes(p)
+        elif max(map(abs, (r, g, b))) < 2:
+            out += bytes([0x40 | r + 2 << 4 | g + 2 << 2 | b + 2])
+        elif -32 <= g < 32 and -8 <= r - g < 8 and -8 <= b - g < 8:
+            out += bytes([0x80 | g + 32, r - g + 8 << 4 | b - g + 8])
+        else:
+            out += b"\xfe" + bytes(p[:3])
+        seen[k], last = p, p
+    if run:
+        out += bytes([0xc0 | run - 1])
+    return out + bytes(7) + b"\1"
+
+
+def bmp(w, h, bits, rows, how=0, pal=b"", masks=b"", up=False):
+    data = b"".join(rows)
+    off = 14 + 40 + len(masks) + len(pal)
+    return b"BM" + struct.pack("<IHHI", off + len(data), 0, 0, off) + \
+        struct.pack("<IiiHHIIiiII", 40, w, -h if up else h, 1, bits, how,
+                    len(data), 0, 0, len(pal) // 4, 0) + masks + pal + data
+
+
+def the_rest(run):
+    s = scene(203, 131)
+    clear = Image.merge("RGBA", (*s.split(), Image.radial_gradient("L")
+                                 .resize(s.size)))
+    soft = s.filter(ImageFilter.GaussianBlur(3))
+    noise = Image.frombytes("RGB", (61, 47),
+                            random.Random(5).randbytes(61 * 47 * 3))
+    for name, im, kw in (
+            ("ordinary", soft, {"quality": 80}), ("best", s, {"quality": 100}),
+            ("poor", s, {"quality": 5}), ("noise", noise, {"quality": 60}),
+            ("tiny", s.resize((1, 1)), {"quality": 90}),
+            ("odd size", s.resize((17, 33)), {"quality": 90}),
+            ("quickest", s, {"quality": 50, "method": 0}),
+            ("slowest", s, {"quality": 50, "method": 6}),
+            ("large", scene(900, 700), {"quality": 75}),
+            ("see-through", clear, {"quality": 80}),
+            ("see-through, roughly", clear, {"quality": 80,
+                                             "alpha_quality": 20})):
+        same(run, "WebP, " + name, encode(im, "WEBP", **kw), 0.6, 3)
+    flat8 = s.quantize(200).convert("RGB")
+    for name, im, kw in (
+            ("colour", s, {}), ("smooth", soft, {"method": 6}),
+            ("few colours", flat8, {}), ("two colours", s.convert("1")
+                                         .convert("RGB"), {}),
+            ("four colours", s.quantize(4).convert("RGB"), {}),
+            ("fourteen colours", s.quantize(14).convert("RGB"), {}),
+            ("noise", noise, {}), ("see-through", clear, {"exact": True}),
+            ("one colour", Image.new("RGB", (50, 40), (9, 80, 200)), {}),
+            ("large", scene(900, 700), {"method": 4}),
+            ("quickest", s, {"method": 0, "quality": 0}),
+            ("1 by 1", s.resize((1, 1)), {})):
+        same(run, "WebP without loss, " + name,
+             encode(im, "WEBP", lossless=True, **kw), 0.6, 1)
+    same(run, "WebP, the first of three", encode(
+        s, "WEBP", save_all=True, lossless=True, append_images=[
+            s.rotate(90), s.rotate(180)]), 0, 0, s)
+
+    page = Image.new("1", (400, 300), 1)
+    d = ImageDraw.Draw(page)
+    for y in range(8, 290, 14):
+        d.text((9, y), "Line %d of a page, sent by fax: %d" % (y, y * 7919),
+               fill=0)
+    d.ellipse((250, 40, 390, 280), outline=0, width=3)
+    for name, im, kw in (
+            ("plain", s, {}), ("LZW", s, {"compression": "tiff_lzw"}),
+            ("deflate", s, {"compression": "tiff_adobe_deflate"}),
+            ("PackBits", s, {"compression": "packbits"}),
+            ("grey", s.convert("L"), {"compression": "tiff_lzw"}),
+            ("palette", s.quantize(90), {"compression": "tiff_lzw"}),
+            ("see-through", clear, {"compression": "tiff_lzw"}),
+            ("two colours", page, {}),
+            ("fax, group 3", page, {"compression": "group3"}),
+            ("fax, group 4", page, {"compression": "group4"}),
+            ("predicted", s, {"compression": "tiff_lzw",
+                              "tiffinfo": {317: 2}}),
+            ("in strips", s, {"compression": "tiff_lzw",
+                              "tiffinfo": {278: 7}})):
+        same(run, "TIFF, " + name, encode(im, "TIFF", **kw), 0.6, 1)
+    same(run, "TIFF, for print", encode(soft.convert("CMYK"), "TIFF"), 1, 3)
+    d16 = Image.frombytes("I;16", (64, 4), bytes(range(256)) * 2)
+    same(run, "TIFF, 16 bits", encode(d16, "TIFF"), 0, 0,
+         Image.frombytes("L", (64, 4), bytes(range(256))[1::2] * 2)
+         .convert("RGB"))
+
+    for name, im in (("colour", s), ("palette", s.quantize(99)),
+                     ("two colours", page), ("grey", s.convert("L")),
+                     ("see-through", clear)):
+        same(run, "BMP, " + name, encode(im, "BMP"), 0.6, 1,
+             s if name == "see-through" else None)
+    rows = [b"".join(struct.pack("<H", (y * 7 + x) * 1021 & 0x7fff)
+                     for x in range(30)) for y in range(20)]
+    same(run, "BMP, 16 bits", bmp(30, 20, 16, rows), 1, 8)
+    same(run, "BMP, 16 bits with masks, from the top", bmp(
+        30, 20, 16, rows, 3, b"", struct.pack("<3I", 0xf800, 0x7e0, 0x1f),
+        True), 1, 8)
+    pal = random.Random(1).randbytes(64)
+    d = bmp(12, 4, 8, [b"\x0c\x03\0\0", b"\0\x05\1\2\3\4\5\0\x07\x09\0\0",
+                       b"\x04\x01\x08\x05\0\0", b"\x0c\x02\0\1"], 1, pal)
+    ref = Image.new("RGB", (12, 4))
+    for y, r in enumerate(([2] * 12, [1] * 4 + [5] * 8, [1, 2, 3, 4, 5] +
+                           [9] * 7, [3] * 12)):
+        for x, v in enumerate(r):
+            b, g, a = pal[v * 4:v * 4 + 3]
+            ref.putpixel((x, y), (a, g, b))
+    same(run, "BMP, run lengths", d, 0, 0, ref)
+    for name, im, kw in (("colour", s, {}), ("grey", s.convert("L"), {}),
+                         ("palette", s.quantize(77), {}),
+                         ("see-through", clear, {}),
+                         ("packed", s.quantize(9),
+                          {"compression": "tga_rle"}),
+                         ("packed colour", s, {"compression": "tga_rle"}),
+                         ("from the top", s, {"orientation": 1})):
+        same(run, "TGA, " + name, encode(im, "TGA", **kw), 0.6, 1)
+    for name, im in (("two colours", page), ("grey", s.convert("L")),
+                     ("colour", s)):
+        same(run, "PNM, " + name, encode(im, "PPM"), 0, 0)
+    same(run, "PNM, written out", b"P3 # like so\n3 2\n15\n" +
+         b"0 0 15  15 0 0  0 15 0\n15 15 15  7 7 7  0 0 0\n", 0, 0)
+    same(run, "QOI", qoi(s), 0, 0, s)
+    same(run, "QOI, see-through", qoi(clear), 0.6, 1, flat(clear))
+    icon = clear.resize((64, 64))
+    same(run, "icon with PNGs", encode(icon, "ICO", sizes=[
+        (16, 16), (64, 64), (32, 32)]), 0.6, 1)
+    same(run, "icon with BMPs", encode(icon, "ICO", sizes=[
+        (16, 16), (48, 48)], bitmap_format="bmp"), 0.6, 1)
+    # A photograph on its side is turned back.
+    for turn in range(1, 9):
+        ex = Image.Exif()
+        ex[274] = turn
+        d = encode(s, "JPEG", quality=95, subsampling=0, exif=ex)
+        ref = ImageOps.exif_transpose(Image.open(io.BytesIO(d)))
+        same(run, f"JPEG taken way up {turn}", d, 1, 6, ref.convert("RGB"))
+    frames = [Image.new("RGBA", (60, 40), (0, 0, 0, 0)) for _ in range(5)]
+    for i, f in enumerate(frames):
+        ImageDraw.Draw(f).ellipse((i * 9, 4, i * 9 + 20, 30),
+                                  fill=(250, 40 * i, 30, 255))
+    for way in (0, 1, 2, 3):
+        d = encode(frames[0], "GIF", save_all=True, append_images=frames[1:],
+                   duration=[40, 50, 60, 70, 80], disposal=way)
+        rc, out, err = run(d, "m")
+        ref = Image.open(io.BytesIO(d))
+        note, one = err.decode("latin-1"), 4 + 60 * 40 * 4
+        ok = rc == 0 and len(out) == 4 + ref.n_frames * 2 * one
+        for i in range(ref.n_frames * 2 if ok else 0):
+            ref.seek(i % ref.n_frames)
+            at = 4 + i * one
+            ms = struct.unpack_from("<i", out, at)[0]
+            m, x = differ(flat(Image.frombytes(
+                "RGBA", (60, 40), out[at + 4:at + one], "raw", "BGRA")),
+                flat(ref))
+            if x or ms != ref.info["duration"]:
+                ok, note = False, f"frame {i}: off by {x}, {ms} ms"
+        check(ok, f"GIF that moves, cleared in way {way}", note)
+
+
 def shrinking(run):
     s = scene(1200, 800)
     for kind, kw in (("PNG", {}), ("JPEG", {"quality": 95, "subsampling": 0}),
@@ -453,6 +654,24 @@ def fuzz(run):
             ("f", encode(s, "JPEG", quality=80, progressive=True), 3000),
             ("f", encode(s.convert("CMYK"), "JPEG",
                          restart_marker_blocks=2), 3000),
+            ("f", encode(s, "WEBP", quality=70), 3000),
+            ("f", encode(s, "WEBP", lossless=True), 3000),
+            ("f", encode(s.quantize(9).convert("RGBA"), "WEBP",
+                         lossless=True), 3000),
+            ("f", encode(Image.merge("RGBA", (*s.split(), s.convert("L"))),
+                         "WEBP", quality=50), 3000),
+            ("f", encode(s, "TIFF", compression="tiff_lzw"), 4000),
+            ("f", encode(s.convert("1"), "TIFF", compression="group4"),
+             4000),
+            ("f", encode(s.convert("1"), "TIFF", compression="group3"),
+             4000),
+            ("f", encode(s.quantize(9), "BMP"), 4000),
+            ("f", encode(s.quantize(9), "TGA", compression="tga_rle"), 4000),
+            ("f", qoi(s), 4000),
+            ("f", encode(s, "ICO", sizes=[(48, 48)], bitmap_format="bmp"),
+             4000),
+            ("f", encode(s.quantize(16), "GIF", save_all=True, append_images=[
+                s.rotate(40 * i).quantize(16) for i in (1, 2)]), 3000),
             ("g", zlib.compress(bytes(run.src[:60000]), 9), 4000)]
     if len(sys.argv) > 1:
         jobs = [(a, b, c * int(sys.argv[1])) for a, b, c in jobs]
@@ -461,7 +680,9 @@ def fuzz(run):
         done = list(pool.map(lambda j: run(j[0][1], j[0][0], j[1], j[0][2]),
                              zip(jobs, seeds)))
     names = ("PNG", "interlaced PNG", "GIF", "JPEG", "progressive JPEG",
-             "print JPEG", "zlib")
+             "print JPEG", "WebP", "lossless WebP", "few-coloured WebP",
+             "see-through WebP", "LZW TIFF", "fax", "older fax", "BMP", "TGA",
+             "QOI", "icon", "moving GIF", "zlib")
     for (_, _, n), seed, name, (rc, o, e) in zip(jobs, seeds, names, done):
         check(rc == 0 and o.endswith(b"ok\n"),
               f"{n} damaged ones, {name}, seed {seed}",
@@ -480,7 +701,9 @@ class Built:
             ["gcc", "-m32", "-std=gnu11", "-O2", "-g", "-fno-builtin", "-w",
              "-fsanitize=address,undefined", "-fno-strict-aliasing",
              "-fno-sanitize-recover=undefined", "-I", k, tmp + "/h.c",
-             k + "picture.c", k + "inflate.c", "-o", self.exe],
+             *(k + n + ".c" for n in ("picture", "picmore", "webp", "unpack",
+                                      "inflate", "svg", "vec", "glyph",
+                                      "glyphs")), "-o", self.exe],
             capture_output=True, text=True)
         if r.returncode:
             sys.exit(r.stderr[-3000:])
@@ -496,6 +719,7 @@ def main():
         run = Built(tmp)
         compressed(run)
         pictures(run)
+        the_rest(run)
         shrinking(run)
         fuzz(run)
     print("DONE" if not fails else f"{RED}{fails} FAILED{OFF}")

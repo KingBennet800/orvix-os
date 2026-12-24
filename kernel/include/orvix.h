@@ -439,13 +439,21 @@ struct font {
 	u16 line;			/* line height    */
 	u16 ascent;
 	u16 size;
+	u32 nbits;
+};
+
+/* The larger scales are kept squeezed until one of them is wanted. */
+struct font_pack {
+	const u8 *z;
+	u32 n, size;
 };
 
 enum { FONT_UI, FONT_UI_BOLD, FONT_TITLE, FONT_MONO,
        FONT_DISPLAY,			/* digits and : . - only */
        FONT_COUNT };
 enum { FONT_SCALES = 3 };		/* 100%, 150%, 200% */
-extern const struct font fonts[FONT_SCALES][FONT_COUNT];
+extern struct font fonts[FONT_SCALES][FONT_COUNT];
+extern const struct font_pack font_packs[FONT_SCALES];
 
 /* 1-bit 8x16 cells in VGA ROM font layout, for when the firmware
  * provides no ROM font of its own (which is always, under UEFI). */

@@ -15,6 +15,7 @@ Fonts embedded (both SIL Open Font License 1.1):
 """
 import os
 import sys
+import zlib
 
 from PIL import ImageFont
 
@@ -106,26 +107,43 @@ def emit(fonts, out):
       " */\n"
       '#include "include/orvix.h"\n\n')
 
-    for f in fonts:
-        w(f"/* ---- {f['name']}: {f['size']}px, "
-          f"{len(f['blob'])} bytes of coverage ---- */\n")
-        w(f"static const u8 {f['name']}_bits[] = {{\n")
-        b = f["blob"]
+    def table(name, b):
+        w(f"static const u8 {name}[] = {{\n")
         for i in range(0, len(b), 16):
             w("\t" + ",".join("0x%02x" % v for v in b[i:i + 16]) + ",\n")
         w("};\n\n")
+
+    # Only one scale is in use at a time, and the big ones are most of all
+    # this, so those are packed: fb_set_scale() unpacks the one it needs.
+    for f in fonts:
+        w(f"/* ---- {f['name']}: {f['size']}px, "
+          f"{len(f['blob'])} bytes of coverage ---- */\n")
+        if f in fonts[:len(FACES)]:
+            table(f["name"] + "_bits", f["blob"])
 
         w(f"static const struct glyph {f['name']}_glyphs[] = {{\n")
         for (off, gw, gh, left, top, adv) in f["meta"]:
             w(f"\t{{ {off}, {gw}, {gh}, {left}, {top}, {adv} }},\n")
         w("};\n\n")
 
-    w("const struct font fonts[FONT_SCALES][FONT_COUNT] = {\n")
+    packs = []
+    for i in range(len(FACES), len(fonts), len(FACES)):
+        some = fonts[i:i + len(FACES)]
+        name = "packed" + SCALES[i // len(FACES)][0]
+        whole = b"".join(bytes(f["blob"]) for f in some)
+        table(name, zlib.compress(whole, 9))
+        packs.append(f"\t{{ {name}, sizeof({name}), {len(whole)} }},\n")
+    w("/* The faces of a scale one after another, in order. */\n"
+      "const struct font_pack font_packs[FONT_SCALES] = {\n"
+      "\t{ 0, 0, 0 },\n" + "".join(packs) + "};\n\n")
+
+    w("struct font fonts[FONT_SCALES][FONT_COUNT] = {\n")
     for i in range(0, len(fonts), len(FACES)):
         w("\t{\n")
         for f in fonts[i:i + len(FACES)]:
-            w(f"\t\t{{ {f['name']}_bits, {f['name']}_glyphs, "
-              f"{f['line']}, {f['ascent']}, {round(f['size'])} }},\n")
+            bits = "0" if i else f["name"] + "_bits"
+            w(f"\t\t{{ {bits}, {f['name']}_glyphs, {f['line']}, "
+              f"{f['ascent']}, {round(f['size'])}, {len(f['blob'])} }},\n")
         w("\t},\n")
     w("};\n")
 
@@ -144,4 +162,5 @@ def main():
     print(f"  {'total':12s}              {total:13d} bytes")
 
 
-main()
+if __name__ == "__main__":
+    main()

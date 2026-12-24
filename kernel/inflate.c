@@ -14,6 +14,9 @@ struct huff {
 	u16 sym[288];
 };
 
+int (*work_pulse)(void);
+int work_whole;
+
 struct inf {
 	const struct inflate_io *io;
 	const u8 *p, *end;
@@ -128,7 +131,7 @@ static int put(struct inf *s, u8 c)
 		return 1;
 	s->at = 0;
 	s->wrapped = 1;
-	if (s->io->out(s->io->ctx, s->win, WIN))
+	if (!work_beat() && s->io->out(s->io->ctx, s->win, WIN))
 		return 1;
 	s->stop = 1;
 	return 0;
