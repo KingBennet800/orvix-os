@@ -1,6 +1,6 @@
 orvix-update 1
-version 1.6.0
-file orvix-1.6.0.bin
-size 741888
-sha256 9c8b2703fc7416f8425c6ad4e68290fa3d09e8017629918ae5b4cacdc56099b0
+version 1.7.0
+file orvix-1.7.0.bin
+size 866304
+sha256 d79ef254eb2127eb2b1cf6f0b94bbc4057b997bb87d1a8b12a7c2b8760113163
 notes Search, Tasks, alarms and screenshots, a better Notepad, and Paint in colour
