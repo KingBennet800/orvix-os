@@ -1,6 +1,6 @@
 orvix-update 1
-version 1.8.0
-file orvix-1.8.0.bin
-size 876544
-sha256 0fd3705f918ce6dd7559ab3eda3f2ce6e0d17dd1a22e806a9a1e648d38599ee3
-notes Liquid glass, in Settings, Beta: a clear dock and buttons. And Preview, and new icons
+version 1.9.0
+file orvix-1.9.0.bin
+size 602112
+sha256 a8cf6de4b9f18dbefe245ae352cbed866028a36b859bc53111f6ecfebd227055
+notes Folders, drag and drop, Trash, sound, and a welcome where you pick your look
