@@ -215,7 +215,7 @@ void app_welcome(void)
 		win_focus(w);
 		return;
 	}
-	w = win_open("Welcome to Orvix", 0, 0, WW, WH);
+	w = win_open("Welcome to Orvix", -1, -1, WW, WH);
 	if (!w)
 		return;
 	s = kcalloc(1, sizeof(*s));

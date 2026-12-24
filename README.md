@@ -148,9 +148,9 @@ same window, and it can make a folder on the way.
 ### Sound
 
 Orvix plays through Intel HD Audio, AC'97 or a Sound Blaster 16, whichever it
-finds, and falls back to beeps from the PC speaker. Up to eight things sound
-at once. *Volume* and *System sounds* are in Settings, System. Player opens
-WAV files of 8 or 16 bits. There is no MP3.
+finds, and falls back to beeps from the PC speaker. Up to 24 notes sound at
+once. *Volume* and *System sounds* are in Settings, System. Player opens
+WAV files of 8 to 32 bits. There is no MP3.
 
 ### Preview
 
@@ -521,8 +521,8 @@ boot log and `df` both say so.
 | Tasks | `tasks.txt`, one `[ ] something` line each, `[x]` when done |
 | Alarm | `clock.state` |
 
-`cat` reads all of them but the pictures and sounds you keep there yourself, and the formats are
-the obvious ones, so the calendar file is readable without the calendar.
+Apart from pictures and sounds, all of them are plain text you can `cat`,
+and the formats are the obvious ones, so the calendar file is readable without the calendar.
 
 ### Building without losing anything
 

@@ -455,7 +455,7 @@ struct window *win_open(const char *title, int x, int y, int w, int h)
 	p->min_w = WIN_MIN_W;
 	p->min_h = WIN_MIN_H;
 
-	if (cfg(S_OPEN_SIDE) == 1) {			/* centre */
+	if (cfg(S_OPEN_SIDE) == 1 || x < 0) {		/* centre */
 		p->x = ax + (aw - p->w) / 2;
 		p->y = ay + (ah - p->h) / 2;
 	} else {					/* cascade */
