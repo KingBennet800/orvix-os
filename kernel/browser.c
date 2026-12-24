@@ -1547,6 +1547,9 @@ void app_browser(const char *url)
 	struct window *w;
 	int i;
 
+	if (kept_app("Browser"))
+		return;
+
 	if (BW) {
 		win_focus(BW);
 		if (url)

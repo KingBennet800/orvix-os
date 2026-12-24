@@ -227,6 +227,7 @@ static int sheet_hot = -1;
 
 enum { DRAG_NONE, DRAG_MOVE, DRAG_SIZE };
 static int drag_mode;
+static struct window *held;		/* pressed inside, and not let go yet */
 static struct window *bare_win;	/* being dragged, without its shadow */
 static struct window *drag_win;
 static int drag_dx, drag_dy;
@@ -989,6 +990,8 @@ void gui_apply_scale(void)
 		}
 		win_clamp(p);
 	}
+	if (limited())
+		kprintf("[orvix] layout %d %d\n", fb_width(), fb_height());
 	gui_invalidate();
 }
 
@@ -1286,11 +1289,22 @@ static void draw_rail(void)
 		{
 			u32 ink = is_focus ? C_WHITE : hot || p ? lit : rest;
 			int mx = rx + rw / 2, my = rail[i].y + RAIL_TILE / 2;
+			int kept = kept_back(rail[i].name);
+
+			if (kept && !hot)
+				ink = RGB(0x5c, 0x5c, 0x66);
 
 			if (rail[i].app >= APP_COUNT)
 				pkg_app_icon(rail[i].app, mx, my, ink);
 			else
 				rail_mark(rail[i].mark, mx, my, ink);
+			if (kept) {		/* a small padlock */
+				fb_circle(mx + 12, my + 8, 8, C_RAIL, 255);
+				fb_round_frame_aa(mx + 9, my + 2, 7, 9, 3, lit,
+						  255, 1);
+				fb_round_rect_aa(mx + 7, my + 6, 11, 8, 2, lit,
+						 255);
+			}
 		}
 
 		if (hot) {			/* name, out over the desktop */
@@ -1373,7 +1387,7 @@ static void rail_activate(int r)
 	}
 	p = rail[r].match ? win_named(rail[r].match) : NULL;
 
-	if (p && (p->minimised || p != win_front()))
+	if (p && (limited() || p->minimised || p != win_front()))
 		win_focus(p);
 	else if (p && !cfg(S_SOLO) && rail[r].open)
 		rail[r].open();
@@ -2338,8 +2352,10 @@ static void handle_press(int mx, int my)
 			return;
 		}
 
-		if (w->click)
+		if (w->click) {
+			held = w;
 			w->click(w, mx - w->x, my - w->y, 1, dbl);
+		}
 	}
 }
 
@@ -2381,9 +2397,13 @@ static void handle_release(int mx, int my)
 	}
 	drag_mode = DRAG_NONE;
 	drag_win = NULL;
-	if (w && !w->minimised && w->click && my >= w->y &&
-	    ui_hit(mx, my, w->x, w->y, w->w, w->h))
+	/* A window that follows the pointer hears that it was let go
+	 * wherever that was; the others only of a click on themselves. */
+	if (w && !w->minimised && w->click &&
+	    ((w == held && w->motion) ||
+	     (my >= w->y && ui_hit(mx, my, w->x, w->y, w->w, w->h))))
 		w->click(w, mx - w->x, my - w->y, 0, 0);
+	held = NULL;
 }
 
 static void handle_motion(int mx, int my)
@@ -2393,8 +2413,12 @@ static void handle_motion(int mx, int my)
 	if (drag_mode == DRAG_NONE || !drag_win) {
 		struct window *w = win_front();
 
-		if (w && w->hover)
+		if (w && w == held) {
+			if (w->motion)
+				w->motion(w, mx - w->x, my - w->y);
+		} else if (w && w->hover) {
 			w->hover(w, mx - w->x, my - w->y);
+		}
 		return;
 	}
 
@@ -2448,10 +2472,6 @@ static void handle_motion(int mx, int my)
 
 	win_clamp(drag_win);
 	gui_damage_win(drag_win);		/* and where it is */
-
-	if (drag_win->motion)
-		drag_win->motion(drag_win, mx - drag_win->x,
-				 my - drag_win->y);
 }
 
 /* ------------------------------------------------------------------ *
@@ -2539,7 +2559,21 @@ void gui_run(void)
 	gui_invalidate();
 	gui_pump();
 
+	if (limited()) {		/* something that moves, to begin with */
+		struct window *w;
+
+		app_clock();
+		w = win_front();
+		if (w && fb_width() > 900) {
+			w->x = fb_width() - w->w - 40;
+			w->y = HEADER_H + 40;
+		}
+	}
 	app_terminal();
+	/* The page draws from here on, and steers the pointer by these. */
+	if (limited())
+		kprintf("[orvix] layout %d %d\n[orvix] desktop ready\n",
+			fb_width(), fb_height());
 
 	for (;;) {
 		int key, ex, ey, wheel;

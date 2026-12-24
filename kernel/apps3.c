@@ -234,9 +234,12 @@ static void dk_wheel(struct window *w, int notches)
 
 void app_disks(void)
 {
-	struct window *w = win_open("Disks", 150, 90, 600, 510);
+	struct window *w;
 	struct disks *d;
 
+	if (kept_app("Disks"))
+		return;
+	w = win_open("Disks", 150, 90, 600, 510);
 	if (!w)
 		return;
 	d = kcalloc(1, sizeof(*d));
@@ -440,9 +443,12 @@ static void sc_wheel(struct window *w, int notches)
 
 void app_sectors(void)
 {
-	struct window *w = win_open("Disk Sectors", 190, 120, 700, 480);
+	struct window *w;
 	struct sectors *s;
 
+	if (kept_app("Sectors"))
+		return;
+	w = win_open("Disk Sectors", 190, 120, 700, 480);
 	if (!w)
 		return;
 	s = kcalloc(1, sizeof(*s));

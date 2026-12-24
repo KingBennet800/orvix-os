@@ -4,6 +4,7 @@
  * and tab completion over the builtin table.
  */
 #include "include/orvix.h"
+#include "gui.h"
 #include "net.h"
 #include "opk.h"
 #include "update.h"
@@ -1837,7 +1838,8 @@ void shell_execute(char *line)
 
 	for (i = 0; cmds[i].name; i++) {
 		if (strcmp(argv[0], cmds[i].name) == 0) {
-			cmds[i].fn(argc, argv);
+			if (!kept_command(cmds[i].name))
+				cmds[i].fn(argc, argv);
 			return;
 		}
 	}
@@ -1973,7 +1975,8 @@ void shell_run(void)
 
 		for (i = 0; cmds[i].name; i++) {
 			if (strcmp(argv[0], cmds[i].name) == 0) {
-				cmds[i].fn(argc, argv);
+				if (!kept_command(cmds[i].name))
+					cmds[i].fn(argc, argv);
 				found = 1;
 				break;
 			}

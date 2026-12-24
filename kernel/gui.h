@@ -109,7 +109,7 @@ struct window {
 	int  scroll_max;
 	void (*draw)(struct window *);
 	void (*click)(struct window *w, int x, int y, int down, int dbl);
-	void (*motion)(struct window *w, int x, int y);
+	void (*motion)(struct window *w, int x, int y);	/* button held */
 	void (*wheel)(struct window *w, int notches);
 	void (*hover)(struct window *w, int x, int y);	/* no button down */
 	void (*key)(struct window *w, int key);
@@ -203,5 +203,21 @@ void rail_drop(int app);
 const char *pkg_app_title(int app);
 int  doom_app_open(void);
 int  doom_app_fps(void);
+
+/* limited.c: what the website's version keeps back. An ordinary build has
+ * none of it, and the compiler drops every question. */
+#ifdef LIMITED
+int limited(void);			/* and not unlocked yet */
+int kept_back(const char *name);
+int kept_app(const char *name);		/* the same, and says so */
+int kept_command(const char *name);
+int unlock(const char *word);
+#else
+#define limited()       0
+#define kept_back(n)    0
+#define kept_app(n)     0
+#define kept_command(n) 0
+#define unlock(w)       0
+#endif
 
 #endif

@@ -76,6 +76,14 @@ static inline int PT(int t) { int p = t * sc2 / 2; return p < 1 ? 1 : p; }
 #define MIN_LAYOUT_W 1024
 #define MIN_LAYOUT_H 720
 
+/* From this many lines up, text is half as large again. A web page shows
+ * the limited version smaller than it is, so there it is sooner. */
+#ifdef LIMITED
+#define AUTO_150 1200
+#else
+#define AUTO_150 1440
+#endif
+
 int fb_set_scale(int percent)
 {
 	int want = percent / 50;
@@ -84,7 +92,7 @@ int fb_set_scale(int percent)
 	 * are on it. From 1440 lines up, 15-pixel text is too small on
 	 * most things that have that many. */
 	if (percent <= 0)
-		want = height >= 1440 ? 3 : 2;
+		want = height >= AUTO_150 ? 3 : 2;
 	if (want > 4)
 		want = 4;
 	while (want > 2 && (width * 2 / want < MIN_LAYOUT_W ||

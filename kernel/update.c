@@ -643,6 +643,8 @@ void app_updates(void)
 {
 	struct window *w = win_named("Updates");
 
+	if (kept_app("Updates"))
+		return;
 	if (!w) {
 		w = win_open("Updates", (fb_width() - UW) / 2,
 			     (fb_height() - UH) / 3, UW, UH);

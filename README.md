@@ -280,6 +280,18 @@ updates are protected by HTTPS, and are not signed separately.
 It works on machines that start Orvix from an ATA disk by way of the BIOS,
 which includes UTM. Not from a USB stick or a CD, and not yet by way of UEFI.
 
+## The web page
+
+`site/` is a page about Orvix with Orvix running in it, in
+[v86](https://github.com/copy/v86). `make site` puts everything it needs in
+`build/site`, which can be uploaded to any web server as it is.
+
+The Orvix in the page is built with `make LIMITED=1`. Some applications have a
+padlock there and ask to be installed instead: the list is at the top of
+`kernel/limited.c`. At the bottom of Settings is an Admin button, and the right
+password opens everything until the next restart. This is an invitation, not a
+lock: the password is in the source, and so is everything behind it.
+
 ## Storage
 
 Files, settings and the installed package set are kept on the disk the
@@ -739,6 +751,7 @@ make                      # build/orvix.img (64 MiB), orvix.flp (1.44 MB), orvix
 make fresh                # the same, with an empty volume
 make test                 # everything under Tests
 make utm                  # build/Orvix-for-UTM.zip, for UTM on a Mac, iPad or iPhone
+make site                 # build/site, the web page with Orvix running in it
 make update               # build/update: what a running Orvix updates itself from
 make packages             # the example packages, in build/packages
 make run                  # boot the hard-disk image, console mirrored to stdio
@@ -870,6 +883,7 @@ kernel/apps4.c     calendar, sheet, snake, tones
 kernel/doomapp.c   the Doom window; wadsrc.c finds its data, doom/ is the port
 kernel/shell.c     line editor and builtins
 kernel/pkg.c       package manager: catalogue, deps, install/remove
+kernel/limited.c   what the Orvix in the web page keeps back
 kernel/opk.c       .opk files: checking, installing and running them
 
 kernel/e1000.c     Intel Ethernet driver
@@ -904,6 +918,8 @@ tools/boot-matrix.py   boot tests
 tools/crypto-test.py, page-test.py, picture-test.py, hid-test.py, net-test.py   the rest
 tools/mkupdate.py      packs a build for a running Orvix to update to
 tools/make-utm.py      packs the disk as a machine for UTM
+tools/mksite.sh        puts the web page together, with its own Orvix
+site/                  the web page
                        of the tests
 tools/mkpkg.py         builds a package; sdk/ is what programs build against
 tools/mkroots.py       bakes the root certificates
