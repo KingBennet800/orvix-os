@@ -1,6 +1,6 @@
 orvix-update 1
-version 1.5.1
-file orvix-1.5.1.bin
-size 706560
-sha256 c3d5c8b4c7c68ca030a3681b6149148b1489eadb3f5be90673995dd4cb48913e
-notes Paint draws again, and the mouse wheel goes the right way
+version 1.6.0
+file orvix-1.6.0.bin
+size 741888
+sha256 9c8b2703fc7416f8425c6ad4e68290fa3d09e8017629918ae5b4cacdc56099b0
+notes Search, Tasks, alarms and screenshots, a better Notepad, and Paint in colour
