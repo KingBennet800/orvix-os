@@ -29,7 +29,7 @@ shape of the screen, and each one turns over into a piece of the running desktop
 | Nothing underneath | rows struck out by scroll |
 | The first sector | byte grid, reading head, tiles, live machine |
 | Six colours | slanted wipes over the whole screen; the page takes the colour too |
-| Eighteen apps | sideways rail on paper |
+| Nineteen apps | sideways rail on paper |
 | On the network, updates | parallax, a count, a diagram that can be made to fail |
 | Install | the folds come back and stay |
 
