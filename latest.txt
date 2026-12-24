@@ -1,6 +1,6 @@
 orvix-update 1
-version 1.7.0
-file orvix-1.7.0.bin
-size 866304
-sha256 d79ef254eb2127eb2b1cf6f0b94bbc4057b997bb87d1a8b12a7c2b8760113163
-notes Search, Tasks, alarms and screenshots, a better Notepad, and Paint in colour
+version 1.8.0
+file orvix-1.8.0.bin
+size 876544
+sha256 0fd3705f918ce6dd7559ab3eda3f2ce6e0d17dd1a22e806a9a1e648d38599ee3
+notes Liquid glass, in Settings, Beta: a clear dock and buttons. And Preview, and new icons
