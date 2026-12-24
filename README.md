@@ -7,7 +7,7 @@ No Linux, no BSD, no GRUB, no libc, no graphics library. Every byte from the
 512-byte boot sector up to the window manager is in this repository. It
 starts on both BIOS and UEFI machines.
 
-![The Orvix desktop](docs/desktop.png)
+![The Orvix desktop](docs/desktop.jpg)
 
 ## Quick start
 
@@ -127,9 +127,9 @@ controls minimise, maximise and close.
 
 Those with a * are there from the start.
 
-![Preview, Paint, Tasks and Search](docs/apps.png)
+![Preview, Paint, Tasks and Search](docs/apps.jpg)
 
-![Files and the viewer](docs/files.png)
+![Files and the viewer](docs/files.jpg)
 
 ### Files
 
@@ -212,7 +212,7 @@ the kernel.
 
 ### The look
 
-![The desktop with several windows open](docs/new-look.png)
+![The desktop with several windows open](docs/new-look.jpg)
 
 The dock is frosted, the wallpaper is lit in the accent color, a window is one
 sheet with no header across it, and all the greys take a little of the
@@ -223,7 +223,7 @@ both.
 
 ### Liquid glass
 
-![Liquid glass](docs/glass.png)
+![Liquid glass](docs/glass.jpg)
 
 **Settings → Appearance → Liquid glass**, or `set look.glass on`. The dock and
 the buttons become clear glass: what is behind them comes through as it is in
@@ -357,7 +357,7 @@ ping <host>           is it there
 fetch <url> [file]    get a page, or save it
 ```
 
-![The Browser](docs/browser.png)
+![The Browser](docs/browser.jpg)
 
 The Browser shows text, pictures, links, lists, tables and forms. It does not
 do CSS, JavaScript or video, nor sound, so sites that are built by a script come
