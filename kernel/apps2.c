@@ -643,6 +643,11 @@ static void settings_draw(struct window *w)
 		ui_text_fit(lx + 8, ly + n * rh + 14 + UI_LINE, lw - 16,
 			    "Switch it off and all is as it was.", FONT_UI,
 			    C_TEXT_2);
+#ifdef LIMITED					/* the one in a web page */
+		ui_text_fit(lx + 8, ly + n * rh + 24 + UI_LINE * 2, lw - 16,
+			    "Liquid glass may not work in this demo.",
+			    FONT_UI_BOLD, C_TEXT);
+#endif
 	}
 	if (n > visible)
 		ui_scrollbar(w->x + w->w - 10, ly, visible * rh, st->top, n,
