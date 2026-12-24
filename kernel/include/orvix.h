@@ -16,7 +16,7 @@ typedef u32                size_t;
 #define ORVIX_VERSION "1.8.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Search, Tasks, alarms and screenshots, a better Notepad, and Paint in colour"
+#define ORVIX_NEWS "Liquid glass, in Settings, Beta: a clear dock and buttons. And Preview, and new icons"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
