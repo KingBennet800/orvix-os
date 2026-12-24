@@ -1,6 +1,6 @@
 orvix-update 1
-version 1.5.0
-file orvix-1.5.0.bin
-size 705536
-sha256 b7775e969c0a4b17b1480fc6d7b7c85fc40931020d784d010552395b9fb12d80
-notes Several times faster in UTM, and it keeps itself up to date
+version 1.5.1
+file orvix-1.5.1.bin
+size 706560
+sha256 c3d5c8b4c7c68ca030a3681b6149148b1489eadb3f5be90673995dd4cb48913e
+notes Paint draws again, and the mouse wheel goes the right way
