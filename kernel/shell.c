@@ -822,11 +822,53 @@ static void cmd_halt(int argc, char **argv)
 		"them. 'halt now' stops anyway and discards them.\n");
 }
 
+/* Each of these is what somebody would try who had found a mistake in the
+ * kernel, and each of them is supposed to end here. */
+static __attribute__((noinline)) int dig(int n)
+{
+	volatile char hole[512];
+
+	hole[0] = (char)n;
+	return n < 0 ? 0 : dig(n + 1) + hole[0];
+}
+
+static __attribute__((noinline)) void smash(int n)
+{
+	char b[16];
+	volatile char *p = b;
+	int i;
+
+	for (i = 0; i < n; i++)
+		p[i] = 'A';
+}
+
 static void cmd_crash(int argc, char **argv)
 {
-	(void)argv;
+	static u8 ret[4] = { 0xc3 };		/* data that is also code */
+	const char *how = argc >= 2 ? argv[1] : "";
 
-	if (argc >= 2 && strcmp(argv[1], "page") == 0) {
+	if (!strcmp(how, "data")) {
+		kprintf("running data ...\n");
+		((void (*)(void))(u32)ret)();
+		kprintf("that worked: this processor has no way to refuse\n");
+		return;
+	}
+	if (!strcmp(how, "code")) {
+		kprintf("changing the kernel ...\n");
+		*(volatile u8 *)(u32)cmd_crash = 0xc3;
+		return;
+	}
+	if (!strcmp(how, "stack")) {
+		kprintf("using up the stack ...\n");
+		kprintf("%d\n", dig(1));
+		return;
+	}
+	if (!strcmp(how, "smash")) {
+		kprintf("writing past the end of an array ...\n");
+		smash(64);
+		return;
+	}
+	if (!strcmp(how, "page")) {
 		volatile u32 *bad = (volatile u32 *)0xdeadb000;
 
 		kprintf("dereferencing %p ...\n", (void *)bad);
@@ -1917,7 +1959,7 @@ static const struct cmd cmds[] = {
 	{ "color",   "set foreground/background colour",      cmd_color   },
 	{ "cp",      "copy a file or folder",                 cmd_cp      },
 	{ "cpu",     "CPU vendor, model and feature flags",   cmd_cpu     },
-	{ "crash",   "fault on purpose: crash [page|opcode]", cmd_crash   },
+	{ "crash",   "fault on purpose: page, data, code, stack, smash", cmd_crash   },
 	{ "date",    "read the hardware clock",               cmd_date    },
 	{ "df",      "how full the on-disk volume is",        cmd_df      },
 	{ "disk",    "the ATA disk the volume lives on",      cmd_disk    },

@@ -178,6 +178,15 @@ __attribute__((noreturn)) void panic(const char *fmt, ...);
  * gdt.c / idt.c
  * ------------------------------------------------------------------ */
 void gdt_init(void);
+void gdt_stack(u32 top);	/* where to be when ring 3 is interrupted */
+#define SEL_CODE   0x08
+#define SEL_DATA   0x10
+#define SEL_UCODE  0x1b
+#define SEL_UDATA  0x23
+#define SEL_DOUBLE 0x30
+void gdt_double_fault(void);
+__attribute__((noreturn)) void double_fault_report(u32 eip, u32 esp);
+void guard_init(void);		/* guard.c */
 void idt_init(void);
 
 struct regs {
@@ -314,6 +323,9 @@ int         cpu_has_pat(void);
 int         cpu_has_msr(void);
 int         cpu_has_tsc(void);
 int         cpu_has_rdrand(void);
+int         cpu_has_nx(void);		/* and PAE, which it needs */
+int         cpu_has_smep(void);
+int         cpu_has_umip(void);
 int         cpu_has_fpu(void);	/* x87; Doom will not run without it */
 int         cpu_is_qemu(void);		/* UTM is QEMU too */
 void        cpu_measure(void);		/* interrupts on; takes 30 ms */
@@ -331,6 +343,12 @@ int  paging_map_mmio(u32 phys, u32 size);	/* after CR0.PG, for BARs */
 int  paging_write_combine(u32 phys, u32 size);	/* WC for the framebuffer */
 u32  paging_mapped(void);
 int  paging_pse(void);
+int  paging_nx(void);				/* data cannot be run */
+u32  paging_page_mb(void);			/* 0: 4 KiB */
+/* What may be done with the pages from `from` up to `to`. 0: no memory. */
+enum { PG_KERNEL, PG_CODE, PG_CONST, PG_NONE,
+       PG_APP_CODE, PG_APP_CONST, PG_APP_DATA };
+int  paging_set(u32 from, u32 to, int kind);
 int  paging_is_mapped(u32 addr);
 
 /* ------------------------------------------------------------------ *

@@ -13,12 +13,16 @@ SECTIONS
     *(.text.start)
     *(.text)
     *(.text.*)
+    . = ALIGN(4096);
+    _text_end = .;		/* whole pages, for paging.c */
   }
 
   .rodata ALIGN(16) :
   {
     *(.rodata)
     *(.rodata.*)
+    . = ALIGN(4096);
+    _rodata_end = .;
   }
 
   .data ALIGN(16) :

@@ -55,6 +55,7 @@ class Orvix:
         self.p = subprocess.Popen(
             ["qemu-system-i386", "-drive",
              f"file={self.path('.img')},format=raw,if=ide", "-m", "64M",
+             "-cpu", "max",          # one that refuses to run data
              "-rtc", "base=2026-06-15T12:00:00", "-display", "none",
              "-serial", f"file:{self.path('.log')}",
              "-qmp", f"unix:{self.path('.qmp')},server=on,wait=off",

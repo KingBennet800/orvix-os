@@ -168,6 +168,7 @@ void kmain(u32 magic, u32 info)
 	note("interrupt descriptor table, PIC remapped to 0x20");
 
 	cpu_detect();
+	guard_init();
 	note("CPU identified");
 
 	/* Before anything can execute a floating point instruction, which
@@ -180,10 +181,12 @@ void kmain(u32 magic, u32 info)
 	note("physical memory manager and kernel heap");
 
 	paging_init(g_boot);
+	gdt_double_fault();
 	snprintf(line, sizeof(line),
-		 "paging enabled, %u MiB identity-mapped with %s pages",
+		 "paging enabled, %u MiB identity-mapped with %s pages%s",
 		 paging_mapped() / (1024 * 1024),
-		 paging_pse() ? "4 MiB" : "4 KiB");
+		 paging_nx() ? "2 MiB" : paging_pse() ? "4 MiB" : "4 KiB",
+		 paging_nx() ? ", data cannot be run" : "");
 	note(line);
 
 	/* Pick a console: the framebuffer if the BIOS gave us one. */

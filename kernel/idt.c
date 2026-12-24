@@ -180,6 +180,15 @@ void fault_handler(struct regs *r)
 	panic("unhandled CPU exception %u", r->int_no);
 }
 
+void double_fault_report(u32 eip, u32 esp)
+{
+	console_panic_mode();
+	console_set_color(VGA_WHITE, VGA_RED);
+	kprintf("\n*** ORVIX FAULT: Double fault ***\n  eip=%p esp=%p\n",
+		(void *)eip, (void *)esp);
+	panic("the kernel ran out of stack, or its stack is damaged");
+}
+
 void idt_init(void)
 {
 	int i;
@@ -189,6 +198,7 @@ void idt_init(void)
 
 	for (i = 0; i < 32; i++)
 		set_gate(i, isr_table[i], 0x08, 0x8e);
+	set_gate(8, 0, SEL_DOUBLE, 0x85);	/* a task of its own */
 	for (i = 0; i < 16; i++)
 		set_gate(32 + i, irq_table[i], 0x08, 0x8e);
 

@@ -37,7 +37,10 @@
 	.long	MB_CHECK
 
 	.section .bss
-	.align 16
+	.align 4096
+	.globl stack_guard
+stack_guard:
+	.skip 4096				/* left out by paging.c */
 	.globl kernel_stack_bottom
 	.globl kernel_stack_top
 kernel_stack_bottom:
@@ -100,6 +103,14 @@ gdt_flush:
 .Lflushed:
 	ret
 	.size gdt_flush, . - gdt_flush
+
+	.globl tss_load
+	.type tss_load, @function
+tss_load:
+	movw	$0x28, %ax
+	ltr	%ax
+	ret
+	.size tss_load, . - tss_load
 
 	.globl idt_flush
 	.type idt_flush, @function

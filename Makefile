@@ -64,7 +64,8 @@ $(FAST:%=$(BUILD)/%.o) $(FAST_DOOM:%=$(BUILD)/doom/%.o): OPT := -O2
 
 CFLAGS := -m32 -std=gnu11 \
           -ffreestanding -nostdlib -fno-builtin \
-          -fno-pie -fno-pic -fno-stack-protector -fno-strict-aliasing \
+          -fno-pie -fno-pic -fno-strict-aliasing \
+          -fstack-protector-strong -mstack-protector-guard=global \
           -fno-asynchronous-unwind-tables -fno-unwind-tables \
           -mgeneral-regs-only \
           -Wall -Wextra -Wno-unused-parameter \
@@ -122,7 +123,7 @@ endif
 
 KSRC := kernel/kmain.c kernel/wall.c kernel/glass.c kernel/vga.c kernel/serial.c kernel/printf.c \
         kernel/string.c kernel/gdt.c kernel/idt.c kernel/timer.c \
-        kernel/keyboard.c kernel/mem.c kernel/cpu.c kernel/rtc.c \
+        kernel/keyboard.c kernel/mem.c kernel/guard.c kernel/cpu.c kernel/rtc.c \
         kernel/ramfs.c kernel/shell.c kernel/divmod64.c \
         kernel/paging.c kernel/fb.c kernel/fbcon.c \
         kernel/console.c kernel/mouse.c kernel/gui.c kernel/apps.c \
@@ -226,7 +227,7 @@ $(BUILD)/unzip.bin: boot/unzip.S boot/unzip.c boot/unzip.ld \
                     kernel/inflate.c kernel/picture.h kernel/include/orvix.h \
                     $(BUILD)/kernel.elf Makefile
 	$(CC) $(ASFLAGS) boot/unzip.S -o $(BUILD)/unzip_s.o
-	$(CC) -O2 $(CFLAGS) -DKERNEL_BASE=0x100000 -c boot/unzip.c \
+	$(CC) -O2 $(CFLAGS) -fno-stack-protector -DKERNEL_BASE=0x100000 -c boot/unzip.c \
 	      -o $(BUILD)/unzip_c.o
 	@end=$$(nm $(BUILD)/kernel.elf | sed -n 's/ . _kernel_end$$//p'); \
 	$(LD) -m elf_i386 -T boot/unzip.ld -o $(BUILD)/unzip.elf \
