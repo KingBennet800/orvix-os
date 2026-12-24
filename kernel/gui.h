@@ -70,7 +70,7 @@ extern u32 theme[TH_COUNT];
 /* Driven by Settings; read fresh on every layout and paint. */
 #define RAIL_W      cfg(S_RAIL_W)
 #define SCREEN_PAD  cfg(S_GAP)
-#define NEW_LOOK    cfg(S_NEW_LOOK)	/* Settings, Beta */
+#define NEW_LOOK    cfg(S_NEW_LOOK)	/* or as it was before 2.0 */
 #define LIQUID      cfg(S_GLASS)	/* and this one */
 #define WIN_RADIUS  (cfg(S_RADIUS) + (NEW_LOOK && cfg(S_RADIUS) ? 6 : 0))
 #define HEADER_H    (cfg(S_DENSITY) ? 34 : 44)

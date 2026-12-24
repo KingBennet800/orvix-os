@@ -37,14 +37,14 @@ RED4, GREEN4, BLUE4 = (220, 30, 30), (30, 200, 30), (30, 30, 220)
 # The rail from the top, with every package that has an application.
 RAIL = ["Terminal", "Files", "Browser", "Notepad", "Calculator", "Sheet",
         "Tasks", "Calendar", "Clock", "Preview", "Paint", "Tones", "Puzzle",
-        "Snake", "Packages", "Monitor", "Disks", "Sectors", "Settings", "About"]
+        "Snake", "App Store", "Monitor", "Disks", "Sectors", "Settings", "About"]
 
 
 class Orvix:
     def __init__(self, work, tag, files=None, extra=(),
-                 greeted=True):
+                 greeted=True, image=None):
         self.path = lambda e: os.path.join(work, tag + e)
-        shutil.copy(os.path.join(ROOT, "build", "orvix.img"),
+        shutil.copy(image or os.path.join(ROOT, "build", "orvix.img"),
                     self.path(".img"))
         if files:
             with open(self.path(".img"), "r+b") as f:
@@ -222,19 +222,24 @@ def welcome(o):
     at = lambda x, y: o.click(o.w // 2 + x - 300, o.h // 2 + y - 242)
     corner = lambda: o.shot().getpixel((o.w - 20, o.h - 300))
     before = corner()
-    at(300, 160)                    # the new look
+    at(100, 160)                    # as it was before 2.0
+    time.sleep(1)
+    old = corner()
+    at(300, 160)                    # and with the dock
     time.sleep(.5)
     at(210, 290)                    # Ink
     at(95, 381)                     # indigo
     time.sleep(.5)
     ok = report(not near(before, corner(), 60),
                 "Welcome: the desktop follows", f"{before} {corner()}")
+    ok &= report(not near(before, old, 60), "Welcome: and to the old look",
+                 f"{before} {old}")
     o.key("right", "ret")           # from there: moss, and done
     o.cmd("write hi.txt it types in the terminal again")
     got = o.files()
     kept = got.get("settings.conf", b"").split()
     kept = dict(zip(kept, kept[1:]))
-    ok &= report([kept.get(k) for k in (b"beta.look", b"look.theme",
+    ok &= report([kept.get(k) for k in (b"look.new", b"look.theme",
                                         b"look.accent")] ==
                  [b"on", b"Ink", b"Moss"], "Welcome: and it is kept",
                  got.get("settings.conf", b"")[:300])
@@ -731,7 +736,7 @@ def new_look(o):
     time.sleep(.5)
     o.type("settings\n")
     time.sleep(.8)
-    o.key("tab", "tab", "tab", "tab", "right")
+    o.key("right")                      # the first there is
     time.sleep(1.5)
     o.to(o.w // 2, 60)
     time.sleep(.4)
@@ -790,9 +795,10 @@ def new_look(o):
     # All but the Terminal's cursor, which blinks.
     ok &= report(not box or box[2] - box[0] < 20,
                  "new look: and leaves the desktop as it was", box)
-    o.type("set beta.look off\n")
+    o.type("set look.new off\n")
     time.sleep(1.5)
-    rail = (14, 14, 74, 60)                     # the mark, and round it
+    # The mark, and round it, short of the shadow of a window beside it.
+    rail = (14, 14, 70, 60)
     diff = ImageChops.difference(before.crop(rail), o.shot().crop(rail))
     ok &= report(not diff.getbbox(), "new look: off, and the rail is back",
                  diff.getbbox())
@@ -802,12 +808,12 @@ def new_look(o):
 def glass(o):
     """Liquid glass: clear in the middle, bent at the rim, and gone when it is
     switched off."""
-    o.cmd("set beta.look on", "beta.look")
+    o.cmd("set beta.look on", "look.new")     # as it was called in beta
     o.key("alt-w", "alt-w")             # as many as may have been open
     o.to(o.w // 2, 60)
     time.sleep(1.5)
     frosty = o.shot()
-    o.cmd("set beta.glass on", "beta.glass")
+    o.cmd("set look.glass on", "look.glass")
     o.key("alt-w")
     time.sleep(1)
     bare = o.shot()
@@ -876,7 +882,7 @@ def glass(o):
                  (box, held, diff))
 
     o.key("alt-w")
-    o.cmd("set beta.glass off", "beta.glass")
+    o.cmd("set look.glass off", "look.glass")
     o.key("alt-w", "alt-w")
     o.to(o.w // 2, 60)
     time.sleep(1)
@@ -897,6 +903,10 @@ def main():
         o = Orvix(work, job.__name__, showable() if job is looking else None,
                   greeted=job is not welcome)
         try:
+            # Most of these find things by the rail and by the line along
+            # the top of the window in front, which the old look has.
+            if job is not welcome:
+                o.cmd("set look.new off", "look.new")
             ok = job(o)
         except Exception as e:			# noqa: BLE001
             ok = report(False, job.__name__, f"{type(e).__name__}: {e}")

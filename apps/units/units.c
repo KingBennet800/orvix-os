@@ -8,8 +8,8 @@ typedef long long ox_i64;
 static const struct ox_api *ox;
 /* How many of the smallest thing each is, so that whole numbers will do. */
 static const struct unit { const char *name; ox_i64 is; } unit[5][8] = {
-	{ { "millimetres", 10000 }, { "centimetres", 100000 },
-	  { "metres", 10000000 }, { "kilometres", 10000000000LL },
+	{ { "millimeters", 10000 }, { "centimeters", 100000 },
+	  { "meters", 10000000 }, { "kilometers", 10000000000LL },
 	  { "inches", 254000 }, { "feet", 3048000 }, { "yards", 9144000 },
 	  { "miles", 16093440000LL } },
 	{ { "grams", 100000 }, { "kilograms", 100000000 },

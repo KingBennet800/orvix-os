@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.9.0"
+#define ORVIX_VERSION "2.0.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Folders, drag and drop, Trash, sound, and a welcome where you pick your look"
+#define ORVIX_NEWS "An App Store with sealed apps, a computer that answers no strangers, and the new look"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -585,17 +585,17 @@ u8   fbcon_get_color(void);
  * next repaint without any reload step.
  * ------------------------------------------------------------------ */
 enum {					/* setting ids */
-	S_THEME, S_ACCENT, S_WALL, S_SCALE, S_RADIUS, S_GAP, S_RAIL_SIDE, S_RAIL_W,
+	S_NEW_LOOK, S_GLASS, S_THEME, S_ACCENT, S_WALL, S_SCALE, S_RADIUS, S_GAP, S_RAIL_SIDE, S_RAIL_W,
 	S_DENSITY, S_SHADOWS, S_FOCUS_RULE, S_RULERS,
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
-	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE, S_NEW_LOOK, S_GLASS,
+	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE,
 	S_VOLUME, S_SOUNDS,
 	S_COUNT
 };
 
 enum { ST_BOOL, ST_INT, ST_ENUM };		/* setting types     */
-enum { SC_LOOK, SC_LAYOUT, SC_BEHAVIOUR, SC_SYSTEM, SC_BETA, SC_COUNT };
+enum { SC_LOOK, SC_LAYOUT, SC_BEHAVIOUR, SC_SYSTEM, SC_SAFE, SC_COUNT };
 
 void        settings_init(void);
 void        settings_theme_defaults(void);	/* palette, before any file */
