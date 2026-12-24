@@ -783,6 +783,23 @@ static void sh_work(struct sheet *s)
 	s->fresh = 1;
 }
 
+/* One sum on its own, for Search and the terminal: there are no cells. */
+int sheet_sum(const char *text, struct dec *out)
+{
+	struct sheet *s = kcalloc(1, sizeof(*s));
+	struct sh_parse ps;
+
+	if (!s)
+		return 0;
+	ps.s = s;
+	ps.p = text;
+	ps.ok = 1;
+	*out = sh_expr(&ps);
+	sh_spaces(&ps);
+	kfree(s);
+	return ps.ok && !*ps.p;
+}
+
 /* ---- the file ---- */
 static void sh_save(struct sheet *s)
 {

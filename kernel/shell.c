@@ -8,6 +8,7 @@
 #include "net.h"
 #include "opk.h"
 #include "update.h"
+#include "dec.h"
 
 #define CMD_MAX   72
 #define EDIT_MAX  70
@@ -276,6 +277,124 @@ static void cmd_rm(int argc, char **argv)
 	}
 	if (fs_delete(argv[1]) < 0)
 		kprintf("rm: %s: no such file\n", argv[1]);
+}
+
+static void cmd_cp(int argc, char **argv)
+{
+	struct fs_file *f = argc > 2 ? fs_find(argv[1]) : NULL;
+
+	if (argc != 3)
+		kprintf("usage: cp <file> <new file>\n");
+	else if (!f)
+		kprintf("cp: %s: no such file\n", argv[1]);
+	else if (fs_find(argv[2]))
+		kprintf("cp: %s is already there; rm it first\n", argv[2]);
+	else if (fs_write(argv[2], f->data ? f->data : "", f->size) < 0)
+		no_room("cp", argv[2]);
+}
+
+static void cmd_mv(int argc, char **argv)
+{
+	int r;
+
+	if (argc != 3) {
+		kprintf("usage: mv <file> <new name>\n");
+		return;
+	}
+	r = fs_rename(argv[1], argv[2]);
+	if (r == -1)
+		kprintf("mv: %s: no such file\n", argv[1]);
+	else if (r)
+		kprintf(fs_find(argv[2]) ? "mv: %s is already there; rm it "
+			"first\n" : "mv: %s: that name is too long\n",
+			argv[2]);
+}
+
+/* The lines with these words in them, in one file or in all. */
+static void cmd_find(int argc, char **argv)
+{
+	int i, found = 0;
+
+	if (argc < 2) {
+		kprintf("usage: find <text> [file]\n");
+		return;
+	}
+	for (i = 0; i < fs_count(); i++) {
+		struct fs_file *f = fs_at(i);
+		const char *p, *end;
+		char line[96];
+		u32 k;
+
+		if (!f || !f->size || (argc > 2 && strcmp(f->name, argv[2])))
+			continue;
+		for (k = 0; k < f->size && k < 512 && f->data[k]; k++)
+			;
+		if (k < f->size && k < 512)
+			continue;		/* it is no text */
+		for (p = f->data; *p; p = *end ? end + 1 : end) {
+			int n = 0;
+
+			for (end = p; *end && *end != '\n'; end++)
+				if (n < (int)sizeof(line) - 1)
+					line[n++] = *end;
+			line[n] = '\0';
+			if (!strstr_ci(line, argv[1]))
+				continue;
+			kprintf("%s: %s\n", f->name, line);
+			if (++found == 100) {
+				kprintf("... and more\n");
+				return;
+			}
+		}
+	}
+	if (!found)
+		kprintf("find: nothing with \"%s\" in it\n", argv[1]);
+}
+
+static void cmd_calc(int argc, char **argv)
+{
+	char sum[CMD_MAX], out[DEC_TEXT];
+	struct dec v;
+
+	join_args(sum, sizeof(sum), argc, argv, 1);
+	if (!sum[0]) {
+		kprintf("usage: calc <sum>, like calc (19.99 + 5) * 3\n");
+	} else if (!sheet_sum(sum, &v)) {
+		kprintf("calc: I cannot work that out\n");
+	} else {
+		dec_text(v, out);
+		kprintf("%s\n", v.bad ? "that has no answer" : out);
+	}
+}
+
+static void cmd_open(int argc, char **argv)
+{
+	if (argc < 2)
+		kprintf("usage: open <file>\n");
+	else if (!fs_find(argv[1]))
+		kprintf("open: %s: no such file\n", argv[1]);
+	else if (!fb_ready())
+		kprintf("open: there are no windows here; try cat\n");
+	else
+		app_open_file(argv[1]);
+}
+
+static void cmd_timer(int argc, char **argv)
+{
+	int n = argc > 1 ? atoi(argv[1]) : 0;
+	const char *p = argc > 1 ? argv[1] : "";
+
+	while (*p >= '0' && *p <= '9')
+		p++;
+	if (n < 1 || n > 1439 || (*p && strcmp(p, "s") && strcmp(p, "m"))) {
+		kprintf("usage: timer <minutes>, or with an s for seconds\n");
+	} else if (!fb_ready()) {
+		kprintf("timer: that needs the desktop; try sleep\n");
+	} else {
+		clock_timer((u32)n * (*p == 's' ? 1000 : 60000));
+		kprintf("it will ring in %d %s%s\n", n,
+			*p == 's' ? "second" : "minute", n == 1 ? "" : "s");
+	}
 }
 
 static void cmd_hexdump(int argc, char **argv)
@@ -1479,6 +1598,8 @@ static void cmd_keys(int argc, char **argv)
 		{ "Alt-Tab",      "move to the next window (Alt-` goes back)" },
 		{ "Alt-1..9",     "the first nine tiles on the rail" },
 		{ "Alt-Space",    "open or close the system sheet" },
+		{ "Alt-F",        "search: applications, files, settings, sums" },
+		{ "Alt-P",        "a picture of the window in front (or PrtSc)" },
 		{ "Alt-M",        "maximise the front window, or put it back" },
 		{ "Alt-H",        "hide the front window" },
 		{ "Alt-W",        "close the front window" },
@@ -1532,9 +1653,11 @@ static const struct cmd cmds[] = {
 	{ "banner",  "redraw the Orvix banner",               cmd_banner  },
 	{ "beep",    "sound the speaker: beep [hz] [ms]",     cmd_beep    },
 	{ "bench",   "time the blit and the screen clear",    cmd_bench   },
+	{ "calc",    "work out a sum: calc 19.99 * 3",         cmd_calc    },
 	{ "cat",     "print a file",                          cmd_cat     },
 	{ "clear",   "clear the screen",                      cmd_clear   },
 	{ "color",   "set foreground/background colour",      cmd_color   },
+	{ "cp",      "copy a file",                           cmd_cp      },
 	{ "cpu",     "CPU vendor, model and feature flags",   cmd_cpu     },
 	{ "crash",   "fault on purpose: crash [page|opcode]", cmd_crash   },
 	{ "date",    "read the hardware clock",               cmd_date    },
@@ -1544,6 +1667,7 @@ static const struct cmd cmds[] = {
 	{ "echo",    "print the arguments",                   cmd_echo    },
 	{ "fb",      "the framebuffer and where it came from", cmd_fb     },
 	{ "fetch",   "get a page or a file: fetch <url> [file]", cmd_fetch },
+	{ "find",    "lines with a word in them: find <text> [file]", cmd_find },
 	{ "format",  "lay the volume down afresh",            cmd_format  },
 	{ "halt",    "save, then stop the machine",           cmd_halt    },
 	{ "help",    "list these commands",                   cmd_help    },
@@ -1554,7 +1678,9 @@ static const struct cmd cmds[] = {
 	{ "lspci",   "list the devices on the PCI bus",       cmd_lspci   },
 	{ "mem",     "physical and heap memory usage",        cmd_mem     },
 	{ "meminfo", "raw BIOS E820 memory map",              cmd_meminfo },
+	{ "mv",      "rename a file",                         cmd_mv      },
 	{ "net",     "the network card, and our address",    cmd_net     },
+	{ "open",    "open a file in a window",               cmd_open    },
 	{ "ping",    "see if a machine answers",             cmd_ping    },
 	{ "pkg",     "package manager: list/install/remove",  cmd_pkg     },
 	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },
@@ -1564,6 +1690,7 @@ static const struct cmd cmds[] = {
 	{ "set",     "configure look and behaviour",          cmd_set     },
 	{ "sleep",   "pause for N milliseconds",              cmd_sleep   },
 	{ "sync",    "write the volume out now",              cmd_sync    },
+	{ "timer",   "ring in some minutes: timer 5, timer 30s", cmd_timer },
 	{ "update",  "get the latest version: update [status|back]", cmd_update },
 	{ "uname",   "one-line system identification",        cmd_uname   },
 	{ "usb",     "USB controller and attached devices",   cmd_usb     },

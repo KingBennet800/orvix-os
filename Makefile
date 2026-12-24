@@ -135,6 +135,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/html.c kernel/browser.c kernel/opk.c kernel/update.c \
         kernel/inflate.c kernel/picture.c kernel/pngout.c \
         kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
+        kernel/search.c kernel/tasks.c kernel/clock.c \
         kernel/limited.c
 KASM := kernel/entry.S kernel/isr.S
 

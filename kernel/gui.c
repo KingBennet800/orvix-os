@@ -16,6 +16,7 @@
  * that rectangle.
  */
 #include "gui.h"
+#include "picture.h"
 #include "net.h"
 #include "opk.h"
 #include "update.h"
@@ -441,6 +442,11 @@ struct window *win_open(const char *title, int x, int y, int w, int h)
 		p->x = ax + 24 + cascade * 3 / 2;
 		p->y = ay + 18 + cascade;
 		cascade = (cascade + 34) % 170;
+		/* on a small screen, all of it in view before the steps */
+		if (p->x + p->w > ax + aw)
+			p->x = p->w < aw ? ax + aw - p->w : ax;
+		if (p->y + p->h > ay + ah)
+			p->y = p->h < ah ? ay + ah - p->h : ay;
 	}
 	win_clamp(p);
 
@@ -843,6 +849,7 @@ struct launcher {
 
 static void lx_term(void)  { app_terminal(); }
 static void lx_files(void) { app_files(); }
+static void lx_tasks(void) { app_tasks(); }
 static void lx_pkg(void)   { app_packages(); }
 static void lx_calc(void)  { app_calc(); }
 static void lx_note(void)  { app_notepad(NULL); }
@@ -873,6 +880,7 @@ static struct launcher rail[RAIL_MAX] = {
 	{ "Notepad",    NULL,                  APP_NOTEPAD, lx_note,   4, 0, 0 },
 	{ "Calculator", "Calculator",          APP_NONE,    lx_calc,   3, 0, 0 },
 	{ "Sheet",      NULL,                  APP_SHEET,   lx_sheet,  9, 0, 0 },
+	{ "Tasks",      "Tasks",               APP_NONE,    lx_tasks, 19, 0, 0 },
 	{ "Calendar",   "Calendar",            APP_CALENDAR, lx_cal,  10, 0, 0 },
 	{ "Clock",      "Clock",               APP_CLOCK,   lx_clock,  6, 0, 0 },
 	/* what you play with */
@@ -946,6 +954,17 @@ static int rail_visible(int i)
 	return rail[i].app == APP_NONE || apps_available(rail[i].app);
 }
 
+/* On a screen too short for all of them, the rail leaves out the two that
+ * the system menu has as well. Search and the menu still open those. */
+static int rail_short;
+
+static int rail_shown(int i)
+{
+	return rail_visible(i) &&
+	       !(rail_short && (rail[i].open == lx_pkg ||
+				rail[i].open == lx_about));
+}
+
 struct window *app_window(int app)
 {
 	int k;
@@ -963,6 +982,14 @@ static struct window *rail_window(int i)
 	if (rail[i].match)
 		return win_named(rail[i].match);
 	return app_window(rail[i].app);
+}
+
+/* For Search: what is on the rail, by number. NULL for one that is not. */
+int rail_entries(void) { return NRAIL; }
+
+const char *rail_entry(int i)
+{
+	return rail_visible(i) ? rail[i].name : NULL;
 }
 
 /* Put the display scale the settings ask for into effect.
@@ -997,34 +1024,39 @@ void gui_apply_scale(void)
 
 static void rail_layout(void)
 {
-	int i, n = 0, rules = 0, last = -1, avail, y;
+	int i, n, rules, last, avail, step = 48, y;
 
-	for (i = 0; i < NRAIL; i++) {
-		if (!rail_visible(i))
-			continue;
-		if (last >= 0 && rail[i].group != last)
-			rules++;
-		last = rail[i].group;
-		n++;
+	for (rail_short = 0; ; rail_short = 1) {
+		n = rules = 0;
+		last = -1;
+		for (i = 0; i < NRAIL; i++) {
+			if (!rail_shown(i))
+				continue;
+			if (last >= 0 && rail[i].group != last)
+				rules++;
+			last = rail[i].group;
+			n++;
+		}
+		avail = RAIL_H - RAIL_TOP - RAIL_FOOT - rules * RAIL_RULE;
+		if (rail_short || n == 0 || avail / n >= 24)
+			break;
 	}
-
-	avail = RAIL_H - RAIL_TOP - RAIL_FOOT - rules * RAIL_RULE;
-	rail_tile = 44;
-	if (n > 0 && avail / n - 4 < rail_tile)
-		rail_tile = avail / n - 4;
-	if (rail_tile < 20)
-		rail_tile = 20;
+	if (n > 0 && avail / n < step)
+		step = avail / n;
+	if (step < 20)
+		step = 20;
+	rail_tile = step < 24 ? 20 : step - 4;
 
 	y = RAIL_Y + RAIL_TOP;
 	last = -1;
 	for (i = 0; i < NRAIL; i++) {
-		if (!rail_visible(i))
+		if (!rail_shown(i))
 			continue;
 		if (last >= 0 && rail[i].group != last)
 			y += RAIL_RULE;
 		last = rail[i].group;
 		rail[i].y = y;
-		y += rail_tile + 4;
+		y += step;
 	}
 }
 
@@ -1223,6 +1255,13 @@ static void rail_mark(int i, int cx, int cy, u32 ink)
 		fb_round_frame_aa(cx - 4, cy - 8, 9, 17, 4, ink, 255, 1);
 		fb_line(cx - 7, cy, cx + 7, cy, 1, ink, 255);
 		break;
+	case 19:				/* Tasks: two of them, one done */
+		fb_line(cx - 8, cy - 5, cx - 6, cy - 2, 2, ink, 255);
+		fb_line(cx - 6, cy - 2, cx - 2, cy - 7, 2, ink, 255);
+		fb_fill(cx + 1, cy - 5, 8, 2, ink);
+		fb_round_frame_aa(cx - 8, cy + 2, 6, 6, 1, ink, 255, 2);
+		fb_fill(cx + 1, cy + 4, 8, 2, ink);
+		break;
 	default:				/* Settings: sliders */
 		fb_line(cx - 8, cy - 5, cx + 8, cy - 5, 2, ink, 255);
 		fb_line(cx - 8, cy + 3, cx + 8, cy + 3, 2, ink, 255);
@@ -1264,7 +1303,7 @@ static void draw_rail(void)
 		int tx = rx + (rw - 44) / 2, tw2 = 44;
 		int ty = rail[i].y + (RAIL_TILE - side) / 2;
 
-		if (!rail_visible(i))
+		if (!rail_shown(i))
 			continue;
 		if (last >= 0 && rail[i].group != last)
 			fb_fill_alpha(rx + rw / 2 - 10,
@@ -1363,7 +1402,7 @@ static int rail_at(int mx, int my)
 	if (my < RAIL_Y || my >= RAIL_Y + RAIL_H)
 		return -1;		/* the gap above and below it */
 	for (i = 0; i < NRAIL; i++) {
-		if (!rail_visible(i))
+		if (!rail_shown(i))
 			continue;
 		if (ui_hit(mx, my, rx, rail[i].y, rw, RAIL_TILE))
 			return i;
@@ -1397,6 +1436,17 @@ static void rail_activate(int r)
 		win_focus(p);
 }
 
+/* Open it, or bring it back; never a second one. */
+void rail_reveal(int r)
+{
+	struct window *p = r >= 0 && r < NRAIL ? rail_window(r) : NULL;
+
+	if (p)
+		win_focus(p);
+	else
+		rail_activate(r);
+}
+
 /* The i'th tile actually on the rail, which is not the i'th entry in
  * the table: uninstalled applications are not shown and must not be
  * counted, or Alt-5 would mean something different per machine. */
@@ -1405,7 +1455,7 @@ static int rail_nth_visible(int n)
 	int i;
 
 	for (i = 0; i < NRAIL; i++)
-		if (rail_visible(i) && n-- == 0)
+		if (rail_shown(i) && n-- == 0)
 			return i;
 	return -1;
 }
@@ -1685,7 +1735,10 @@ static void off_screen(void)
 	cpu_halt();
 }
 
+static void sh_search(void) { sheet_open = 0; app_search(); }
+
 static const struct sheet_item sheet[] = {
+	{ "Search",       "applications, files, sums: Alt-F", sh_search },
 	{ "Settings",     "appearance, layout, behaviour", sh_set   },
 	{ "Packages",     "install and remove software", sh_pkg     },
 	{ "Updates",      NULL,				 sh_updates },
@@ -1799,6 +1852,8 @@ static int usb_input_missing(void)
  * Alt-anything belongs to the desktop and never reaches the focused
  * panel, so no application can swallow the key that closes it.
  * ------------------------------------------------------------------ */
+static void screenshot(void);
+
 static void focus_cycle(int back)
 {
 	int at = -1, i, n;
@@ -1852,6 +1907,12 @@ static void gui_shortcut(int c)
 		return;
 	case 't':
 		sh_tidy();
+		return;
+	case 'f':
+		app_search();
+		return;
+	case 'p':
+		screenshot();
 		return;
 	case 'w':
 		win_request_close(w);
@@ -2000,6 +2061,150 @@ static void draw_idle(void)
 		  FONT_UI, RGB(0xa8, 0xa4, 0xa4));
 }
 
+/* A tile's picture, for Search to draw. */
+void rail_picture(int i, int cx, int cy, u32 ink)
+{
+	rail_mark(i == -2 ? 2 : i < 0 ? 16 : rail[i].mark, cx, cy, ink);
+}
+
+/* ------------------------------------------------------------------ *
+ * Notices
+ *
+ * Something has happened that nobody was looking at: a timer is done, a
+ * picture is saved. It comes up in the top corner, goes by itself, and one
+ * that rings does so until it is clicked or half a minute has passed.
+ * ------------------------------------------------------------------ */
+#define NOTE_W 320
+#define NOTE_H 62
+#define NOTE_X (fb_width() - NOTE_W - 24)
+#define NOTE_Y 24
+
+static char note_head[32], note_body[64];
+static u32 note_end, note_next;
+static int note_on, note_rings;
+
+static void note_damage(void)
+{
+	gui_damage(NOTE_X - 30, NOTE_Y - 20, NOTE_W + 60, NOTE_H + 60);
+}
+
+void gui_notice(const char *head, const char *body, int rings)
+{
+	serial_puts("[orvix] notice: ");
+	serial_puts(head);
+	serial_puts(": ");
+	serial_puts(body);
+	serial_putc('\n');
+	/* What rings is not to be pushed aside by what does not. */
+	if (note_on && note_rings && !rings)
+		return;
+	strzcpy(note_head, head, sizeof(note_head));
+	strzcpy(note_body, body, sizeof(note_body));
+	note_rings = rings;
+	note_on = 1;
+	note_next = timer_ms();
+	note_end = note_next + (rings ? 30000 : 4500);
+	note_damage();
+}
+
+static void notice_end(void)
+{
+	if (note_rings)
+		beep_off();
+	note_on = note_rings = 0;
+	note_damage();
+}
+
+/* Two short notes, then a rest. */
+static void notice_poll(void)
+{
+	static int step;
+	u32 now = timer_ms();
+
+	if (!note_on)
+		return;
+	if ((s32)(now - note_end) >= 0) {
+		notice_end();
+		return;
+	}
+	if (!note_rings || (s32)(now - note_next) < 0)
+		return;
+	if (step & 1)
+		beep_off();
+	else
+		beep_on(step ? 1175 : 880);
+	note_next = now + (step == 3 ? 700 : 120);
+	step = (step + 1) & 3;
+}
+
+static int notice_press(int mx, int my)
+{
+	if (!note_on || !ui_hit(mx, my, NOTE_X, NOTE_Y, NOTE_W, NOTE_H))
+		return 0;
+	notice_end();
+	return 1;
+}
+
+static void draw_notice(void)
+{
+	int x = NOTE_X, y = NOTE_Y;
+
+	if (!note_on)
+		return;
+	if (cfg(S_SHADOWS))
+		fb_shadow(x, y, NOTE_W, NOTE_H, 12, 20, 8);
+	fb_round_rect_aa(x, y, NOTE_W, NOTE_H, 12, C_WIN, 255);
+	fb_round_frame_aa(x, y, NOTE_W, NOTE_H, 12, C_SEP, 255, 1);
+	fb_round_rect_aa(x + 12, y + 14, 4, NOTE_H - 28, 2, C_ACCENT, 255);
+	fb_text_f(x + 28, y + 11, note_head, FONT_UI_BOLD, C_TEXT);
+	ui_text_fit(x + 28, y + 32, NOTE_W - 44, note_body, FONT_UI, C_TEXT_2);
+}
+
+/* The window in front, or all of the screen if there is none, as a PNG. */
+static void screenshot(void)
+{
+	struct window *w = win_front();
+	int x = 0, y = 0, sw = fb_width(), sh = fb_height(), i, ok = 0;
+	char name[FS_NAME_MAX];
+	u32 *px, bytes, room, n;
+	u8 *out;
+
+	note_on = 0;				/* not in the picture */
+	gui_invalidate();
+	gui_pump();
+	if (w)
+		frame_of(w, &x, &y, &sw, &sh);
+	if (x < 0) { sw += x; x = 0; }
+	if (y < 0) { sh += y; y = 0; }
+	if (sw > fb_width() - x) sw = fb_width() - x;
+	if (sh > fb_height() - y) sh = fb_height() - y;
+	x = x * fb_scale() / 100;
+	y = y * fb_scale() / 100;
+	sw = sw * fb_scale() / 100;
+	sh = sh * fb_scale() / 100;
+	for (i = 1; i < 1000; i++) {
+		snprintf(name, sizeof(name), "screenshot%d.png", i);
+		if (!fs_find(name))
+			break;
+	}
+	bytes = (u32)sw * (u32)sh * 4;
+	room = png_room(sw, sh);
+	px = big_alloc(bytes);
+	out = big_alloc(room);
+	if (px && out) {
+		fb_read(x, y, sw, sh, px);
+		n = png_encode(px, sw, sh, out, room);
+		ok = n && fs_write(name, (const char *)out, n) >= 0;
+	}
+	if (px)
+		big_free(px, bytes);
+	if (out)
+		big_free(out, room);
+	gui_notice(ok ? "Screenshot" : "No screenshot",
+		   ok ? name : fs_full() ? "There is no room for another file."
+			     : "There is not enough memory for it.", 0);
+}
+
 static int meets(const struct rect *r, int x, int y, int w, int h)
 {
 	return x < r->x + r->w && r->x < x + w &&
@@ -2089,6 +2294,7 @@ static void compose(struct rect r)
 				   fb_height()))
 		draw_rail();
 	draw_sheet();
+	draw_notice();
 }
 
 /* ------------------------------------------------------------------ *
@@ -2252,6 +2458,13 @@ static void handle_press(int mx, int my)
 		gui_invalidate();
 		if (hit >= 0 && sheet[hit].fn)
 			sheet[hit].fn();
+		return;
+	}
+
+	if (notice_press(mx, my))
+		return;
+	if (ui_hit(mx, my, RAIL_X, RAIL_Y, RAIL_W, RAIL_TOP - 4)) {
+		app_search();			/* the mark at the top */
 		return;
 	}
 
@@ -2628,6 +2841,7 @@ void gui_run(void)
 
 		/* Stepped here rather than on a window tick: the point is
 		 * to show whether THIS loop is still turning. */
+		notice_poll();
 		if (logo_tick())
 			gui_damage(RAIL_X - 10, 0, RAIL_W + 20,
 				   RAIL_Y + RAIL_TOP);
@@ -2679,6 +2893,7 @@ void gui_run(void)
 			struct rtc_time t;
 
 			last_clock = secs;
+			clock_poll();
 			rtc_read(&t);
 			if (t.min != last_min) {
 				last_min = t.min;

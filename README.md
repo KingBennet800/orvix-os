@@ -68,8 +68,12 @@ atlases of Cantarell and JetBrains Mono rendered at build time by
 **The rail** down the side holds a tile for every application, in three
 groups: what you work in, what you play with, and the machine itself. The
 one you are using is filled, and one that is open elsewhere has a dot beside
-it. Below them are the system menu (Settings, Packages, About, Tidy up,
-Restart and Shut down) and the time.
+it. Below them are the system menu (Search, Settings, Packages, Updates, About,
+Tidy up, Restart and Shut down) and the time.
+
+**Search** opens with Alt-F, or with the mark at the top of the rail. One
+field finds applications, files by name and by what is in them, and settings,
+works out sums, and hands the rest to the web.
 
 **Windows** drag by the title bar and resize from any edge or corner. Drag
 one against the top or a side of the screen and it snaps there. The three
@@ -79,9 +83,13 @@ controls minimise, maximise and close.
 |---|---|
 | Alt-Tab | the next window |
 | Alt-1 … Alt-9 | the first nine tiles on the rail |
+| Alt-F | search |
+| Alt-P, or PrtSc | a picture of the window in front, as a PNG in Files |
 | Alt-Space | the system menu |
 | Alt-M, Alt-H, Alt-W | maximise, hide, close |
 | Alt-←, Alt-→, Alt-↑, Alt-↓ | left half, right half, fill, put back |
+| Ctrl-C, Ctrl-X, Ctrl-V | copy, cut and paste, between applications too |
+| Ctrl-Z, Ctrl-Y | undo and redo, in Notepad and Paint |
 | Ctrl-Alt-Del | restart |
 
 `keys` in the Terminal prints the full list.
@@ -91,9 +99,10 @@ controls minimise, maximise and close.
 | Always present | |
 |---|---|
 | Terminal | The full shell, in a window. Several can run at once. |
-| Files | Everything on the volume; double-click a file to open it |
+| Files | Everything on the volume: open, edit, rename and delete |
+| Tasks | What there is to do, kept in `tasks.txt` |
 | Package Manager | Browse, install and remove packages |
-| Calculator | Four-function, mouse or keyboard |
+| Calculator | Decimals to twelve digits, mouse or keyboard |
 | Disks | The volume, the drive under it, and what is stored |
 | Disk Sectors | Any sector of the disk, in hex |
 | About | Live memory bars, CPU, display and pointer |
@@ -101,17 +110,19 @@ controls minimise, maximise and close.
 
 | Installed by package | |
 |---|---|
-| Clock | Analogue face driven by the CMOS RTC (installed by default) |
-| Calendar | A month at a time, with notes (installed by default) |
-| Notepad | Text editor; asks before closing with unsaved changes |
-| Sheet | A small spreadsheet with formulas |
-| Paint | One-bit drawing pad with a pencil and an eraser |
+| Clock * | The time, an alarm, a timer and a stopwatch |
+| Calendar * | A month at a time, with notes |
+| Notepad * | Text editor with undo, find, and copy and paste |
+| Sheet * | A small spreadsheet: sums, `SUM`, `AVG`, `MIN`, `MAX` and `COUNT` |
+| Paint * | Brushes, colours, fill and undo; saves PNG pictures |
 | Tones | A step sequencer for the PC speaker |
 | Monitor | Memory, heap and files in use, and the heap over two minutes |
 | Puzzle, Snake | Two games |
 | Doom | If the build was given the engine and the game data |
 
-![Sheet, Clock and Notepad](docs/apps.png)
+Those with a * are there from the start.
+
+![Paint, Sheet, Tasks and Search](docs/apps.png)
 
 ![Files and the viewer](docs/files.png)
 
@@ -411,6 +422,8 @@ boot log and `df` both say so.
 | Spreadsheets | `book1.sheet`, one `A1=content` line per cell |
 | Snake high score | `snake.score` |
 | Tones patterns | `tones.seq` |
+| Tasks | `tasks.txt`, one `[ ] something` line each, `[x]` when done |
+| Alarm | `clock.state` |
 
 All of them are plain text you can `cat`, and the formats are the obvious
 ones, so the calendar file is readable without the calendar.
@@ -780,6 +793,8 @@ python3 tools/crypto-test.py       # the cryptography, against known answers
 python3 tools/page-test.py         # reading pages and packages, damaged ones too
 python3 tools/picture-test.py      # PNG, JPEG, GIF and gzip, against Pillow and zlib
 python3 tools/hid-test.py          # USB tablets and mice that describe themselves
+python3 tools/dec-test.py          # the numbers in Calculator and Sheet
+python3 tools/app-test.py          # every application, used with a mouse and keys
 python3 tools/net-test.py          # network, browser and packages, in QEMU
 python3 tools/volume-test.py       # saving, and losing power while saving
 python3 tools/boot-matrix.py       # every way of booting, in QEMU
@@ -877,9 +892,15 @@ kernel/gui.c       window manager, rail, system menu, app registry
 kernel/wall.c      the wallpaper
 kernel/settings.c  every setting, the themes, settings.conf
 kernel/apps.c      terminal, about, files, viewer, calculator, alerts
-kernel/apps2.c     package manager, settings, notepad, puzzle, clock, paint, monitor
+kernel/apps2.c     package manager, settings, puzzle, monitor
 kernel/apps3.c     disks, disk sectors
 kernel/apps4.c     calendar, sheet, snake, tones
+kernel/notepad.c   Notepad; clip.c is what it copies to
+kernel/paint.c     Paint
+kernel/clock.c     Clock, and the alarm and the timer behind it
+kernel/tasks.c     Tasks
+kernel/search.c    Search
+kernel/dec.c       decimal numbers, for Calculator, Sheet and Search
 kernel/doomapp.c   the Doom window; wadsrc.c finds its data, doom/ is the port
 kernel/shell.c     line editor and builtins
 kernel/pkg.c       package manager: catalogue, deps, install/remove
@@ -892,7 +913,7 @@ kernel/tls.c       TLS 1.3; crypto.c and x509.c are what it stands on
 kernel/roots.c     root certificates, generated by tools/mkroots.py
 kernel/http.c      addresses, HTTP, redirects, connections kept for reuse
 kernel/inflate.c   gzip and zlib, unpacking only
-kernel/picture.c   PNG, JPEG and GIF
+kernel/picture.c   PNG, JPEG and GIF; pngout.c writes PNG
 kernel/html.c      reads a page and lays it out
 kernel/browser.c   the Browser window
 
@@ -915,7 +936,8 @@ kernel/divmod64.c  64-bit division helpers, so no 32-bit libgcc is needed
 
 tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
 tools/boot-matrix.py   boot tests
-tools/crypto-test.py, page-test.py, picture-test.py, hid-test.py, net-test.py   the rest
+tools/app-test.py      uses every application
+tools/crypto-test.py, page-test.py, picture-test.py, hid-test.py, dec-test.py, net-test.py   the rest
 tools/mkupdate.py      packs a build for a running Orvix to update to
 tools/make-utm.py      packs the disk as a machine for UTM
 tools/mksite.sh        puts the web page together, with its own Orvix

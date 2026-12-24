@@ -155,6 +155,7 @@ static void on_key(struct regs *r)
 		case 0x4d: push(KEY_RIGHT  | mods); return;
 		case 0x47: push(KEY_HOME | mods);   return;
 		case 0x4f: push(KEY_END | mods);   return;
+		case 0x37: push(KEY_ALT | 'p');     return;	/* PrtSc */
 		case 0x53: push(ctrl && alt ? KEY_CAD : KEY_DELETE); return;
 		case 0x49: push(KEY_PGUP | mods);  return;
 		case 0x51: push(KEY_PGDN | mods);  return;

@@ -176,7 +176,7 @@ static void hid_keyboard(int slot, const u8 *r, int len)
 		if (!fresh)
 			continue;
 
-		key = hid_special(u);
+		key = u == 0x46 ? KEY_ALT | 'p' : hid_special(u);	/* PrtSc */
 		if (key == KEY_DELETE && ctrl && alt) {
 			key = KEY_CAD;
 		} else if (key && alt) {

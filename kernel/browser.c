@@ -1619,3 +1619,13 @@ void app_browser(const char *url)
 	if (!url && !B->editing)
 		edit_addr();
 }
+
+/* What Search passes on: the same as typing it in the address bar. */
+void app_browse(const char *words)
+{
+	app_browser(NULL);
+	if (!B)
+		return;
+	strzcpy(B->addr, words, URL_MAX);
+	go_typed();
+}

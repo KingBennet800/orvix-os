@@ -35,8 +35,8 @@ KEYS = {" ": "spc", ".": "dot", ",": "comma", "-": "minus", "/": "slash",
 ACCENT = (0xe0, 0x5a, 0x35)
 # The rail from the top, with every package that has an application.
 RAIL = ["Terminal", "Files", "Browser", "Notepad", "Calculator", "Sheet",
-        "Calendar", "Clock", "Paint", "Tones", "Puzzle", "Snake", "Packages",
-        "Monitor", "Disks", "Sectors", "Settings", "About"]
+        "Tasks", "Calendar", "Clock", "Paint", "Tones", "Puzzle", "Snake",
+        "Packages", "Monitor", "Disks", "Sectors", "Settings", "About"]
 
 
 class Orvix:
@@ -145,7 +145,7 @@ class Orvix:
 
     def open(self, i):
         """The i-th on the rail; where its contents start."""
-        y = 98 + i * 48 + (i > 7) * 13 + (i > 11) * 13
+        y = 98 + i * 48 + (i > 8) * 13 + (i > 12) * 13
         self.click(44, y)
         self.to(self.w - 5, self.h - 5)
         time.sleep(.6)
@@ -207,12 +207,12 @@ def report(ok, name, note=""):
 
 
 def first_half(o):
-    return poke(o, RAIL[:9])
+    return poke(o, RAIL[:10])
 
 
 def second_half(o):
     # Settings last: poking at those can change where everything is.
-    return poke(o, [n for n in RAIL[9:] if n != "Settings"] + ["Settings"])
+    return poke(o, [n for n in RAIL[10:] if n != "Settings"] + ["Settings"])
 
 
 def poke(o, names):
@@ -356,7 +356,7 @@ def writing(o):
 
 def drawing(o):
     ok = True
-    x, y, _ = o.open(8)
+    x, y, _ = o.open(RAIL.index("Paint"))
     X, Y = x + 10, y + 46 + 10			# the paper
     ink = lambda i: (x + 10 + 128 + 12 + 28 * i + 12, Y + 320 + 10 + 22)
     o.click(*ink(8))
@@ -382,7 +382,7 @@ def drawing(o):
         good, note = False, f"{e}: {got[:40]}"
     ok &= report(good, "Paint: a line, a fill, and a PNG others can read",
                  note)
-    o.key("alt-9")
+    o.key("alt-f", *"paint", "ret")
     o.type("e]]")
     o.drag((X + 150, Y + 150), (X + 250, Y + 150))
     a = o.shot().getpixel((X + 200, Y + 150))
@@ -414,9 +414,83 @@ def drawing(o):
     return ok
 
 
+def handy(o):
+    ok = True
+    o.key("alt-f")
+    o.type("(19.99+5)*3\n")
+    got = o.pasted()
+    ok &= report(got == "74.97", "Search: a sum", got)
+    o.cmd("write shopping.txt milk and saffron")
+    o.key("alt-f")
+    o.type("saffron\n")			# found by what is in it
+    time.sleep(.6)
+    a = o.front()
+    o.key("alt-w")
+    time.sleep(.3)
+    b = o.front()
+    ok &= report(a and b and a != b, "Search: a file by what is in it",
+                 (a, b))
+
+    o.open(RAIL.index("Tasks"))
+    o.type("water the plants\nring the dentist\nbuy bread\n")
+    o.key("up", "up", "ret", "down", "delete")
+    got = o.files().get("tasks.txt")
+    ok &= report(got == b"[x] water the plants\n[ ] buy bread\n",
+                 "Tasks: added, ticked off, deleted", got)
+    o.cmd("append tasks.txt [ ] call home")
+    time.sleep(1.5)
+    x, y, wide = o.open(RAIL.index("Tasks"))
+    o.click(x + 26, y + 60 + 2 * 34 + 16)
+    got = o.files().get("tasks.txt", b"")
+    ok &= report(got.endswith(b"[x] call home\n"),
+                 "Tasks: takes over what the terminal added", got)
+
+    o.cmd("timer 2s", "ring")
+    end = time.time() + 8
+    while "notice: Timer: Time is up." not in o.log() and time.time() < end:
+        time.sleep(.2)
+    a = o.shot().getpixel((o.w - 100, 40))
+    o.click(o.w - 100, 50)
+    time.sleep(.3)
+    b = o.shot().getpixel((o.w - 100, 40))
+    ok &= report("notice: Timer: Time is up." in o.log() and a != b,
+                 "Clock: a timer rings, and stops when clicked", (a, b))
+    x, y, wide = o.open(RAIL.index("Clock"))
+    o.click(x + 10 + 80 + 40, y + 26)
+    o.click(x + wide / 2 - 44, y + 75, 5)		# 7:30 to 12:30
+    o.click(x + wide / 2 + 44, y + 175, 5)		# and back to 12:05
+    o.key("spc")
+    got = o.files().get("clock.state")
+    ok &= report(got == b"alarm 12:05 on\n", "Clock: setting an alarm", got)
+
+    o.key("alt-1", "alt-p")
+    time.sleep(1)
+    w = o.front()
+    try:
+        im = Image.open(io.BytesIO(o.files().get("screenshot1.png", b"")))
+        im.load()
+        good = abs(im.width - w[2] - 20) < 6 and im.height > 300
+        note = (im.size, w)
+    except Exception as e:			# noqa: BLE001
+        good, note = False, e
+    ok &= report(good, "A screenshot of the window in front", note)
+
+    o.cmd("cp shopping.txt list.txt")
+    o.cmd("mv list.txt plan.txt")
+    out = o.cmd("find SAFFRON", "plan.txt: milk")
+    got = o.files()
+    ok &= report(got.get("plan.txt") == got.get("shopping.txt") ==
+                 b"milk and saffron\n" and "list.txt" not in got and
+                 "shopping.txt: milk and saffron" in out,
+                 "The terminal: cp, mv and find", out)
+    out = o.cmd("calc 1/8 + 2", "2.125")
+    ok &= report("2.125" in out, "The terminal: calc", out)
+    return ok
+
+
 def main():
     want = sys.argv[1:]
-    jobs = [j for j in (first_half, second_half, counting, writing, drawing)
+    jobs = [j for j in (first_half, second_half, handy, counting, writing, drawing)
             if not want or j.__name__ in want]
 
     def run(job, work):

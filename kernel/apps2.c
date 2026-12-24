@@ -3,7 +3,7 @@
  * Package Manager and Settings are here because they are the two that
  * change the system rather than just running in it: one decides which
  * applications exist, the other decides how all of them look and
- * behave. The small accessories -- Clock, Monitor, Puzzle -- follow, because they are what the Package Manager switches
+ * behave. The small accessories -- Monitor and Puzzle -- follow, because they are what the Package Manager switches
  * on and off, and it is useful to read the two halves together.
  */
 #include "gui.h"
@@ -824,6 +824,12 @@ static void settings_wheel(struct window *w, int notches)
 
 void app_settings(void)
 {
+	app_setting(S_THEME);
+}
+
+/* Settings, with this one selected. */
+void app_setting(int id)
+{
 	struct window *w = win_open("Settings", 0, 0, 720, 440);
 	struct settings_state *st;
 
@@ -834,8 +840,8 @@ void app_settings(void)
 		win_close(w);
 		return;
 	}
-	st->cat = SC_LOOK;
-	st->sel = S_THEME;
+	st->cat = cfg_cat(id);
+	st->sel = id;
 	set_say(st, "Changes are saved as you make them");
 	w->data = st;
 	w->min_w = 600;
@@ -1066,157 +1072,6 @@ void app_puzzle(void)
 	w->draw = puzzle_draw;
 	w->click = puzzle_click;
 	w->key = puzzle_key;
-	win_focus(w);
-}
-
-/* ================================================================== *
- * Clock
- *
- * An analogue face driven by the CMOS RTC, with the date and a digital
- * readout underneath. It ticks once a second through the window
- * manager's tick callback rather than redrawing the whole desktop.
- * ================================================================== */
-#define CL_FOOT 98
-
-/* The time is taken here, once a second, and not when drawing: something
- * moving in front of the clock repaints part of it at any moment, and
- * would paint that part with a later second than the rest. */
-static void clock_tick(struct window *w)
-{
-	rtc_read(w->data);
-	gui_damage_body(w);
-}
-
-/* Where a point at radius `r` and `num/den` of a turn clockwise from
- * twelve o'clock lands.
- *
- * A sixty-step sine table would be the obvious thing; this is a quarter
- * turn of one, mirrored, which is the same numbers in a quarter of the
- * space. The kernel's own code is built -mgeneral-regs-only and has no
- * floating point in it at all, so the trigonometry is a table.
- */
-static void cl_point(int cx, int cy, int r, int num, int den,
-		     int *ox, int *oy)
-{
-	static const s16 sin60[16] = {
-		0, 105, 208, 309, 407, 500, 588, 669,
-		743, 809, 866, 914, 951, 978, 995, 1000
-	};
-	int step = num * 60 / den;
-	int q = step % 15, quad = (step / 15) % 4;
-	int sn, cs;
-
-	switch (quad) {
-	case 0:  sn =  sin60[q];      cs =  sin60[15 - q]; break;
-	case 1:  sn =  sin60[15 - q]; cs = -sin60[q];      break;
-	case 2:  sn = -sin60[q];      cs = -sin60[15 - q]; break;
-	default: sn = -sin60[15 - q]; cs =  sin60[q];      break;
-	}
-
-	*ox = cx + sn * r / 1000;
-	*oy = cy - cs * r / 1000;
-}
-
-/* A hand: a line from the centre out to `r`. */
-static void cl_hand(int cx, int cy, int r, int num, int den, int thick,
-		    u32 color)
-{
-	int x, y;
-
-	cl_point(cx, cy, r, num, den, &x, &y);
-	fb_line(cx, cy, x, y, thick, color, 255);
-}
-
-/* An hour mark: a short tick at the rim, between two radii. Drawn as a
- * segment rather than as a long line with the inner part painted over,
- * because painting over an anti-aliased line leaves the line. */
-static void cl_tick(int cx, int cy, int inner, int outer, int num, int den,
-		    int thick, u32 color)
-{
-	int x0, y0, x1, y1;
-
-	cl_point(cx, cy, inner, num, den, &x0, &y0);
-	cl_point(cx, cy, outer, num, den, &x1, &y1);
-	fb_line(x0, y0, x1, y1, thick, color, 255);
-}
-
-static void clock_draw(struct window *w)
-{
-	const struct rtc_time t = *(const struct rtc_time *)w->data;
-	int cx = w->x + w->w / 2;
-	int face = (w->w < w->h - CL_FOOT ? w->w : w->h - CL_FOOT) - 36;
-	int cy = w->y + 18 + face / 2;
-	int r = face / 2;
-	char buf[32];
-	int i;
-
-	fb_circle(cx, cy, r, C_FIELD, 255);
-	fb_round_frame_aa(cx - r, cy - r, r * 2, r * 2, r, C_SEP, 255, 1);
-
-	/* Twelve marks, the quarters longer and darker. No numerals: at
-	 * this size they would be three pixels tall and read as dirt. */
-	for (i = 0; i < 12; i++) {
-		int quarter = (i % 3 == 0);
-
-		cl_tick(cx, cy, r - (quarter ? 18 : 13), r - 9, i, 12,
-			quarter ? 3 : 2,
-			quarter ? C_TEXT_2 : C_TEXT_3);
-	}
-
-	cl_hand(cx, cy, r * 55 / 100, (t.hour % 12) * 60 + t.min, 720, 5,
-		C_TEXT);
-	cl_hand(cx, cy, r * 80 / 100, t.min, 60, 3, C_TEXT);
-	if (cfg(S_SECONDS))
-		cl_hand(cx, cy, r * 84 / 100, t.sec, 60, 2, C_ACCENT);
-	fb_circle(cx, cy, 5, cfg(S_SECONDS) ? C_ACCENT : C_TEXT, 255);
-	fb_circle(cx, cy, 2, C_FIELD, 255);
-
-	{
-		int hh = t.hour, tw;
-		int y = w->y + w->h - CL_FOOT;
-		const char *half = cfg(S_CLOCK24) ? ""
-				 : (t.hour < 12 ? "am" : "pm");
-
-		if (!cfg(S_CLOCK24)) {
-			hh = hh % 12;
-			if (!hh)
-				hh = 12;
-		}
-		if (cfg(S_SECONDS))
-			snprintf(buf, sizeof(buf), "%u:%02u:%02u",
-				 hh, t.min, t.sec);
-		else
-			snprintf(buf, sizeof(buf), "%u:%02u", hh, t.min);
-		tw = fb_text_wf(buf, FONT_DISPLAY);
-		if (*half)
-			tw += 6 + fb_text_wf(half, FONT_UI);
-		fb_text_f(cx - tw / 2, y, buf, FONT_DISPLAY, C_TEXT);
-		fb_text_f(cx + tw / 2 - fb_text_wf(half, FONT_UI), y + 27,
-			  half, FONT_UI, C_TEXT_3);
-
-		ui_date(buf, sizeof(buf), &t);
-		fb_text_f(cx - fb_text_wf(buf, FONT_UI) / 2, y + 60, buf,
-			  FONT_UI, C_TEXT_3);
-	}
-}
-
-void app_clock(void)
-{
-	struct window *w = win_open("Clock", 0, 0, 300, 400);
-
-	if (!w)
-		return;
-	w->data = kcalloc(1, sizeof(struct rtc_time));
-	if (!w->data) {
-		win_close(w);
-		return;
-	}
-	rtc_read(w->data);
-	w->min_w = 240;
-	w->min_h = 300;
-	w->draw = clock_draw;
-	w->tick = clock_tick;
-	w->tick_ms = 1000;
 	win_focus(w);
 }
 

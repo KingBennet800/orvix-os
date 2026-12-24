@@ -189,7 +189,8 @@ static void pt_stroke(struct paint *p, int x, int y)
 	p->dirty = 1;
 }
 
-static int alike(u32 a, u32 b)
+/* How different two colours are, from 0 to 765. */
+static int apart(u32 a, u32 b)
 {
 	int s, d = 0, k;
 
@@ -197,7 +198,24 @@ static int alike(u32 a, u32 b)
 		k = (int)(a >> s & 255) - (int)(b >> s & 255);
 		d += k < 0 ? -k : k;
 	}
-	return d < 90;
+	return d;
+}
+
+static int alike(u32 a, u32 b) { return apart(a, b) < 90; }
+
+/* The edge of a smooth line is a mix of the line and what it was drawn on.
+ * Fill that with something else, and the old colour stays behind as a thin
+ * seam: so the pixel `b`, next to one that was filled and with `c` behind
+ * it, is mixed again with the new one in the same measure. */
+static void pt_seam(struct paint *p, u32 b, u32 c, u32 from, u32 ink)
+{
+	int near = apart(p->px[b], from), rest = apart(p->px[b], p->px[c]);
+	int all = apart(p->px[c], from);
+
+	if (all < 30 || near + rest > all + 24)
+		return;				/* it is no mix of the two */
+	p->px[b] = mix(p->px[c], ink, (u32)(rest * 255 / (near + rest)));
+	p->cover[b] = 2;
 }
 
 /* Everything of about this colour that hangs together. A pixel goes in the
@@ -230,6 +248,19 @@ static void pt_fill(struct paint *p, int x, int y)
 				p->cover[to[k]] = 1;
 				q[n++] = to[k];
 			}
+	}
+	for (i = 0; i < n; i++) {
+		u32 at = q[i], x1 = at % w;
+
+		if (x1 > 1 && !p->cover[at - 1] && !p->cover[at - 2])
+			pt_seam(p, at - 1, at - 2, from, ink);
+		if (x1 + 2 < w && !p->cover[at + 1] && !p->cover[at + 2])
+			pt_seam(p, at + 1, at + 2, from, ink);
+		if (at >= w * 2 && !p->cover[at - w] && !p->cover[at - w * 2])
+			pt_seam(p, at - w, at - w * 2, from, ink);
+		if (at + w * 2 < all && !p->cover[at + w] &&
+		    !p->cover[at + w * 2])
+			pt_seam(p, at + w, at + w * 2, from, ink);
 	}
 	big_free(q, all * 4);
 	p->dirty = 1;

@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.5.1"
+#define ORVIX_VERSION "1.6.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Paint draws again, and the mouse wheel goes the right way"
+#define ORVIX_NEWS "Search, Tasks, alarms and screenshots, a better Notepad, and Paint in colour"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -483,6 +483,7 @@ void fb_blit_fit(int x, int y, int w, int h, const u32 *src, int sw, int sh,
 		 u32 border);
 /* alpha << 24 | rgb with the alpha multiplied in; any size to any size */
 void fb_image(int x, int y, int w, int h, const u32 *src, int sw, int sh);
+void fb_read(int x, int y, int w, int h, u32 *dst);	/* physical pixels */
 void fb_frame(int x, int y, int w, int h, u32 c);	/* 1px outline */
 void fb_hline(int x, int y, int w, u32 c);
 void fb_vline(int x, int y, int h, u32 c);
