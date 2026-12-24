@@ -16,6 +16,7 @@
  * that rectangle.
  */
 #include "gui.h"
+#include "icon.h"
 #include "picture.h"
 #include "net.h"
 #include "opk.h"
@@ -1442,6 +1443,28 @@ static void clock_words(const struct rtc_time *t, char *hm, char *day, int n)
 	snprintf(day, (size_t)n, "%d %.3s", t->day, ui_month(t->month));
 }
 
+/* What stands for an application, wherever one does. A package that brings a
+ * program brings a mark for it too, and that goes on a tile of its own. */
+static void tile_picture(int i, int cx, int cy, int s, int dim)
+{
+	u32 hue = hue_of(&rail[i]);
+	int own = rail[i].app >= APP_COUNT;
+
+	s &= ~1;
+	if (!own && icon_draw(rail[i].mark, cx, cy, s,
+			      dim ? ICON_DIM :
+			      cfg(S_THEME) == 3 ? ICON_GREY : ICON_PLAIN))
+		return;
+	if (dim)
+		hue = rgb_mix(hue, 0x9a9aa4, 75, 100);
+	fb_round_gradient(cx - s / 2, cy - s / 2, s, s, s * 13 / 44,
+			  rgb_mix(hue, 0xffffff, 16, 100), hue);
+	if (own)
+		pkg_app_icon(rail[i].app, cx, cy, C_WHITE);
+	else
+		rail_mark(rail[i].mark, cx, cy, C_WHITE);
+}
+
 static void draw_dock(void)
 {
 	struct rtc_time t;
@@ -1466,8 +1489,7 @@ static void draw_dock(void)
 	for (i = 0; i < NRAIL; i++) {
 		struct window *p;
 		int hot = rail_hot == i, kept = kept_back(rail[i].name);
-		int s = RAIL_TILE, r = s * 13 / 44, my;
-		u32 hue = hue_of(&rail[i]);
+		int s = RAIL_TILE;
 
 		if (!rail_shown(i))
 			continue;
@@ -1478,15 +1500,7 @@ static void draw_dock(void)
 				      C_TEXT, 50);
 		last = rail[i].group;
 
-		if (kept)
-			hue = rgb_mix(hue, 0x9a9aa4, 75, 100);
-		fb_round_gradient(x, y, s, s, r, rgb_mix(hue, 0xffffff, 16, 100),
-				  hue);
-		my = y + s / 2;
-		if (rail[i].app >= APP_COUNT)
-			pkg_app_icon(rail[i].app, x + s / 2, my, C_WHITE);
-		else
-			rail_mark(rail[i].mark, x + s / 2, my, C_WHITE);
+		tile_picture(i, x + s / 2, y + s / 2, s, kept);
 		if (kept) {			/* a small padlock */
 			int lx = x + s - 9, ly = y + s - 12;
 
@@ -1592,28 +1606,24 @@ static void draw_rail(void)
 		is_focus = p && p == win_front();
 		hot = (rail_hot == i);
 
-		/* The tile you are in is filled. One that is open somewhere
-		 * else has a dot beside it. */
+		/* The one you are in has a bar beside it. One that is open
+		 * somewhere else has a dot. */
+		if (hot)
+			fb_round_rect_aa(tx, ty, tw2, side, 10, C_WHITE, 34);
 		if (is_focus)
-			fb_round_rect_aa(tx, ty, tw2, side, 10, C_FILL, 255);
-		else if (hot)
-			fb_round_rect_aa(tx, ty, tw2, side, 10, C_WHITE, 26);
-		if (p && !is_focus)
+			fb_round_rect_aa(RAIL_LEFT ? rx + 3 : rx + rw - 6,
+					 rail[i].y + RAIL_TILE / 2 - 8, 3, 16,
+					 1, C_ACCENT, 255);
+		else if (p)
 			fb_circle(RAIL_LEFT ? rx + 6 : rx + rw - 6,
 				  rail[i].y + RAIL_TILE / 2, 2, C_ACCENT, 255);
 
 		{
-			u32 ink = is_focus ? C_WHITE : hot || p ? lit : rest;
 			int mx = rx + rw / 2, my = rail[i].y + RAIL_TILE / 2;
 			int kept = kept_back(rail[i].name);
 
-			if (kept && !hot)
-				ink = RGB(0x5c, 0x5c, 0x66);
-
-			if (rail[i].app >= APP_COUNT)
-				pkg_app_icon(rail[i].app, mx, my, ink);
-			else
-				rail_mark(rail[i].mark, mx, my, ink);
+			tile_picture(i, mx, my, RAIL_TILE > 34 ? 32 :
+				     RAIL_TILE - 1, kept);
 			if (kept) {		/* a small padlock */
 				fb_circle(mx + 12, my + 8, 8, C_RAIL, 255);
 				fb_round_frame_aa(mx + 9, my + 2, 7, 9, 3, lit,
@@ -2380,9 +2390,15 @@ static void draw_idle(void)
 }
 
 /* A tile's picture, for Search to draw. */
-void rail_picture(int i, int cx, int cy, u32 ink)
+void rail_picture(int i, int cx, int cy, int size)
 {
-	rail_mark(i == -2 ? 2 : i < 0 ? 16 : rail[i].mark, cx, cy, ink);
+	int mark = i == -2 ? 2 : 16, k;
+
+	for (k = 0; i < 0 && k < NRAIL; k++)
+		if (rail[k].mark == mark && rail[k].app < APP_COUNT)
+			i = k;
+	if (i >= 0)
+		tile_picture(i, cx, cy, size, 0);
 }
 
 /* ------------------------------------------------------------------ *
@@ -3109,7 +3125,7 @@ void gui_run(void)
 	u8  last_btn = 0;
 	int last_mx = -1, last_my = -1;
 	u32 last_clock = 0, last_fs = 0;
-	int last_min = -1, last_caps = 0;
+	int last_min = -1, last_day = 0, last_caps = 0;
 	u32 usb_check_at = timer_ms() + USB_CHECK_MS;
 	int usb_checked = 0;
 
@@ -3249,12 +3265,16 @@ void gui_run(void)
 				last_min = t.min;
 				if (NEW_LOOK)
 					damage_mark();	/* all of the dock */
+				else if (t.day != last_day)	/* Calendar */
+					gui_damage(RAIL_X, RAIL_Y, RAIL_W,
+						   RAIL_H);
 				else
 					gui_damage(RAIL_X, RAIL_Y + RAIL_H - 60,
 						   RAIL_W, 60);
 				if (!win_front())
 					gui_damage(DESK_X, 0, DESK_W, NEW_LOOK ?
 						   DESK_H : IDLE_Y + IDLE_H);
+				last_day = t.day;
 			}
 			/* Anything changed on the filesystem gets written
 			 * out here, once the changes have stopped coming. */

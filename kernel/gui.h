@@ -218,7 +218,7 @@ void gui_notice(const char *head, const char *body, int rings);
 int         rail_entries(void);
 const char *rail_entry(int i);		/* NULL if it is not on the rail */
 void        rail_reveal(int i);
-void        rail_picture(int i, int cx, int cy, u32 ink);
+void        rail_picture(int i, int cx, int cy, int size);
 					/* -1 Settings, -2 Packages */
 void app_monitor(void);
 void app_packages(void);

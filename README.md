@@ -179,6 +179,14 @@ at least 4.5:1, the WCAG AA line. An accent is several colours for that
 reason: the one you picked, a darker one that white text is legible on, and
 one that can be read as text on the window.
 
+### Icons
+
+The applications' icons are SVG files, in `design/icons`. The kernel draws
+them with the same code that shows an SVG in Preview, at the size the display
+wants, so they are as sharp at 200% as at 100%. The Calendar's has today's
+date on it. After changing one, `python3 tools/mkicons.py` packs them into
+the kernel.
+
 ### The new look, in beta
 
 ![The new look](docs/new-look.png)
@@ -962,6 +970,7 @@ kernel/vec.c       fills and strokes shapes; glyph.c, glyphs.c, letters as shape
 kernel/svg.c       SVG
 kernel/pdf.c       reads a PDF; pdfcrypt, pdffunc, pdffont, pdfpic, pdfdraw
 kernel/unpack.c    LZW, fax, run lengths and the rest of what packs them
+kernel/icon.c      the applications' icons; icons.c, packed
 kernel/preview.c   the Preview window; co.c, work done a bit at a time
 kernel/html.c      reads a page and lays it out
 kernel/browser.c   the Browser window
@@ -993,6 +1002,7 @@ tools/mksite.sh        puts the web page together, with its own Orvix
 site/                  the web page
                        of the tests
 tools/mkpkg.py         builds a package; sdk/ is what programs build against
+tools/mkicons.py       packs the icons in design/icons
 tools/mkroots.py       bakes the root certificates
 tools/mkfont.py        bakes the font atlases
 tools/mkiso.sh         builds the CD image

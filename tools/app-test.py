@@ -612,6 +612,18 @@ def new_look(o):
     ok = report(min(light[1:3]) > max(light[0], light[3]) + 60,
                 "new look: a dock, in the middle", light)
 
+    # Every application has a picture, and one of its own. The plain marks
+    # that stand in for one that will not draw have a handful of colours.
+    seen, few = set(), []
+    for i, name in enumerate(RAIL):
+        x = left + 56 + 52 * i + 13 * ((i > 9) + (i > 13)) + 4
+        tile = im.crop((x, y - 14, x + 36, y + 14))
+        seen.add(tile.tobytes())
+        if len(tile.getcolors(9999)) < 60:
+            few.append(name)
+    ok &= report(len(seen) == len(RAIL) and not few,
+                 "every application has its own icon", few)
+
     # Over every tile and away again: nothing may be left behind, and glass
     # that was blurred twice would be.
     for x in range(left + 4, o.w - left, 26):

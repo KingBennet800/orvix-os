@@ -137,6 +137,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
         kernel/search.c kernel/tasks.c kernel/clock.c \
         kernel/limited.c kernel/co.c kernel/preview.c kernel/vec.c \
+        kernel/icon.c kernel/icons.c \
         kernel/glyph.c kernel/glyphs.c kernel/svg.c kernel/picmore.c \
         kernel/webp.c kernel/unpack.c kernel/pdf.c kernel/pdfcrypt.c \
         kernel/pdffunc.c kernel/pdffont.c kernel/pdfpic.c kernel/pdfdraw.c
