@@ -1,6 +1,9 @@
 Cantarell: Copyright 2009-2011 Understanding Limited, 2010-2011 Jakub Steiner.
 JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors.
 Both are cut down here to the letters the page uses, and are under this licence.
+Inside Orvix there are also letters cut from Liberation 2: digitized data copyright
+(c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine; copyright
+(c) 2012 Red Hat, Inc. with Reserved Font Name Liberation. The same licence.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

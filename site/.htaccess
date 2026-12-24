@@ -28,7 +28,7 @@ AddType font/woff2 .woff2
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 
   # Short addresses that can be said out loud.
-  RewriteRule ^(demo|try)/?$ /#machine [R=302,NE,L]
+  RewriteRule ^try/?$ /demo [R=302,L]
   RewriteRule ^(install|download|get)/?$ /#install [R=302,NE,L]
   RewriteRule ^(apps|colours)/?$ /#$1 [R=302,NE,L]
   RewriteRule ^iso/?$ /downloads/orvix.iso [R=302,L]

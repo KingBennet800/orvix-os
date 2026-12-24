@@ -142,40 +142,54 @@ static int make(void)
 	return 1;
 }
 
-static u32 mix(u32 a, u32 b, int n, int d)
+/* The same cloth by day, for the new look: what is in the shade, the cloth
+ * itself and where the sun is on it, for each accent. */
+static const u32 day[6][3] = {
+	{ 0x6e1a3c, 0xe8603a, 0xffdcb4 },	/* vermilion */
+	{ 0x1c1f70, 0x5b70f2, 0xcfe8ff },	/* indigo    */
+	{ 0x0f4848, 0x3fa060, 0xe6f7ac },	/* moss      */
+	{ 0x86360f, 0xeda424, 0xfff2bf },	/* amber     */
+	{ 0x391a70, 0x9d59d0, 0xffcdea },	/* plum      */
+	{ 0x0c385e, 0x22a3a3, 0xc8f7e2 },	/* teal      */
+};
+
+/* The three colours it runs through, darkest first. Returns where along the
+ * 256 the middle one is. */
+static int colours(u32 *c)
 {
-	u32 out = 0;
-	int s;
+	const u32 *d = day[cfg(S_ACCENT)];
+	int i, dark = C_WIN < 0x808080;		/* near enough */
 
-	for (s = 0; s < 24; s += 8) {
-		int x = (int)(a >> s & 0xff), y = (int)(b >> s & 0xff);
-
-		out |= (u32)(x + (y - x) * n / d) << s;
+	if (!NEW_LOOK) {
+		c[0] = C_TRACK;
+		c[1] = rgb_mix(C_TRACK, C_ACCENT, 38, 100);
+		c[2] = rgb_mix(C_ACCENT, 0xffffff, 10, 100);
+		return 110;
 	}
-	return out;
+	for (i = 0; i < 3; i++)
+		c[i] = dark ? rgb_mix(d[i], 0x08080c, 30 + i * 12, 100) : d[i];
+	return 84;
 }
 
 /* Paint whatever part of the desktop needs it. Returns 0 if there is no
  * picture to paint, which leaves the caller to fill it in some other way. */
 int wall_paint(void)
 {
-	static u32 lut[256], from, to;
+	static u32 lut[256], was[3];
 	static int asked;
-	int i, n;
+	u32 c[3];
+	int i, n, mid;
 
 	if (failed || (!light && !make()))
 		return 0;
 
-	if (from != C_TRACK || to != C_ACCENT) {
-		u32 mid, top;
-
-		from = C_TRACK;
-		to   = C_ACCENT;
-		mid  = mix(from, to, 38, 100);
-		top  = mix(to, 0xffffff, 10, 100);
+	mid = colours(c);
+	if (memcmp(c, was, sizeof(c))) {
+		memcpy(was, c, sizeof(c));
 		for (i = 0; i < 256; i++)
-			lut[i] = i < 110 ? mix(from, mid, i, 110)
-					 : mix(mid, top, i - 110, 145);
+			lut[i] = i < mid ? rgb_mix(c[0], c[1], i, mid)
+					 : rgb_mix(c[1], c[2], i - mid,
+						   255 - mid);
 		n = fb_phys_width() * fb_phys_height();
 		/* Four times the memory, but painting it is then a copy. */
 		if (!ready && !asked && mem_free_kb() / 16 > (u32)n / 256)

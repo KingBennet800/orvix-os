@@ -393,11 +393,11 @@ static void set_report(struct settings_state *st, int id)
 		set_say(st, "Admin");
 		return;
 	}
-	cfg_value_text(id, v, sizeof(v));
 	if (id == S_SCALE && cfg(id) && cfg(id) * 50 + 50 != fb_scale())
 		set_say(st, "This screen only has room for %d%%", fb_scale());
 	else
-		set_say(st, "%s = %s", cfg_key(id), v);
+		set_say(st, "%s = %s", cfg_key(id),
+			cfg_value_text(id, v, sizeof(v)));
 }
 
 /* Where a picker goes, for drawing it and for clicking on it: one place,
@@ -571,7 +571,10 @@ static void settings_draw(struct window *w)
 		int cy = w->y + 40 + i * 34;
 		int on = (st->cat == i);
 
-		if (on) {
+		if (on && NEW_LOOK) {
+			fb_round_rect_aa(w->x + 8, cy, SET_CATW - 17, 30, 10,
+					 C_WIN, 255);
+		} else if (on) {
 			fb_fill(w->x, cy, 3, 30, C_ACCENT);
 			fb_fill(w->x + 3, cy, SET_CATW - 4, 30, C_WIN);
 		}
@@ -624,6 +627,14 @@ static void settings_draw(struct window *w)
 		ui_hairline(lx + 8, ry + rh - 1, lw);
 	}
 
+	if (st->cat == SC_BETA && n < visible) {
+		ui_text_fit(lx + 8, ly + n * rh + 14, lw - 16,
+			    "What is here works, and is not finished.", FONT_UI,
+			    C_TEXT_2);
+		ui_text_fit(lx + 8, ly + n * rh + 14 + UI_LINE, lw - 16,
+			    "Switch it off and all is as it was.", FONT_UI,
+			    C_TEXT_2);
+	}
 	if (n > visible)
 		ui_scrollbar(w->x + w->w - 10, ly, visible * rh, st->top, n,
 			     visible);

@@ -125,6 +125,10 @@ static struct setting tbl[S_COUNT] = {
 	[S_SERIAL] = BOOL("system.serial", "Mirror to serial",
 			  "Copy console output to COM1",
 			  SC_SYSTEM, 1),
+
+	[S_NEW_LOOK] = BOOL("beta.look", "New look",
+			    "A dock, a brighter desktop, softer windows",
+			    SC_BETA, 0),
 };
 
 /* ------------------------------------------------------------------ *
@@ -181,11 +185,37 @@ static const u32 accents[6][5] = {
 	{ 0x8b4bb8, 0x8b4bb8, 0x76409c, 0x8548b1, 0xb964f5 },	/* plum      */
 	{ 0x1f8c8c, 0x1d8181, 0x186d6d, 0x197070, 0x229b9b },	/* teal      */
 };
-#define THEME_INK 1			/* the one with dark windows */
+enum { THEME_PAPER, THEME_INK, THEME_SLATE, THEME_MONO };
 
 u32 cfg_accent(int i)
 {
 	return accents[i][0];
+}
+
+/* The new look has a little of the accent in all of its greys. Mono stays
+ * without any. */
+static void tint(void)
+{
+	static const struct { u8 what, much; } wash[] = {
+		{ TH_WIN, 4 }, { TH_HEAD, 9 }, { TH_HEAD_OFF, 6 },
+		{ TH_SEP, 17 }, { TH_CHIP, 13 }, { TH_FIELD, 0 },
+		{ TH_DWIN, 5 }, { TH_DHEAD, 9 }, { TH_DHEAD_OFF, 7 },
+		{ TH_DSEP, 18 },
+	};
+	int t = tbl[S_THEME].value, i;
+	u32 a = accents[tbl[S_ACCENT].value][0];
+
+	theme[TH_RAIL] = t == THEME_INK ? rgb_mix(0x141419, a, 8, 100)
+					: 0xffffff;
+	if (t == THEME_MONO)
+		return;
+	for (i = 0; i < (int)(sizeof(wash) / sizeof(wash[0])); i++) {
+		int w = wash[i].what, dark = w >= TH_DWIN || t == THEME_INK;
+		u32 base = t == THEME_PAPER && !dark ? 0xffffff :
+			   dark && w >= TH_DWIN ? 0x101014 : theme[w];
+
+		theme[w] = rgb_mix(base, a, wash[i].much, 100);
+	}
 }
 
 static void theme_apply(void)
@@ -231,6 +261,8 @@ static void theme_apply(void)
 	theme[TH_ACCENT_D]  = accents[a][4];
 	theme[TH_OK]        = 0x2f8f6f;
 	theme[TH_WARN]      = 0xd99a2b;
+	if (tbl[S_NEW_LOOK].value)
+		tint();
 }
 
 /* ------------------------------------------------------------------ *
@@ -257,7 +289,7 @@ const char *cfg_choice(int id, int i)
 const char *cfg_cat_name(int c)
 {
 	static const char *const names[SC_COUNT] = {
-		"Appearance", "Layout", "Behaviour", "System"
+		"Appearance", "Layout", "Behaviour", "System", "Beta"
 	};
 
 	return (c >= 0 && c < SC_COUNT) ? names[c] : "?";
@@ -267,8 +299,10 @@ const char *cfg_cat_name(int c)
  * These are the ones something was derived from. */
 static void apply(int id)
 {
-	if (id == S_THEME || id == S_ACCENT)
+	if (id == S_THEME || id == S_ACCENT || id == S_NEW_LOOK)
 		theme_apply();
+	if (id == S_NEW_LOOK)
+		gui_refit();
 	if (id == S_SCALE)
 		gui_apply_scale();
 	gui_invalidate();
@@ -336,6 +370,7 @@ void cfg_reset_all(void)
 		tbl[i].value = tbl[i].def;
 	apply(S_THEME);
 	apply(S_SCALE);
+	gui_refit();
 	cfg_write_file();
 }
 

@@ -525,7 +525,8 @@ static void page_start(void)
 	int n = 0, i, k = 0;
 	char a[20];
 
-	n = put(n, "<title>Orvix Browser</title><h1>Orvix Browser</h1>"
+	n = put(n, "<title>Orvix Browser (Beta)</title>"
+		   "<h1>Orvix Browser <small>Beta</small></h1>"
 		   "<form action='" SEARCH "'><input name=q size=36 "
 		   "placeholder='Search the web'> <input type=submit "
 		   "value=Search></form><p><small>");
@@ -563,9 +564,10 @@ static void page_start(void)
 		n = put(n, "</ul>");
 	n = put(n, "<h3>What to expect</h3><p>Pages are set in the desktop's "
 		"own type from their HTML, with their pictures (PNG, JPEG, "
-		"WebP, GIF, SVG and more), and PDFs open in Preview. There is no CSS and no JavaScript, so sites that are "
-		"really programs will come out empty. Links, tables, lists "
-		"and forms work.<p>Keys: "
+		"WebP, GIF, SVG and more), and PDFs open in Preview. There is "
+		"no CSS and no JavaScript, so sites that are really programs "
+		"will come out empty. Links, tables, lists and forms work. "
+		"It is a beta: some pages will look wrong.<p>Keys: "
 		"<b>Tab</b> moves through links, <b>Enter</b> opens one, "
 		"<b>Backspace</b> goes back, <b>Ctrl-L</b> is the address, "
 		"<b>Ctrl-R</b> loads again.");

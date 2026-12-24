@@ -143,13 +143,17 @@
     a.addEventListener('click', function (e) { e.preventDefault(); M.start(); var r = box.getBoundingClientRect(); scrollTo({ top: r.top + scrollY + (box.offsetHeight - innerHeight) * .82, behavior: still ? 'auto' : 'smooth' }); history.replaceState(null, '', '#machine'); });
   });
   /* A link from somewhere else, or a short one like /demo, to a part of the page. */
-  addEventListener('load', function () {      /* after the browser's own jump, which lands where the part begins */
-    var el = /^#[a-z]+$/.test(location.hash) && $(location.hash);
-    if (el) setTimeout(function () {
-      if (el === box) M.start();
-      scrollTo({ top: el.getBoundingClientRect().top + scrollY + (el === box ? (box.offsetHeight - innerHeight) * .82 : 0), behavior: 'instant' });
-    }, 80);
-  });
+  /* At once, and again when everything has arrived and the browser has made its own jump, which lands where
+     the part begins. Not if somebody has started reading by then. */
+  var linked = /^#[a-z]+$/.test(location.hash) && $(location.hash), moved = false;
+  function land() {
+    if (!linked || moved) return;
+    if (linked === box) M.start();
+    scrollTo({ top: linked.getBoundingClientRect().top + scrollY + (linked === box ? (box.offsetHeight - innerHeight) * .82 : 0), behavior: 'instant' });
+  }
+  ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(function (e) { addEventListener(e, function () { moved = true; }, { passive: true, once: true }); });
+  setTimeout(land, 0);
+  addEventListener('load', function () { setTimeout(land, 80); });
   function clock() {
     var d = new Date(); $('.rail__clock b').textContent = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
     $('.rail__clock span').textContent = d.getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];

@@ -20,7 +20,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import orvixvol  # noqa: E402
@@ -586,10 +586,76 @@ def looking(o):
     return ok
 
 
+def new_look(o):
+    """The dock and the rest of it, from Settings and back again."""
+    for p in ("tones", "puzzle", "snake", "monitor"):
+        o.cmd("pkg install " + p, "installed")
+    o.cmd("clear")
+    before = o.shot()
+    o.key("alt-f")
+    time.sleep(.5)
+    o.type("settings\n")
+    time.sleep(.8)
+    o.key("tab", "tab", "tab", "tab", "right")
+    time.sleep(1.5)
+    o.to(o.w // 2, 60)
+    time.sleep(.4)
+    im = o.shot()
+    y = o.h - 45                        # the middle of the dock
+    # The mark, a tile for everything on the rail, two rules, "..." and the
+    # clock: what kernel/gui.c lays out.
+    wide = 56 + 52 * len(RAIL) + 2 * 13 + 124
+    left = (o.w - wide) // 2
+    px = im.load()
+    light = [sum(px[x, y - 28]) for x in
+             (left - 40, left + 40, o.w - left - 40, o.w - left + 40)]
+    ok = report(min(light[1:3]) > max(light[0], light[3]) + 60,
+                "new look: a dock, in the middle", light)
+
+    # Over every tile and away again: nothing may be left behind, and glass
+    # that was blurred twice would be.
+    for x in range(left + 4, o.w - left, 26):
+        o.to(x, y)
+    o.to(o.w // 2, 60)
+    time.sleep(.6)
+    crop = (0, 0, o.w - left - 120, o.h)        # not the clock
+    diff = ImageChops.difference(im.crop(crop), o.shot().crop(crop))
+    ok &= report(not diff.getbbox(), "new look: the pointer leaves no trace",
+                 diff.getbbox())
+
+    # A window over the glass and back.
+    o.key("alt-w", "alt-w")
+    time.sleep(.6)
+    o.key("alt-1")
+    time.sleep(1)
+    a = o.shot()
+    tile = left + 56 + 22                       # the first, for Terminal
+    o.click(tile + 52, y)
+    time.sleep(.8)
+    b = o.shot()
+    ok &= report(ImageChops.difference(a, b).crop((0, 0, o.w, o.h - 90))
+                 .getbbox() is not None, "new look: a tile opens its window")
+    o.key("alt-w")
+    o.to(o.w // 2, 60)
+    time.sleep(.5)
+    diff = ImageChops.difference(a.crop(crop), o.shot().crop(crop))
+    box = diff.getbbox()
+    # All but the Terminal's cursor, which blinks.
+    ok &= report(not box or box[2] - box[0] < 20,
+                 "new look: and leaves the desktop as it was", box)
+    o.type("set beta.look off\n")
+    time.sleep(1.5)
+    rail = (14, 14, 74, 60)                     # the mark, and round it
+    diff = ImageChops.difference(before.crop(rail), o.shot().crop(rail))
+    ok &= report(not diff.getbbox(), "new look: off, and the rail is back",
+                 diff.getbbox())
+    return ok
+
+
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (first_half, second_half, handy, counting, writing, drawing,
-                          looking)
+                          looking, new_look)
             if not want or j.__name__ in want]
 
     def run(job, work):

@@ -294,10 +294,24 @@ static int waste(const struct rect *a, const struct rect *b)
 
 /* Several places at once, because the clock and a line of text are at
  * opposite ends of the screen and what lies between is most of it. */
+static void frosted(int i, struct rect *r);
+
 void gui_damage(int x, int y, int w, int h)
 {
-	struct rect r;
+	struct rect r, g;
 	int i, best = 0;
+
+	/* What is frosted is blurred from all of what is behind it, so it is
+	 * painted again as a whole or not at all. */
+	for (i = 0; i < 3 && NEW_LOOK && w > 0 && h > 0; i++) {
+		frosted(i, &g);
+		if (g.w && x < g.x + g.w && g.x < x + w && y < g.y + g.h &&
+		    g.y < y + h) {
+			r.x = x; r.y = y; r.w = w; r.h = h;
+			r = both(&r, &g);
+			x = r.x; y = r.y; w = r.w; h = r.h;
+		}
+	}
 
 	if (x < 0)                 { w += x; x = 0; }
 	if (y < 0)                 { h += y; y = 0; }
@@ -376,7 +390,7 @@ static void work_area(int *x, int *y, int *w, int *h)
 	*x = DESK_X + pad;
 	*y = pad + HEADER_H;
 	*w = DESK_W - pad * 2;
-	*h = fb_height() - pad * 2 - HEADER_H;
+	*h = DESK_H - pad * 2 - HEADER_H;
 }
 
 static void win_clamp(struct window *w)
@@ -387,13 +401,15 @@ static void win_clamp(struct window *w)
 	if (w->w < w->min_w) w->w = w->min_w;
 	if (w->h < w->min_h) w->h = w->min_h;
 	if (w->w > DESK_W - 16) w->w = DESK_W - 16;
-	if (w->h > fb_height() - HEADER_H - 16)
-		w->h = fb_height() - HEADER_H - 16;
+	if (w->h > DESK_H - HEADER_H - 16)
+		w->h = DESK_H - HEADER_H - 16;
 
 	if (w->y < HEADER_H + 6)
 		w->y = HEADER_H + 6;
 	if (w->y > fb_height() - 40)
 		w->y = fb_height() - 40;
+	if (NEW_LOOK && w->y > DESK_H - 2)	/* not under the dock */
+		w->y = DESK_H - 2;
 	if (w->x + w->w < minx + 80)
 		w->x = minx + 80 - w->w;
 	if (w->x > maxx - 80)
@@ -675,15 +691,34 @@ int ui_eyebrow_w(const char *s)
 
 void ui_card(int x, int y, int w, int h)
 {
+	if (NEW_LOOK) {
+		fb_round_rect_aa(x, y, w, h, 14, C_FIELD, 255);
+		return;
+	}
 	fb_round_rect_aa(x, y, w, h, 8, C_FIELD, 255);
 	fb_round_frame_aa(x, y, w, h, 8, C_SEP, 255, 1);
 }
 
 void ui_sunken(int x, int y, int w, int h)
 {
-	fb_round_rect_aa(x, y, w, h, 6, C_FIELD, 255);
-	fb_round_frame_aa(x, y, w, h, 6, C_SEP, 255, 1);
+	int r = NEW_LOOK ? 10 : 6;
+
+	fb_round_rect_aa(x, y, w, h, r, C_FIELD, 255);
+	fb_round_frame_aa(x, y, w, h, r, C_SEP, 255, 1);
 }
+
+/* The tag on what works, and is not finished. */
+int ui_beta(int x, int y)
+{
+	int w = fb_text_wf("Beta", FONT_UI_BOLD) + 14;
+
+	fb_round_rect_aa(x, y, w, 20, 10, C_FILL, 255);
+	fb_text_f(x + 7, y + (20 - fb_font_line(FONT_UI_BOLD)) / 2, "Beta",
+		  FONT_UI_BOLD, C_WHITE);
+	return w;
+}
+
+static int is_beta(const char *name) { return !strcmp(name, "Browser"); }
 
 void ui_shadow_frame(int x, int y, int w, int h)
 {
@@ -696,6 +731,7 @@ void ui_button(int x, int y, int w, int h, const char *label,
 {
 	u32 bg, fg;
 	int tw = fb_text_wf(label, FONT_UI);
+	int r = !NEW_LOOK ? 7 : h < w ? h / 2 : w / 2;
 
 	if (style == BTN_PRIMARY) {
 		bg = pressed ? C_FILL_D : C_FILL;
@@ -713,9 +749,9 @@ void ui_button(int x, int y, int w, int h, const char *label,
 	}
 
 	if (style != BTN_QUIET || pressed)
-		fb_round_rect_aa(x, y, w, h, 7, bg, 255);
-	if (style == BTN_NORMAL)
-		fb_round_frame_aa(x, y, w, h, 7, C_SEP, 255, 1);
+		fb_round_rect_aa(x, y, w, h, r, bg, 255);
+	if (style == BTN_NORMAL && !NEW_LOOK)
+		fb_round_frame_aa(x, y, w, h, r, C_SEP, 255, 1);
 
 	fb_text_f(x + (w - tw) / 2, y + (h - fb_font_line(FONT_UI)) / 2,
 		  label, FONT_UI, fg);
@@ -845,6 +881,7 @@ struct launcher {
 	int  mark;			/* which glyph rail_mark draws  */
 	int  group;			/* a rule is drawn between them */
 	int  y;				/* set at layout                */
+	int  x;				/* the same, on the dock        */
 };
 
 static void lx_term(void)  { app_terminal(); }
@@ -875,29 +912,29 @@ static void lx_prev(void)  { app_preview(NULL); }
 #define RAIL_MAX 32
 static struct launcher rail[RAIL_MAX] = {
 	/* what you work in */
-	{ "Terminal",   "Terminal",            APP_NONE,    lx_term,   0, 0, 0 },
-	{ "Files",      "Files",               APP_NONE,    lx_files,  1, 0, 0 },
-	{ "Browser",    "Browser",             APP_NONE,    lx_web,   18, 0, 0 },
-	{ "Notepad",    NULL,                  APP_NOTEPAD, lx_note,   4, 0, 0 },
-	{ "Calculator", "Calculator",          APP_NONE,    lx_calc,   3, 0, 0 },
-	{ "Sheet",      NULL,                  APP_SHEET,   lx_sheet,  9, 0, 0 },
-	{ "Tasks",      "Tasks",               APP_NONE,    lx_tasks, 19, 0, 0 },
-	{ "Calendar",   "Calendar",            APP_CALENDAR, lx_cal,  10, 0, 0 },
-	{ "Clock",      "Clock",               APP_CLOCK,   lx_clock,  6, 0, 0 },
-	{ "Preview",    "Preview",             APP_NONE,    lx_prev,  20, 0, 0 },
+	{ "Terminal",   "Terminal",            APP_NONE,    lx_term,   0, 0, 0, 0 },
+	{ "Files",      "Files",               APP_NONE,    lx_files,  1, 0, 0, 0 },
+	{ "Browser",    "Browser",             APP_NONE,    lx_web,   18, 0, 0, 0 },
+	{ "Notepad",    NULL,                  APP_NOTEPAD, lx_note,   4, 0, 0, 0 },
+	{ "Calculator", "Calculator",          APP_NONE,    lx_calc,   3, 0, 0, 0 },
+	{ "Sheet",      NULL,                  APP_SHEET,   lx_sheet,  9, 0, 0, 0 },
+	{ "Tasks",      "Tasks",               APP_NONE,    lx_tasks, 19, 0, 0, 0 },
+	{ "Calendar",   "Calendar",            APP_CALENDAR, lx_cal,  10, 0, 0, 0 },
+	{ "Clock",      "Clock",               APP_CLOCK,   lx_clock,  6, 0, 0, 0 },
+	{ "Preview",    "Preview",             APP_NONE,    lx_prev,  20, 0, 0, 0 },
 	/* what you play with */
-	{ "Paint",      NULL,                  APP_PAINT,   lx_paint,  7, 1, 0 },
-	{ "Tones",      "Tones",               APP_TONES,   lx_tones, 12, 1, 0 },
-	{ "Puzzle",     "Puzzle",              APP_PUZZLE,  lx_puzz,   5, 1, 0 },
-	{ "Snake",      "Snake",               APP_SNAKE,   lx_snake, 11, 1, 0 },
-	{ "Doom",       "Doom",                APP_DOOM,    lx_doom,  17, 1, 0 },
+	{ "Paint",      NULL,                  APP_PAINT,   lx_paint,  7, 1, 0, 0 },
+	{ "Tones",      "Tones",               APP_TONES,   lx_tones, 12, 1, 0, 0 },
+	{ "Puzzle",     "Puzzle",              APP_PUZZLE,  lx_puzz,   5, 1, 0, 0 },
+	{ "Snake",      "Snake",               APP_SNAKE,   lx_snake, 11, 1, 0, 0 },
+	{ "Doom",       "Doom",                APP_DOOM,    lx_doom,  17, 1, 0, 0 },
 	/* the machine itself */
-	{ "Packages",   "Package Manager",     APP_NONE,    lx_pkg,    2, 2, 0 },
-	{ "Monitor",    "Monitor",             APP_MONITOR, lx_mon,    8, 2, 0 },
-	{ "Disks",      "Disks",               APP_NONE,    lx_disks, 13, 2, 0 },
-	{ "Sectors",    "Disk Sectors",        APP_NONE,    lx_sect,  14, 2, 0 },
-	{ "Settings",   "Settings",            APP_NONE,    lx_set,   16, 2, 0 },
-	{ "About",      "About This Computer", APP_NONE,    lx_about, 15, 2, 0 },
+	{ "Packages",   "Package Manager",     APP_NONE,    lx_pkg,    2, 2, 0, 0 },
+	{ "Monitor",    "Monitor",             APP_MONITOR, lx_mon,    8, 2, 0, 0 },
+	{ "Disks",      "Disks",               APP_NONE,    lx_disks, 13, 2, 0, 0 },
+	{ "Sectors",    "Disk Sectors",        APP_NONE,    lx_sect,  14, 2, 0, 0 },
+	{ "Settings",   "Settings",            APP_NONE,    lx_set,   16, 2, 0, 0 },
+	{ "About",      "About This Computer", APP_NONE,    lx_about, 15, 2, 0, 0 },
 };
 static int nrail;
 #define NRAIL nrail
@@ -994,6 +1031,10 @@ const char *rail_entry(int i)
 	return rail_visible(i) ? rail[i].name : NULL;
 }
 
+static int running;			/* the desktop, not the text shell */
+static void rail_layout(void);
+static void tile_box(int i, int *x, int *y, int *w, int *h);
+
 /* Put the display scale the settings ask for into effect.
  *
  * The screen just became a different size as far as every layout is
@@ -1002,31 +1043,107 @@ const char *rail_entry(int i)
 void gui_apply_scale(void)
 {
 	static const int pct[] = { 0, 100, 150, 200 };
-	int i, x, y, w, h;
-
 	if (!fb_ready() || !fb_set_scale(pct[cfg(S_SCALE)]))
 		return;
 	mouse_bounds(fb_width(), fb_height());
 	cursor_sx = cursor_sy = -1;	/* the whole screen is repainted */
 	fb_bounds_reset();
 
+	gui_refit();
+}
+
+/* For the page this may be running in: the size of the screen, and where to
+ * click for a Terminal. */
+static void say_layout(void)
+{
+	int x, y, w, h;
+	char b[64];
+
+	if (!limited())
+		return;
+	tile_box(0, &x, &y, &w, &h);
+	snprintf(b, sizeof(b), "[orvix] layout %d %d %d %d\n", fb_width(),
+		 fb_height(), x + w / 2, y + h / 2);
+	serial_puts(b);
+}
+
+void gui_refit(void)
+{
+	int i, x, y, w, h;
+
+	if (!running)
+		return;
+	rail_layout();
 	work_area(&x, &y, &w, &h);
 	for (i = 0; i < wcount; i++) {
 		struct window *p = zorder[i];
 
 		if (p->maximised) {
 			p->x = x; p->y = y; p->w = w; p->h = h;
+		} else if (p->x < DESK_X + 8) {	/* the rail came back */
+			p->x = DESK_X + 8;
 		}
 		win_clamp(p);
 	}
-	if (limited())
-		kprintf("[orvix] layout %d %d\n", fb_width(), fb_height());
+	say_layout();
 	gui_invalidate();
+}
+
+/* The dock: the mark, the applications, the system tile and the clock. */
+#define DOCK_LEAD 56
+#define DOCK_TAIL 124
+
+static int dock_x, dock_w;
+
+static void dock_layout(void)
+{
+	int i, n, rules, last, avail, step = 52, x;
+
+	for (rail_short = 0; ; rail_short = 1) {
+		n = rules = 0;
+		last = -1;
+		for (i = 0; i < NRAIL; i++) {
+			if (!rail_shown(i))
+				continue;
+			rules += last >= 0 && rail[i].group != last;
+			last = rail[i].group;
+			n++;
+		}
+		avail = fb_width() - RAIL_PAD * 2 - DOCK_LEAD - DOCK_TAIL -
+			rules * RAIL_RULE;
+		if (rail_short || n == 0 || avail / n >= 30)
+			break;
+	}
+	if (n > 0 && avail / n < step)
+		step = avail / n;
+	if (step < 22)
+		step = 22;
+	rail_tile = step - (step > 40 ? 8 : 4);
+	dock_w = DOCK_LEAD + n * step + rules * RAIL_RULE + DOCK_TAIL;
+	dock_x = (fb_width() - dock_w) / 2;
+
+	x = dock_x + DOCK_LEAD + (step - rail_tile) / 2;
+	last = -1;
+	for (i = 0; i < NRAIL; i++) {
+		if (!rail_shown(i))
+			continue;
+		if (last >= 0 && rail[i].group != last)
+			x += RAIL_RULE;
+		last = rail[i].group;
+		rail[i].x = x;
+		rail[i].y = DOCK_Y + (DOCK_H - rail_tile) / 2;
+		x += step;
+	}
 }
 
 static void rail_layout(void)
 {
 	int i, n, rules, last, avail, step = 48, y;
+
+	if (NEW_LOOK) {
+		dock_layout();
+		return;
+	}
 
 	for (rail_short = 0; ; rail_short = 1) {
 		n = rules = 0;
@@ -1281,16 +1398,166 @@ static void rail_mark(int i, int cx, int cy, u32 ink)
 	}
 }
 
+/* The tile of entry i, or of the system menu, as far as it can be clicked. */
+static void tile_box(int i, int *x, int *y, int *w, int *h)
+{
+	if (NEW_LOOK) {
+		*x = i < NRAIL ? rail[i].x - 2 : dock_x + dock_w - DOCK_TAIL;
+		*y = DOCK_Y;
+		*w = i < NRAIL ? RAIL_TILE + 4 : 48;
+		*h = DOCK_H;
+		return;
+	}
+	*x = RAIL_X;
+	*y = i < NRAIL ? rail[i].y : RAIL_Y + RAIL_H - 104;
+	*w = RAIL_W;
+	*h = RAIL_TILE;
+}
+
+/* A colour for each application's mark, in the order of rail_mark. */
+static const u32 hues[] = {
+	0x2b2d38, 0x3b82e0, 0xb07a3c, 0x5c6470, 0xe09a1c, 0x7a5be0, 0xe4572e,
+	0xd9468c, 0x2c9a63, 0x1f9d6b, 0xe04848, 0x4f9a35, 0x8a4fd0, 0x4a6785,
+	0x64748b, 0x2f8fc4, 0x747a86, 0xa03030, 0x2277d8, 0x189a94, 0x3f6fe8,
+};
+
+static u32 hue_of(const struct launcher *r)
+{
+	int i = r->app >= APP_COUNT ? 12 : r->mark;
+
+	return cfg(S_THEME) == 3 ? C_BLACK :	/* Mono */
+	       hues[i < (int)(sizeof(hues) / sizeof(hues[0])) ? i : 16];
+}
+
+static void clock_words(const struct rtc_time *t, char *hm, char *day, int n)
+{
+	int hh = t->hour;
+
+	if (!cfg(S_CLOCK24)) {
+		hh %= 12;
+		if (!hh)
+			hh = 12;
+	}
+	snprintf(hm, (size_t)n, "%02d:%02d", hh, t->min);
+	snprintf(day, (size_t)n, "%d %.3s", t->day, ui_month(t->month));
+}
+
+static void draw_dock(void)
+{
+	struct rtc_time t;
+	char hm[16], day[16];
+	int i, last = -1, cy = DOCK_Y + DOCK_H / 2, x, y, w, h;
+	int lit = logo_step >= 3 ? 0 : logo_step;
+
+	rail_layout();
+	if (cfg(S_SHADOWS))
+		fb_shadow(dock_x, DOCK_Y, dock_w, DOCK_H, 24, 24, 8);
+	fb_frost(dock_x, DOCK_Y, dock_w, DOCK_H, 24, C_RAIL, 150);
+	fb_round_frame_aa(dock_x, DOCK_Y, dock_w, DOCK_H, 24, C_WHITE,
+			  cfg(S_THEME) == 1 ? 40 : 120, 1);
+
+	for (i = 0; i < 3; i++)
+		fb_round_rect_aa(dock_x + 32 - logo_w[i] / 2,
+				 cy - 10 + logo_y[i], logo_w[i], 4, 2,
+				 i == lit ? C_ACCENT : C_TEXT_2, 255);
+	if (cfg(S_CAPS) && kbd_caps())
+		fb_round_rect_aa(dock_x + 18, cy + 18, 28, 3, 1, C_WARN, 255);
+
+	for (i = 0; i < NRAIL; i++) {
+		struct window *p;
+		int hot = rail_hot == i, kept = kept_back(rail[i].name);
+		int s = RAIL_TILE, r = s * 13 / 44, my;
+		u32 hue = hue_of(&rail[i]);
+
+		if (!rail_shown(i))
+			continue;
+		x = rail[i].x;
+		y = rail[i].y - (hot ? 3 : 0);
+		if (last >= 0 && rail[i].group != last)
+			fb_fill_alpha(x - RAIL_RULE / 2 - 5, cy - 14, 1, 28,
+				      C_TEXT, 50);
+		last = rail[i].group;
+
+		if (kept)
+			hue = rgb_mix(hue, 0x9a9aa4, 75, 100);
+		fb_round_gradient(x, y, s, s, r, rgb_mix(hue, 0xffffff, 16, 100),
+				  hue);
+		my = y + s / 2;
+		if (rail[i].app >= APP_COUNT)
+			pkg_app_icon(rail[i].app, x + s / 2, my, C_WHITE);
+		else
+			rail_mark(rail[i].mark, x + s / 2, my, C_WHITE);
+		if (kept) {			/* a small padlock */
+			int lx = x + s - 9, ly = y + s - 12;
+
+			fb_circle(lx + 3, ly + 4, 9, C_WIN, 255);
+			fb_round_frame_aa(lx, ly - 2, 7, 9, 3, C_TEXT, 255, 1);
+			fb_round_rect_aa(lx - 2, ly + 2, 11, 8, 2, C_TEXT,
+					 255);
+		}
+
+		/* Under the one you are in, a line; one that is open
+		 * somewhere else has a dot. */
+		p = rail_window(i);
+		if (p && p == win_front())
+			fb_round_rect_aa(x + s / 2 - 8, DOCK_Y + DOCK_H - 7,
+					 16, 4, 2, C_ACCENT, 255);
+		else if (p)
+			fb_circle(x + s / 2, DOCK_Y + DOCK_H - 5, 2, C_TEXT_2,
+				  255);
+	}
+
+	tile_box(NRAIL, &x, &y, &w, &h);
+	fb_fill_alpha(x, cy - 14, 1, 28, C_TEXT, 50);
+	if (rail_hot == NRAIL || sheet_open)
+		fb_round_rect_aa(x + 6, cy - 18, 38, 36, 12, C_TEXT, 24);
+	for (i = -1; i < 2; i++)
+		fb_circle(x + 25 + i * 7, cy, 2, C_TEXT, 255);
+	if (update_pending())
+		fb_circle(x + 38, cy - 12, 3, C_ACCENT, 255);
+
+	rtc_read(&t);
+	clock_words(&t, hm, day, sizeof(hm));
+	x += 49;
+	fb_text_f(x + (56 - fb_text_wf(hm, FONT_UI_BOLD)) / 2, cy - 18, hm,
+		  FONT_UI_BOLD, C_TEXT);
+	fb_text_f(x + (56 - fb_text_wf(day, FONT_UI)) / 2, cy, day, FONT_UI,
+		  C_TEXT_2);
+
+	if (rail_hot >= 0 && rail_hot < NRAIL) {	/* its name, above */
+		const char *name = rail[rail_hot].name;
+		int beta = is_beta(name);
+		int tw = fb_text_wf(name, FONT_UI_BOLD);
+
+		w = tw + 28 + (beta ? 54 : 0);
+		x = rail[rail_hot].x + RAIL_TILE / 2 - w / 2;
+		if (x < 8)
+			x = 8;
+		if (x + w > fb_width() - 8)
+			x = fb_width() - 8 - w;
+		y = DOCK_Y - 40;
+		fb_round_rect_aa(x, y, w, 32, 16, C_WIN, 255);
+		fb_text_f(x + 14, y + (32 - fb_font_line(FONT_UI_BOLD)) / 2,
+			  name, FONT_UI_BOLD, C_TEXT);
+		if (beta)
+			ui_beta(x + 14 + tw + 9, y + 6);
+	}
+}
+
 static void draw_rail(void)
 {
 	/* One set of greys, whatever the theme: the rail is dark in all
 	 * of them. Resting icons are 6:1 on it. */
 	const u32 rest = RGB(0x9c, 0x9c, 0xa8), lit = RGB(0xec, 0xec, 0xf2);
 	struct rtc_time t;
-	char buf[16];
+	char buf[16], day[16];
 	int i, last = -1;
 	int rx = RAIL_X, rw = RAIL_W;
 
+	if (NEW_LOOK) {
+		draw_dock();
+		return;
+	}
 	rail_layout();
 
 	/* A pill, lifted off the desktop by a shadow and finished with a
@@ -1357,7 +1624,9 @@ static void draw_rail(void)
 		}
 
 		if (hot) {			/* name, out over the desktop */
-			int tw = fb_text_wf(rail[i].name, FONT_UI);
+			int nw = fb_text_wf(rail[i].name, FONT_UI);
+			int beta = is_beta(rail[i].name);
+			int tw = nw + (beta ? 52 : 0);
 			int lx = RAIL_LEFT ? rx + rw + 10 : rx - tw - 34;
 			int ly = rail[i].y + (RAIL_TILE - 30) / 2;
 
@@ -1367,6 +1636,8 @@ static void draw_rail(void)
 					  30, 1);
 			fb_text_f(lx + 12, ly + (30 - fb_font_line(FONT_UI)) / 2,
 				  rail[i].name, FONT_UI, C_WHITE);
+			if (beta)
+				ui_beta(lx + 12 + nw + 10, ly + 5);
 		}
 	}
 
@@ -1386,40 +1657,32 @@ static void draw_rail(void)
 	}
 
 	rtc_read(&t);
-	{
-		int hh = t.hour;
-
-		if (!cfg(S_CLOCK24)) {
-			hh = hh % 12;
-			if (!hh) hh = 12;
-		}
-		snprintf(buf, sizeof(buf), "%02d:%02d", hh, t.min);
-		fb_text_f(rx + (rw - fb_text_wf(buf, FONT_UI_BOLD)) / 2,
-			  RAIL_Y + RAIL_H - 54, buf, FONT_UI_BOLD, C_WHITE);
-		snprintf(buf, sizeof(buf), "%d %.3s", t.day,
-			 ui_month(t.month));
-		fb_text_f(rx + (rw - fb_text_wf(buf, FONT_UI)) / 2,
-			  RAIL_Y + RAIL_H - 35, buf, FONT_UI, rest);
-	}
+	clock_words(&t, buf, day, sizeof(buf));
+	fb_text_f(rx + (rw - fb_text_wf(buf, FONT_UI_BOLD)) / 2,
+		  RAIL_Y + RAIL_H - 54, buf, FONT_UI_BOLD, C_WHITE);
+	fb_text_f(rx + (rw - fb_text_wf(day, FONT_UI)) / 2,
+		  RAIL_Y + RAIL_H - 35, day, FONT_UI, rest);
 }
 
 static int rail_at(int mx, int my)
 {
-	int rx = RAIL_X, rw = RAIL_W, i;
+	int i, x, y, w, h;
 
-	if (mx < rx || mx >= rx + rw)
-		return -1;
-	if (my < RAIL_Y || my >= RAIL_Y + RAIL_H)
-		return -1;		/* the gap above and below it */
-	for (i = 0; i < NRAIL; i++) {
-		if (!rail_shown(i))
+	for (i = 0; i <= NRAIL; i++) {	/* the last is the system tile */
+		if (i < NRAIL && !rail_shown(i))
 			continue;
-		if (ui_hit(mx, my, rx, rail[i].y, rw, RAIL_TILE))
+		tile_box(i, &x, &y, &w, &h);
+		if (ui_hit(mx, my, x, y, w, h))
 			return i;
 	}
-	if (ui_hit(mx, my, rx, RAIL_Y + RAIL_H - 104, rw, RAIL_TILE))
-		return NRAIL;		/* the system tile */
 	return -1;
+}
+
+/* On the bar itself, whatever it is that is there. */
+static int on_bar(int mx, int my)
+{
+	return NEW_LOOK ? ui_hit(mx, my, dock_x, DOCK_Y, dock_w, DOCK_H)
+			: ui_hit(mx, my, RAIL_X, RAIL_Y, RAIL_W, RAIL_H);
 }
 
 /* What a rail tile does when it is chosen, whether by click or by
@@ -1526,6 +1789,18 @@ static void ctl_mark(int idx, int cx, int cy, u32 ink, int maxed)
 	}
 }
 
+/* The colour of the application a window belongs to. */
+static u32 hue_of_window(const struct window *w)
+{
+	int i;
+
+	for (i = 0; i < NRAIL; i++)
+		if (rail[i].match ? !strcmp(rail[i].match, w->title)
+				  : w->app && rail[i].app == w->app)
+			return hue_of(&rail[i]);
+	return C_ACCENT;
+}
+
 static void draw_window(struct window *w, int focused, int hotc)
 {
 	int fx, fy, fw, fh, c;
@@ -1534,7 +1809,8 @@ static void draw_window(struct window *w, int focused, int hotc)
 		 : (focused ? C_HEAD  : C_HEAD_OFF);
 	u32 body = w->dark ? C_DWIN : C_WIN;
 	u32 tint = w->dark ? C_DTEXT : C_TEXT;
-	int rule = focused && cfg(S_FOCUS_RULE) ? 2 : 0;
+	int new = NEW_LOOK, tx;
+	int rule = focused && cfg(S_FOCUS_RULE) && !new ? 2 : 0;
 
 	frame_of(w, &fx, &fy, &fw, &fh);
 
@@ -1548,7 +1824,8 @@ static void draw_window(struct window *w, int focused, int hotc)
 	 * height, so the top corners round and the bottom two do not. The
 	 * accent rule is that shape again, showing above it: that way it
 	 * follows the corners round instead of being cut off at them. */
-	fb_clip_set(fx, fy, fw, HEADER_H);
+	/* In the new look there is no header to see: it is all one sheet. */
+	fb_clip_set(fx, fy, fw, new ? 0 : HEADER_H);
 	if (rule)
 		fb_round_rect_aa(fx, fy, fw, HEADER_H * 2, WIN_RADIUS,
 				 C_ACCENT, 255);
@@ -1556,14 +1833,23 @@ static void draw_window(struct window *w, int focused, int hotc)
 			 255);
 	fb_clip_reset();
 
-	fb_fill(fx, fy + HEADER_H - 1, fw, 1,
-		w->dark ? C_DSEP : C_SEP);
+	if (!new)
+		fb_fill(fx, fy + HEADER_H - 1, fw, 1,
+			w->dark ? C_DSEP : C_SEP);
+	tx = fx + (new ? 38 : 16);
+	if (new)
+		fb_round_rect_aa(fx + 17, fy + HEADER_H / 2 - 6, 12, 12, 4,
+				 focused ? rgb_mix(hue_of_window(w), C_WHITE,
+						   w->dark ? 40 : 0, 100) :
+				 w->dark ? C_DSEP : C_SEP, 255);
 
 	/* The title, cut short before it reaches the controls. A long
 	 * one used to run straight under them. */
 	{
 		char buf[sizeof(w->title) + 4];
-		int avail = fw - 16 - CTL_EDGE - 3 * (CTL_SIZE + CTL_GAP) - 10;
+		int beta = is_beta(w->title);
+		int avail = fx + fw - tx - CTL_EDGE - 10 -
+			    3 * (CTL_SIZE + CTL_GAP) - (beta ? 54 : 0);
 		int ty = fy + (HEADER_H - fb_font_line(FONT_UI_BOLD)) / 2;
 		u32 ink = focused ? tint : (w->dark ? C_DTEXT_2 : C_TEXT_2);
 
@@ -1585,7 +1871,10 @@ static void draw_window(struct window *w, int focused, int hotc)
 			}
 		}
 		if (avail > 24)
-			fb_text_f(fx + 16, ty, buf, FONT_UI_BOLD, ink);
+			fb_text_f(tx, ty, buf, FONT_UI_BOLD, ink);
+		if (avail > 24 && beta)
+			ui_beta(tx + fb_text_wf(buf, FONT_UI_BOLD) + 10,
+				fy + (HEADER_H - 20) / 2);
 	}
 
 	for (c = 0; c < 3; c++) {
@@ -1599,11 +1888,11 @@ static void draw_window(struct window *w, int focused, int hotc)
 			/* Close fills red and turns its cross white. The
 			 * one control you must not hit by accident is the
 			 * one worth making unmistakable. */
-			fb_round_rect_aa(cx, cy, cw, ch, 5,
+			fb_round_rect_aa(cx, cy, cw, ch, new ? cw / 2 : 5,
 					 RGB(0xd0, 0x45, 0x38), 255);
 			ink = C_WHITE;
 		} else if (hot) {
-			fb_round_rect_aa(cx, cy, cw, ch, 5,
+			fb_round_rect_aa(cx, cy, cw, ch, new ? cw / 2 : 5,
 					 w->dark ? C_WHITE : C_BLACK, 20);
 			ink = tint;
 		} else {
@@ -1638,7 +1927,8 @@ static void draw_window(struct window *w, int focused, int hotc)
 	if (rule)				/* the rule is its own edge */
 		fb_clip_set(fx, fy + rule + 1, fw, fh);
 	fb_round_frame_aa(fx, fy, fw, fh, WIN_RADIUS, C_SEP,
-			  w->dark ? 60 : 255, 1);
+			  w->dark ? 60 : new && cfg(S_THEME) != 3 ? 120 : 255,
+			  1);
 	fb_clip_reset();
 }
 
@@ -1686,8 +1976,6 @@ static void sh_tidy(void)
  * person can decide about, the window concerned asks, and the machine
  * stays up.
  * ------------------------------------------------------------------ */
-static int running;			/* the desktop, not the text shell */
-
 static int ready_to_go(void)
 {
 	static int warned;
@@ -1765,6 +2053,13 @@ static void sheet_rect(int *x, int *y, int *w, int *h)
 {
 	*w = 360;
 	*h = 34 + NSHEET * SH_ROW + 8;
+	if (NEW_LOOK) {
+		*x = dock_x + dock_w - *w;
+		*y = DOCK_Y - 12 - *h;
+		if (*y < 8)
+			*y = 8;
+		return;
+	}
 	*x = RAIL_LEFT ? RAIL_X + RAIL_W + 10 : RAIL_X - *w - 10;
 	*y = RAIL_Y + RAIL_H - 104 - *h + RAIL_TILE;
 	if (*y < RAIL_Y)
@@ -1781,7 +2076,10 @@ static void draw_sheet(void)
 
 	if (cfg(S_SHADOWS))
 		fb_shadow(x, y, w, h, 14, 30, 12);
-	fb_round_rect_aa(x, y, w, h, 14, C_WIN, 255);
+	if (NEW_LOOK)
+		fb_frost(x, y, w, h, 14, C_WIN, 205);
+	else
+		fb_round_rect_aa(x, y, w, h, 14, C_WIN, 255);
 	fb_round_frame_aa(x, y, w, h, 14, C_SEP, 255, 1);
 
 	ui_eyebrow(x + 18, y + 12, "system", C_TEXT_3);
@@ -2063,6 +2361,16 @@ static void draw_idle(void)
 			hh = 12;
 	}
 	snprintf(buf, sizeof(buf), "%d:%02d", hh, t.min);
+	if (NEW_LOOK) {			/* in the middle, and nothing else */
+		int cx = fb_width() / 2, y = DESK_H / 4;
+
+		fb_text_f(cx - fb_text_wf(buf, FONT_DISPLAY) / 2, y, buf,
+			  FONT_DISPLAY, C_WHITE);
+		ui_date(buf, sizeof(buf), &t);
+		fb_text_f(cx - fb_text_wf(buf, FONT_TITLE) / 2, y + 62, buf,
+			  FONT_TITLE, C_WHITE);
+		return;
+	}
 	fb_text_f(IDLE_X - 3, IDLE_Y, buf, FONT_DISPLAY, C_WHITE);
 	ui_date(buf, sizeof(buf), &t);
 	fb_text_f(IDLE_X, IDLE_Y + 60, buf, FONT_TITLE,
@@ -2163,7 +2471,10 @@ static void draw_notice(void)
 		return;
 	if (cfg(S_SHADOWS))
 		fb_shadow(x, y, NOTE_W, NOTE_H, 12, 20, 8);
-	fb_round_rect_aa(x, y, NOTE_W, NOTE_H, 12, C_WIN, 255);
+	if (NEW_LOOK)
+		fb_frost(x, y, NOTE_W, NOTE_H, 12, C_WIN, 205);
+	else
+		fb_round_rect_aa(x, y, NOTE_W, NOTE_H, 12, C_WIN, 255);
 	fb_round_frame_aa(x, y, NOTE_W, NOTE_H, 12, C_SEP, 255, 1);
 	fb_round_rect_aa(x + 12, y + 14, 4, NOTE_H - 28, 2, C_ACCENT, 255);
 	fb_text_f(x + 28, y + 11, note_head, FONT_UI_BOLD, C_TEXT);
@@ -2213,6 +2524,18 @@ static void screenshot(void)
 	gui_notice(ok ? "Screenshot" : "No screenshot",
 		   ok ? name : fs_full() ? "There is no room for another file."
 			     : "There is not enough memory for it.", 0);
+}
+
+/* Where there is frosted glass: the dock, the system menu, a notice. */
+static void frosted(int i, struct rect *r)
+{
+	r->x = r->y = r->w = r->h = 0;
+	if (i == 0 && dock_w)
+		*r = (struct rect){ dock_x, DOCK_Y, dock_w, DOCK_H };
+	if (i == 1 && sheet_open)
+		sheet_rect(&r->x, &r->y, &r->w, &r->h);
+	if (i == 2 && note_on)
+		*r = (struct rect){ NOTE_X, NOTE_Y, NOTE_W, NOTE_H };
 }
 
 static int meets(const struct rect *r, int x, int y, int w, int h)
@@ -2300,8 +2623,9 @@ static void compose(struct rect r)
 		draw_idle();
 	draw_snap_preview(1);		/* the outline, over them */
 	/* With a name showing beside it, there is no saying how wide it is. */
-	if (rail_hot >= 0 || meets(&r, RAIL_X - 30, 0, RAIL_W + 60,
-				   fb_height()))
+	if (rail_hot >= 0 ||
+	    (NEW_LOOK ? meets(&r, 0, DOCK_Y - 50, fb_width(), DOCK_H + 80)
+		      : meets(&r, RAIL_X - 30, 0, RAIL_W + 60, fb_height())))
 		draw_rail();
 	draw_sheet();
 	draw_notice();
@@ -2369,13 +2693,27 @@ static void damage_header(struct window *w)
 	gui_damage(w->x, w->y - HEADER_H, w->w, HEADER_H);
 }
 
+/* The mark on the rail, which is the way to Search. */
+static void damage_mark(void)
+{
+	if (NEW_LOOK)
+		gui_damage(dock_x, DOCK_Y, DOCK_LEAD, DOCK_H);
+	else
+		gui_damage(RAIL_X - 10, 0, RAIL_W + 20, RAIL_Y + RAIL_TOP);
+}
+
 /* A tile of the rail and the name that shows beside it. */
 static void damage_tile(int r)
 {
-	if (r >= 0)
-		gui_damage(RAIL_X - 240, (r < NRAIL ? rail[r].y :
-					  RAIL_Y + RAIL_H - 104) - 4,
-			   RAIL_W + 480, RAIL_TILE + 8);
+	int x, y, w, h;
+
+	if (r < 0)
+		return;
+	tile_box(r, &x, &y, &w, &h);
+	if (NEW_LOOK)
+		gui_damage(x - 150, y - 50, w + 300, h + 50);
+	else
+		gui_damage(x - 240, y - 4, w + 480, h + 8);
 }
 
 static void update_hover(int mx, int my)
@@ -2391,7 +2729,7 @@ static void update_hover(int mx, int my)
 		return;
 	}
 
-	idx = (r >= 0) ? -1 : win_index_at(mx, my);
+	idx = (r >= 0 || on_bar(mx, my)) ? -1 : win_index_at(mx, my);
 
 	/* The shape says what a drag from here would do. While one is
 	 * already in progress it says what is being done, and stays put
@@ -2473,7 +2811,8 @@ static void handle_press(int mx, int my)
 
 	if (notice_press(mx, my))
 		return;
-	if (ui_hit(mx, my, RAIL_X, RAIL_Y, RAIL_W, RAIL_TOP - 4)) {
+	if (NEW_LOOK ? ui_hit(mx, my, dock_x, DOCK_Y, DOCK_LEAD, DOCK_H)
+		     : ui_hit(mx, my, RAIL_X, RAIL_Y, RAIL_W, RAIL_TOP - 4)) {
 		app_search();			/* the mark at the top */
 		return;
 	}
@@ -2489,6 +2828,8 @@ static void handle_press(int mx, int my)
 		rail_activate(r);
 		return;
 	}
+	if (on_bar(mx, my))
+		return;
 
 	idx = win_index_at(mx, my);
 	if (idx < 0)
@@ -2794,9 +3135,9 @@ void gui_run(void)
 	}
 	app_terminal();
 	/* The page draws from here on, and steers the pointer by these. */
+	say_layout();
 	if (limited())
-		kprintf("[orvix] layout %d %d\n[orvix] desktop ready\n",
-			fb_width(), fb_height());
+		kprintf("[orvix] desktop ready\n");
 
 	for (;;) {
 		int key, ex, ey, wheel;
@@ -2853,8 +3194,7 @@ void gui_run(void)
 		 * to show whether THIS loop is still turning. */
 		notice_poll();
 		if (logo_tick())
-			gui_damage(RAIL_X - 10, 0, RAIL_W + 20,
-				   RAIL_Y + RAIL_TOP);
+			damage_mark();
 
 		/* Once, five seconds in. */
 		if (!usb_checked && (s32)(timer_ms() - usb_check_at) >= 0) {
@@ -2890,7 +3230,7 @@ void gui_run(void)
 		 * no event for it ever gets here. */
 		if (last_caps != kbd_caps()) {
 			last_caps = kbd_caps();
-			gui_damage(RAIL_X, RAIL_Y, RAIL_W, RAIL_TOP);
+			damage_mark();
 		}
 
 		/* Files came, went or grew: any window may be showing them. */
@@ -2907,11 +3247,14 @@ void gui_run(void)
 			rtc_read(&t);
 			if (t.min != last_min) {
 				last_min = t.min;
-				gui_damage(RAIL_X, RAIL_Y + RAIL_H - 60,
-					   RAIL_W, 60);
+				if (NEW_LOOK)
+					damage_mark();	/* all of the dock */
+				else
+					gui_damage(RAIL_X, RAIL_Y + RAIL_H - 60,
+						   RAIL_W, 60);
 				if (!win_front())
-					gui_damage(DESK_X, 0, DESK_W,
-						   IDLE_Y + IDLE_H);
+					gui_damage(DESK_X, 0, DESK_W, NEW_LOOK ?
+						   DESK_H : IDLE_Y + IDLE_H);
 			}
 			/* Anything changed on the filesystem gets written
 			 * out here, once the changes have stopped coming. */
