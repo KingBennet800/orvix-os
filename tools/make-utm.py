@@ -53,7 +53,7 @@ def config():
                 uuid.uuid4().bytes[:3]),
             "IsolateFromHost": False, "PortForward": []}],
         "Serial": [],
-        "Sound": [],
+        "Sound": [{"Hardware": "intel-hda"}],
     }
 
 

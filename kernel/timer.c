@@ -1,5 +1,6 @@
 /* Orvix OS - 8253/8254 programmable interval timer on IRQ0 */
 #include "include/orvix.h"
+#include "sound.h"
 
 #define PIT_CH0  0x40
 #define PIT_CMD  0x43
@@ -11,6 +12,7 @@ static void on_tick(struct regs *r)
 {
 	(void)r;
 	ticks++;
+	sound_tick();
 }
 
 u64 timer_ticks(void) { return ticks; }
