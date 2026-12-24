@@ -644,9 +644,18 @@ static void settings_draw(struct window *w)
 			    "Switch it off and all is as it was.", FONT_UI,
 			    C_TEXT_2);
 #ifdef LIMITED					/* the one in a web page */
-		ui_text_fit(lx + 8, ly + n * rh + 24 + UI_LINE * 2, lw - 16,
-			    "Liquid glass may not work in this demo.",
+		int by = ly + n * rh + 26 + UI_LINE * 2;
+
+		fb_round_rect_aa(lx + 8, by, lw - 16, UI_LINE * 2 + 20, 10,
+				 C_ACCENT, 36);
+		fb_round_frame_aa(lx + 8, by, lw - 16, UI_LINE * 2 + 20, 10,
+				  C_ACCENT, 255, 2);
+		ui_text_fit(lx + 22, by + 10, lw - 44,
+			    "Liquid glass may not work in this demo",
 			    FONT_UI_BOLD, C_TEXT);
+		ui_text_fit(lx + 22, by + 10 + UI_LINE, lw - 44,
+			    "Install Orvix to see it properly.", FONT_UI,
+			    C_TEXT);
 #endif
 	}
 	if (n > visible)
