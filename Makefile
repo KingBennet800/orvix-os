@@ -52,9 +52,10 @@ WAD         ?= doom/DOOM1.WAD
 WAD_LBA     := 104448
 
 # The kernel has to fit between sector 32 and sector 2047, a little under a
-# megabyte, and Doom takes a good third of that. So most of it is built to be
-# small, and only what does the heavy lifting -- pixels, memory, ciphers,
-# and in Doom the renderer -- to be fast.
+# megabyte, and is packed for that (boot/unzip.S). Doom takes a good third
+# of it all the same. So most of it is built to be small, and only what does
+# the heavy lifting -- pixels, memory, ciphers, and in Doom the renderer --
+# to be fast.
 FAST      := fb glass fbcon wall gui mem string crypto picture inflate vec
 FAST_DOOM := r_bsp r_data r_draw r_main r_plane r_segs r_things v_video \
              i_video m_fixed tables doomgeneric_orvix orvix_libc
@@ -216,8 +217,25 @@ $(BUILD)/kernel.elf: $(KOBJ) $(DOOM_OBJ) kernel/kernel.ld
 	      $(filter-out $(BUILD)/entry.o $(BUILD)/isr.o,$(KOBJ)) \
 	      $(DOOM_OBJ)
 
-$(BUILD)/kernel.bin: $(BUILD)/kernel.elf
+$(BUILD)/kernel.raw: $(BUILD)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
+
+# What goes on the disk is packed, with what unpacks it in front. That runs
+# from the first 64 KiB boundary past everything the kernel will use.
+$(BUILD)/unzip.bin: boot/unzip.S boot/unzip.c boot/unzip.ld \
+                    kernel/inflate.c kernel/picture.h kernel/include/orvix.h \
+                    $(BUILD)/kernel.elf Makefile
+	$(CC) $(ASFLAGS) boot/unzip.S -o $(BUILD)/unzip_s.o
+	$(CC) -O2 $(CFLAGS) -DKERNEL_BASE=0x100000 -c boot/unzip.c \
+	      -o $(BUILD)/unzip_c.o
+	@end=$$(nm $(BUILD)/kernel.elf | sed -n 's/ . _kernel_end$$//p'); \
+	$(LD) -m elf_i386 -T boot/unzip.ld -o $(BUILD)/unzip.elf \
+	      --defsym=BASE=$$(( (0x$$end + 0xffff) & ~0xffff )) \
+	      $(BUILD)/unzip_s.o $(BUILD)/unzip_c.o
+	$(OBJCOPY) -O binary -j .text $(BUILD)/unzip.elf $@
+
+$(BUILD)/kernel.bin: $(BUILD)/kernel.raw $(BUILD)/unzip.bin tools/mkkernel.py
+	python3 tools/mkkernel.py $(BUILD)/kernel.raw $(BUILD)/unzip.bin $@
 
 # ---- stage 2 (needs the kernel's sector count) ------------------------
 $(BUILD)/stage2.bin: boot/stage2.S boot/stage2.ld $(BUILD)/kernel.bin
@@ -331,7 +349,7 @@ $(IMG): $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin \
 	@mv $@.new $@
 	@echo ""
 	@echo "  Orvix OS image ready: $@ ($$(( $(IMG_SECTORS) / 2048 )) MiB)"
-	@echo "    kernel.bin  $$(stat -c%s $(BUILD)/kernel.bin) bytes"
+	@echo "    kernel.bin  $$(stat -c%s $(BUILD)/kernel.bin) bytes, unpacks to $$(stat -c%s $(BUILD)/kernel.raw)"
 	@echo "    BOOTX64.EFI $$(stat -c%s $(EFI_APP)) bytes"
 	@echo "    stage2.bin  $$(stat -c%s $(BUILD)/stage2.bin) bytes"
 	@echo "    stage1.bin  $$(stat -c%s $(BUILD)/stage1.bin) bytes"

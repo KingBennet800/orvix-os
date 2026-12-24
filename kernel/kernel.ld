@@ -9,6 +9,8 @@ SECTIONS
   .text ALIGN(16) :
   {
     *(.multiboot)
+    . = 512;
+    *(.text.start)
     *(.text)
     *(.text.*)
   }
