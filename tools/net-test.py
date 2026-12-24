@@ -852,15 +852,17 @@ def group_packages():
 
     m.restart()
     cmd("there after a restart", "pkg installed", "papers", "self")
-    # Six for work, then the games: Alt-7 is the first of those.
+    # Found by its name: where it is on the rail depends on the others.
     n = len(m.log())
-    m.key("alt-7")
+    m.key("alt-f")
+    m.type("self\n")
     time.sleep(4)
     t = m.log()[n:]
     ok &= report("Self: good 11" in t and "Self: closed" in t, "packages",
                  "a program runs, and closes itself", t)
     n = len(m.log())
-    m.key("alt-7")
+    m.key("alt-f")
+    m.type("self\n")
     time.sleep(4)
     t = m.log()[n:]
     ok &= report("Self: good 11" in t, "packages", "and runs afresh again", t)

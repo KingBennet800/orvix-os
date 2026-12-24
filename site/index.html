@@ -7,6 +7,17 @@
 <meta name="description" content="A small operating system with its own boot loader, its own desktop and its own way onto the internet. It runs in this page, and you can install it.">
 <meta name="theme-color" content="#110e10">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23151518'/><path d='M7 9h18' stroke='%23ef5b30' stroke-width='3'/><path d='M11 16h10M7 23h18' stroke='%238a8a96' stroke-width='3'/></svg>">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<link rel="canonical" href="https://orvix.bennettholland.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://orvix.bennettholland.com/">
+<meta property="og:title" content="Orvix. Written from the first byte.">
+<meta property="og:description" content="An operating system with its own boot loader, its own desktop and its own way onto the internet. It runs in the page.">
+<meta property="og:image" content="https://orvix.bennettholland.com/assets/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The Orvix desktop: a calendar, a clock and a terminal between folds of orange cloth">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="assets/font/cantarell-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="scrollcraft.css">
 <link rel="stylesheet" href="page.css">
@@ -32,7 +43,7 @@
   <div data-sc-stage>
     <canvas class="plane" id="far" aria-hidden="true"></canvas>
     <div class="win win--cal" aria-hidden="true"><img src="assets/win/cal.webp" width="1120" height="992" alt=""></div>
-    <div class="win win--clock" aria-hidden="true"><img src="assets/win/clock.webp" width="600" height="885" alt=""></div>
+    <div class="win win--clock" aria-hidden="true"><img src="assets/win/clock.webp" width="680" height="926" alt=""></div>
     <canvas class="plane" id="mid" aria-hidden="true"></canvas>
     <div class="win win--term" aria-hidden="true"><img src="assets/win/term.webp" width="1336" height="994" alt=""></div>
     <canvas class="plane" id="near" aria-hidden="true"></canvas>
@@ -53,7 +64,7 @@
     <h2>Nothing underneath.</h2>
     <ul class="rows">
       <li style="--i:0"><s>GRUB</s><span>A boot loader of 2,431 bytes</span></li>
-      <li style="--i:1"><s>Linux</s><span>A kernel of its own, 702 KB with everything in it</span></li>
+      <li style="--i:1"><s>Linux</s><span>A kernel of its own, 739 KB with everything in it</span></li>
       <li style="--i:2"><s>X11</s><span>Windows, shadows and text, drawn by that kernel</span></li>
       <li style="--i:3"><s>lwIP</s><span>Its own Ethernet driver, TCP and DNS</span></li>
       <li style="--i:4"><s>OpenSSL</s><span>Its own TLS 1.3</span></li>
@@ -130,16 +141,17 @@
 </section>
 
 <!-- 5. Apps, on paper -->
-<section id="apps" class="apps" data-sc-act="pan" data-sc-span="4">
+<section id="apps" class="apps" data-sc-act="pan" data-sc-span="4.4">
   <div data-sc-stage>
     <div class="shelf" data-sc-pan="0">
       <header class="shelf__say">
-        <h2>Eighteen apps, none of them borrowed.</h2>
+        <h2>Nineteen apps, none of them borrowed.</h2>
         <p>Each one is drawn by the kernel, line by line, at whatever size your screen is.</p>
       </header>
-      <figure style="--w:62;--y:3"><img loading="lazy" src="assets/win/sheet.webp" width="1240" height="1005" alt="Sheet, a spreadsheet, adding up the sizes of the parts of Orvix"><figcaption><b>Sheet</b> adds up. Here, itself.</figcaption></figure>
-      <figure style="--w:52;--y:15"><img loading="lazy" src="assets/win/paint.webp" width="1040" height="887" alt="Paint, with a sun over three hills drawn in pencil"><figcaption><b>Paint</b> has a pencil and an eraser. That is plenty.</figcaption></figure>
-      <figure style="--w:27;--y:0"><img loading="lazy" src="assets/win/calc.webp" width="546" height="802" alt="Calculator, showing 512"><figcaption><b>Calculator</b></figcaption></figure>
+      <figure style="--w:62;--y:3"><img loading="lazy" src="assets/win/sheet.webp" width="1240" height="1004" alt="Sheet, a spreadsheet, adding up the sizes of the parts of Orvix"><figcaption><b>Sheet</b> adds up. Here, itself.</figcaption></figure>
+      <figure style="--w:52;--y:13"><img loading="lazy" src="assets/win/paint.webp" width="1000" height="948" alt="Paint, with dunes under a night sky and a yellow moon"><figcaption><b>Paint</b> saves real PNG files.</figcaption></figure>
+      <figure style="--w:27;--y:0"><img loading="lazy" src="assets/win/calc.webp" width="546" height="802" alt="Calculator, showing 59.97"><figcaption><b>Calculator</b></figcaption></figure>
+      <figure style="--w:40;--y:10"><img loading="lazy" src="assets/win/tasks.webp" width="800" height="945" alt="Tasks, a list of four with three ticked off"><figcaption><b>Tasks</b> remembers. Nearly there.</figcaption></figure>
       <figure style="--w:56;--y:18"><img loading="lazy" src="assets/win/tones.webp" width="1120" height="831" alt="Tones, a grid of notes with a tune in it"><figcaption><b>Tones</b> writes tunes for the speaker inside the PC.</figcaption></figure>
       <figure style="--w:72;--y:4"><img loading="lazy" src="assets/win/set.webp" width="1440" height="952" alt="Settings, open at Appearance"><figcaption><b>Settings</b> saves as you change it.</figcaption></figure>
       <figure style="--w:36;--y:12"><img loading="lazy" src="assets/win/puzzle.webp" width="720" height="926" alt="Puzzle, fifteen numbered tiles and one gap"><figcaption><b>Puzzle</b>, for later.</figcaption></figure>
@@ -159,7 +171,7 @@
     <div class="net__shot" data-sc-parallax="-1.1"><img loading="lazy" src="assets/win/web.webp" width="1520" height="1167" alt="The Orvix browser showing the Wikipedia article on booting, with a padlock in the address bar"></div>
   </div>
   <div class="size">
-    <p class="size__n"><span data-sc-count="0 705">705</span> KB</p>
+    <p class="size__n"><span data-sc-count="0 741">741</span> KB</p>
     <p class="size__t" data-sc-in>That is the entire system: the kernel, the desktop, every app, the browser and the fonts. One photo from your phone is bigger.</p>
   </div>
   <div class="slots" id="slots" data-state="idle">
@@ -186,9 +198,9 @@
     <div class="install__in">
       <h2>Now give it a machine of its own.</h2>
       <ol class="ways">
-        <li><a href="downloads/Orvix-for-UTM.zip" download><b>iPad, iPhone or Mac</b><span>Unzip it and open it in the free app UTM. On an iPad or iPhone, that is UTM SE.</span><em>Download, 720 KB</em></a></li>
+        <li><a href="downloads/Orvix-for-UTM.zip" download><b>iPad, iPhone or Mac</b><span>Unzip it and open it in the free app UTM. On an iPad or iPhone, that is UTM SE.</span><em>Download, 765 KB</em></a></li>
         <li><a href="downloads/orvix.iso" download><b>A PC, or QEMU</b><span>Put it on a USB stick and start from that, with Secure Boot off. It leaves the PC&rsquo;s own disk alone.</span><em>Download, 11 MB</em></a></li>
-        <li><a href="https://github.com/KingBennet800/orvix-os"><b>The source</b><span>About 36,000 lines of C and assembly. Read it, change it, build it with one command.</span><em>Open on GitHub</em></a></li>
+        <li><a href="https://github.com/KingBennet800/orvix-os"><b>The source</b><span>About 40,000 lines of C and assembly. Read it, change it, build it with one command.</span><em>Open on GitHub</em></a></li>
       </ol>
       <p class="thanks">Borrowed, with thanks: the typefaces Cantarell and JetBrains Mono, a list of certificate authorities, <a href="https://github.com/copy/v86">v86</a>, which is the PC in this page, and <a href="https://github.com/nateherkai/scroll-craft">scroll-craft</a>, which moves it. <a href="licences.html">Licences</a></p>
     </div>

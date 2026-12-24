@@ -307,6 +307,15 @@ void fb_blit_fit(int x, int y, int w, int h, const u32 *src, int sw, int sh,
 	}
 }
 
+/* What is on the screen, or is about to be. */
+void fb_read(int x, int y, int w, int h, u32 *dst)
+{
+	if (x < 0 || y < 0 || x + w > (int)width || y + h > (int)height)
+		return;
+	for (; h > 0; h--, y++, dst += w)
+		memcpy(dst, back + (u32)y * width + x, (size_t)w * 4);
+}
+
 void fb_hline(int x, int y, int w, u32 c) { fb_fill(x, y, w, 1, c); }
 void fb_vline(int x, int y, int h, u32 c) { fb_fill(x, y, 1, h, c); }
 

@@ -190,7 +190,7 @@ static struct pkg repo[64] = {
 	  { { "patterns.txt", data_pattern } },
 	  APP_NONE, 0, NULL },
 
-	{ "notepad", "1.1.0",
+	{ "notepad", "2.0.0",
 	  "A text editor for the files on the volume",
 	  "apps", { "orvix-base", NULL },
 	  { { NULL, NULL } },
@@ -208,8 +208,8 @@ static struct pkg repo[64] = {
 	  { { NULL, NULL } },
 	  APP_CLOCK, 0, NULL },
 
-	{ "paint", "0.9.0",
-	  "A one-bit drawing pad",
+	{ "paint", "2.0.0",
+	  "Drawing in colour, saved as PNG pictures",
 	  "apps", { "patterns", NULL },
 	  { { NULL, NULL } },
 	  APP_PAINT, 0, NULL },
@@ -231,7 +231,7 @@ static struct pkg repo[64] = {
 	  { { NULL, NULL } },
 	  APP_CALENDAR, 0, NULL },
 
-	{ "sheet", "0.8.0",
+	{ "sheet", "1.0.0",
 	  "A small spreadsheet with formulas, saved to disk",
 	  "apps", { "orvix-base", NULL },
 	  { { NULL, NULL } },
@@ -870,11 +870,15 @@ void pkg_init(void)
 	install_index(pkg_index("orvix-base"), 0, NULL);
 	install_index(pkg_index("orvix-docs"), 0, NULL);
 	install_index(pkg_index("orvix-storage"), 0, NULL);
-	install_index(pkg_index("clock"), 0, NULL);
+	/* and enough to write, count and draw with from the first minute */
+	install_index(pkg_index("notepad"), 0, NULL);
+	install_index(pkg_index("sheet"), 0, NULL);
 	install_index(pkg_index("calendar"), 0, NULL);
+	install_index(pkg_index("clock"), 0, NULL);
+	install_index(pkg_index("paint"), 0, NULL);
 	if (limited()) {		/* all on the rail, to be looked at */
-		static const char *const show[] = { "notepad", "paint",
-			"puzzle", "sheet", "snake", "tones", "monitor" };
+		static const char *const show[] = { "puzzle", "snake",
+			"tones", "monitor" };
 		unsigned i;
 
 		for (i = 0; i < sizeof(show) / sizeof(show[0]); i++)

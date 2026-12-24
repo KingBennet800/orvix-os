@@ -27,4 +27,9 @@ int pic_size(const u8 *src, u32 n, int *w, int *h);
  * multiplied in. 1 if there is anything to show. */
 int pic_decode(const u8 *src, u32 n, u32 *dst, int tw, int th, int *alpha);
 
+/* The other way round (pngout.c): 0x00RRGGBB pixels to a PNG in dst, which
+ * png_room() bytes are always enough for. The length, or 0. */
+u32 png_room(int w, int h);
+u32 png_encode(const u32 *px, int w, int h, u8 *dst, u32 cap);
+
 #endif

@@ -1384,6 +1384,27 @@ static void key_addr(int key)
 		B->addr[0] = '\0';
 		B->caret = 0;
 		break;
+	case 3:					/* Ctrl-C */
+		clip_set(B->addr, n);
+		return;
+	case 22: {				/* Ctrl-V */
+		int had;
+		char *line;
+
+		if (B->all)
+			n = c = 0;
+		had = URL_MAX - n;
+		line = kmalloc((u32)had);
+		if (!line)
+			return;
+		had = clip_line(line, had);
+		B->addr[n] = '\0';
+		memmove(B->addr + c + had, B->addr + c, (u32)(n - c + 1));
+		memcpy(B->addr + c, line, (u32)had);
+		B->caret = c + had;
+		kfree(line);
+		break;
+	}
 	case '\b':
 	case KEY_DELETE:
 		if (B->all) {
@@ -1432,6 +1453,8 @@ static int key_field(int key)
 			f->value[l - 1] = '\0';
 	} else if (key == 21) {
 		f->value[0] = '\0';
+	} else if (key == 22) {
+		clip_line(f->value + l, FIELD_MAX - l);
 	} else if (key >= ' ' && key <= '~') {
 		if (l < FIELD_MAX - 1) {
 			f->value[l] = (char)key;
@@ -1595,4 +1618,14 @@ void app_browser(const char *url)
 	go(url ? url : "about:start", NULL, GO_NEW);
 	if (!url && !B->editing)
 		edit_addr();
+}
+
+/* What Search passes on: the same as typing it in the address bar. */
+void app_browse(const char *words)
+{
+	app_browser(NULL);
+	if (!B)
+		return;
+	strzcpy(B->addr, words, URL_MAX);
+	go_typed();
 }

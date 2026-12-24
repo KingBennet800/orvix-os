@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""The applications, used the way a person would: with a mouse and keys.
+
+Boots Orvix in QEMU with a USB tablet, so the pointer can be put anywhere,
+and works in the windows. What came of it is read from the files on the
+disk image, or copied from the application and pasted into the terminal,
+which prints to the serial port.
+
+Needs qemu-system-x86 and Pillow. Takes about a minute.
+"""
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import orvixvol  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GREEN, RED, OFF = "\033[32m", "\033[31m", "\033[0m"
+LOCK = threading.Lock()
+KEYS = {" ": "spc", ".": "dot", ",": "comma", "-": "minus", "/": "slash",
+        "\n": "ret", "\t": "tab", "=": "equal", ":": "shift-semicolon",
+        "+": "shift-equal", "*": "shift-8", "(": "shift-9", ")": "shift-0",
+        "[": "bracket_left", "]": "bracket_right"}
+ACCENT = (0xe0, 0x5a, 0x35)
+# The rail from the top, with every package that has an application.
+RAIL = ["Terminal", "Files", "Browser", "Notepad", "Calculator", "Sheet",
+        "Tasks", "Calendar", "Clock", "Paint", "Tones", "Puzzle", "Snake",
+        "Packages", "Monitor", "Disks", "Sectors", "Settings", "About"]
+
+
+class Orvix:
+    def __init__(self, work, tag):
+        self.path = lambda e: os.path.join(work, tag + e)
+        shutil.copy(os.path.join(ROOT, "build", "orvix.img"),
+                    self.path(".img"))
+        self.p = subprocess.Popen(
+            ["qemu-system-i386", "-drive",
+             f"file={self.path('.img')},format=raw,if=ide", "-m", "64M",
+             "-rtc", "base=2026-06-15T12:00:00", "-display", "none",
+             "-serial", f"file:{self.path('.log')}",
+             "-qmp", f"unix:{self.path('.qmp')},server=on,wait=off",
+             "-usb", "-device", "usb-tablet"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = time.time() + 90
+        while "starting desktop" not in self.log() and time.time() < end:
+            time.sleep(.2)
+        time.sleep(2.5)
+        self.s = socket.socket(socket.AF_UNIX)
+        self.s.connect(self.path(".qmp"))
+        self.f = self.s.makefile("r")
+        self.f.readline()
+        self.ask("qmp_capabilities")
+        self.w, self.h = self.shot().size
+
+    def log(self):
+        try:
+            with open(self.path(".log"), errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    def ask(self, what, **how):
+        self.s.sendall((json.dumps({"execute": what, "arguments": how}) +
+                        "\n").encode())
+        while True:
+            r = json.loads(self.f.readline())
+            if "error" in r:
+                raise RuntimeError(r["error"])
+            if "return" in r:
+                return
+
+    def shot(self):
+        self.ask("screendump", filename=self.path(".ppm"))
+        with Image.open(self.path(".ppm")) as im:
+            return im.convert("RGB")
+
+    def key(self, *keys):
+        for k in keys:
+            self.ask("human-monitor-command",
+                     **{"command-line": f"sendkey {k} 15"})
+            time.sleep(.045)
+
+    def type(self, text):
+        self.key(*(KEYS.get(c, "shift-" + c.lower() if c.isupper() else c)
+                   for c in text))
+
+    def to(self, x, y):
+        self.ask("input-send-event", events=[
+            {"type": "abs", "data": {"axis": a, "value":
+                                     int((v + .5) * 32768 / n)}}
+            for a, v, n in (("x", x, self.w), ("y", y, self.h))])
+        time.sleep(.03)
+
+    def button(self, down):
+        self.ask("input-send-event", events=[
+            {"type": "btn", "data": {"button": "left", "down": down}}])
+        time.sleep(.04)
+
+    def click(self, x, y, times=1):
+        self.to(x, y)
+        for _ in range(times):
+            self.button(True)
+            self.button(False)
+        time.sleep(.12)
+
+    def drag(self, *points):
+        self.to(*points[0])
+        self.button(True)
+        for (ax, ay), (bx, by) in zip(points, points[1:]):
+            for i in range(1, 9):
+                self.to(ax + (bx - ax) * i / 8, ay + (by - ay) * i / 8)
+        self.button(False)
+        time.sleep(.12)
+
+    def front(self):
+        """The window in front, by the line of colour along its top: where
+        its contents start, and how wide it is."""
+        im = self.shot()
+        px = im.load()
+        for y in range(12, self.h - 60):
+            for x in range(90, self.w - 200, 60):
+                if near(px[x, y], ACCENT, 60) and near(px[x + 60, y],
+                                                       px[x, y], 4):
+                    a = b = x
+                    while a > 80 and near(px[a - 1, y], px[x, y], 4):
+                        a -= 1
+                    while b < self.w - 1 and near(px[b + 1, y], px[x, y], 4):
+                        b += 1
+                    if b - a > 200 and not near(px[x, y + 4], px[x, y], 40):
+                        while near(px[a, y + 1], px[x, y], 4) and a > 80:
+                            y += 1
+                        return a, y, b - a
+        return None
+
+    def open(self, i):
+        """The i-th on the rail; where its contents start."""
+        y = 98 + i * 48 + (i > 8) * 13 + (i > 12) * 13
+        self.click(44, y)
+        self.to(self.w - 5, self.h - 5)
+        time.sleep(.6)
+        f = self.front()
+        return f and (f[0] - 9, f[1] + 43, f[2] + 20)	# round corners
+
+    def cmd(self, line, done="", timeout=20):
+        """In the terminal, which has to be open. What it printed."""
+        self.key("alt-1")
+        time.sleep(.3)
+        at = len(self.log())
+        self.type(line)
+        return self.printed(at, done, timeout)
+
+    def printed(self, at, done="", timeout=20):
+        self.key("ret")
+        end = time.time() + timeout
+        while time.time() < end:
+            t = self.log()[at:]
+            if t.count("\n") > 1 and done in t:
+                time.sleep(.2)
+                return self.log()[at:]
+            time.sleep(.1)
+        return self.log()[at:]
+
+    def pasted(self):
+        """What is on the clipboard, by way of the terminal."""
+        self.key("alt-1")
+        time.sleep(.3)
+        at = len(self.log())
+        self.type("echo ")
+        self.key("ctrl-v")
+        out = self.printed(at).split("\n")
+        return out[1] if len(out) > 1 else ""
+
+    def files(self):
+        self.cmd("sync", "wrote")
+        return orvixvol.read(self.path(".img"))
+
+    def close(self):
+        self.p.terminate()
+        self.p.wait(10)
+        return "PANIC" not in self.log() and "FAULT" not in self.log()
+
+
+def near(a, b, far):
+    return sum(abs(p - q) for p, q in zip(a, b)) <= far
+
+
+def report(ok, name, note=""):
+    with LOCK:
+        print("  %s%s%s %s" % (GREEN if ok else RED,
+                               "pass" if ok else "FAIL", OFF, name),
+              flush=True)
+        if not ok:
+            for line in str(note).strip().splitlines():
+                print("       | " + line)
+    return ok
+
+
+def first_half(o):
+    return poke(o, RAIL[:10])
+
+
+def second_half(o):
+    # Settings last: poking at those can change where everything is.
+    return poke(o, [n for n in RAIL[10:] if n != "Settings"] + ["Settings"])
+
+
+def poke(o, names):
+    ok = True
+    for p in ("tones", "puzzle", "snake", "monitor"):
+        o.cmd("pkg install " + p, "installed")
+    for name in names:
+        i = RAIL.index(name)
+        w = o.open(i)
+        if not w:
+            ok &= report(False, f"{name} opens", "no window came up")
+            continue
+        x, y, wide = w
+        im = o.shot().crop((x, y, x + wide, y + 120))
+        full = len(im.getcolors(1 << 20)) > 8
+        # Everything in it is clicked and typed at. Nothing is checked but
+        # that the machine is still there afterwards.
+        for dy in range(12, 300, 60):
+            for dx in range(20, wide, 90):
+                o.to(x + dx, y + dy)
+                o.button(True)
+                o.button(False)
+        o.key("esc", "a", "1", "left", "up", "shift-end", "ctrl-a", "ctrl-c",
+              "ctrl-x", "ctrl-v", "ctrl-z", "ctrl-y", "delete", "tab",
+              "backspace", "pgdn", "pgup", "home", "esc")
+        alive = "still here" in o.cmd("echo still here", "still here\n")
+        ok &= report(full and alive, f"{name} opens, and survives being "
+                     "poked at", f"drawn {full}, alive {alive}\n" +
+                     o.log()[-600:])
+        for _ in range(5):		# whatever it opened as well
+            f = o.front()
+            if not f:
+                break
+            o.key("alt-tab", "alt-w", "d")
+        o.open(0)
+    return ok
+
+
+def counting(o):
+    ok = True
+    for keys, want in (("0.1+0.2=", "0.3"), ("5++10=", "15"), ("7/2=", "3.5"),
+                       ("2*3+4=", "10"), ("19.99*3=", "59.97"),
+                       ("1/0=", "Error"), ("5+3===", "14"),
+                       ("99999999*99999999=", "9.9999998e15")):
+        o.key("alt-5")
+        time.sleep(.3)
+        o.type("c" + keys)
+        o.key("ctrl-c")
+        got = o.pasted()
+        ok &= report(got == want, f"Calculator: {keys}{want}", got)
+    x, y, _ = o.open(4)
+    o.type("c")
+    for bx, by in ((42, 168), (42, 220)):		# 7, then 4 but let go
+        o.to(x + bx, y + by)				# somewhere else
+        o.button(True)
+        if by == 220:
+            o.to(x + 600, y + by)
+        o.button(False)
+    o.key("ctrl-c")
+    got = o.pasted()
+    ok &= report(got == "7", "Calculator: a key let go elsewhere is not "
+                 "pressed", got)
+
+    o.key("alt-w")
+    o.open(5)
+    for a, b in (("Coffee", "3.75"), ("Cake", "4.2"), ("Sum", "=sum(b1:b2)"),
+                 ("Each", "=B3/3"), ("Most", "=MAX(B1:B2)*2"),
+                 ("Avg", "=avg(a1:b2)-count(b1:b4)"), ("Self", "=b7+1")):
+        o.type(a + "\t" + b + "\n")
+        o.key("left")
+    o.key("home", "right", "right", *["pgup"] * 3)
+    o.type("=c2+1\n")
+    f = o.files().get("book1.sheet", b"").decode()
+    ok &= report("B3==sum(b1:b2)" in f and "A1=Coffee" in f and
+                 "C1==c2+1" in f, "Sheet: what is typed is in the file", f)
+    ok &= report("FAULT" not in o.log(), "Sheet: a cell that uses itself")
+    return ok
+
+
+def writing(o):
+    ok = True
+    o.open(3)
+    o.type("one two three\nfour five\n")
+    o.key("shift-up")
+    o.type("FOUR\n")
+    o.key("ctrl-s")
+    got = o.files().get("untitled1.txt")
+    ok &= report(got == b"one two three\nFOUR\n",
+                 "Notepad: typing over a selection", got)
+    x, y, _ = o.open(3)
+    o.key("ctrl-a", "ctrl-c", "ctrl-end")
+    o.click(x + 14 + 4 * 8 + 10, y + 60, 2)		# the word "two"
+    o.key("ctrl-x")
+    got = o.pasted()
+    ok &= report(got == "two", "Notepad: double-click takes a word", got)
+    o.open(3)
+    o.key("ctrl-z", "ctrl-y", "ctrl-z", "ctrl-f")
+    o.type("three\n")
+    o.key("esc")
+    o.type("3")
+    o.key("ctrl-s")
+    got = o.files().get("untitled1.txt")
+    ok &= report(got == b"one two 3\nFOUR\n", "Notepad: undo, redo and find",
+                 got)
+    o.open(3)
+    o.drag((x + 14, y + 60), (x + 14 + 8 * 7, y + 60))
+    o.key("ctrl-c", "ctrl-a", "ctrl-v", "alt-w")
+    time.sleep(.3)
+    o.key("s")
+    time.sleep(.3)
+    got = o.files().get("untitled1.txt")
+    ok &= report(got == b"one two", "Notepad: dragging selects, and closing "
+                 "asks first", got)
+
+    names = list(o.files())
+    x, y, wide = o.open(1)
+    row = names.index("untitled1.txt")
+    foot = y + 372 - 50 + 26
+    o.click(x + 100, y + 44 + row * 26 + 10)
+    o.click(x + wide - 16 - 68 - 6 - 38, foot)		# Rename
+    o.key(*["backspace"] * 20)
+    o.type("note.txt\n")
+    o.click(x + wide - 16 - 68 - 6 - 76 - 6 - 26, foot)	# Edit
+    time.sleep(.5)
+    o.key("end")
+    o.type(" more")
+    o.key("ctrl-s", "alt-w")
+    got = o.files()
+    ok &= report(got.get("note.txt") == b"one two more" and
+                 "untitled1.txt" not in got,
+                 "Files: rename, then edit what was saved before",
+                 {k: v for k, v in got.items() if "t" in k and len(v) < 40})
+    o.open(1)
+    o.click(x + 100, y + 44 + row * 26 + 10)
+    o.key("delete", "esc", "delete", "ret")
+    got = o.files()
+    ok &= report("note.txt" not in got and "readme.txt" in got,
+                 "Files: delete, once asked", list(got))
+    return ok
+
+
+def drawing(o):
+    ok = True
+    x, y, _ = o.open(RAIL.index("Paint"))
+    X, Y = x + 10, y + 46 + 10			# the paper
+    ink = lambda i: (x + 10 + 128 + 12 + 28 * i + 12, Y + 320 + 10 + 22)
+    o.click(*ink(8))
+    o.drag((X + 50, Y + 50), (X + 400, Y + 50), (X + 400, Y + 250),
+           (X + 50, Y + 250), (X + 50, Y + 48))
+    o.click(*ink(5))
+    o.type("f")
+    o.click(X + 200, Y + 150)
+    o.key("ctrl-s")
+    got = o.files().get("drawing1.png", b"")
+
+    def look(data):
+        im = Image.open(io.BytesIO(data)).convert("RGB")
+        return im.size, im.getpixel((200, 150)), im.getpixel((200, 50)), \
+            im.getpixel((20, 20))
+    paper = (255, 255, 255)
+    try:
+        size, inside, line, out = look(got)
+        good = size == (480, 320) and near(inside, (0xf7, 0xc9, 0x31), 3) \
+            and near(line, (0x2f, 0x6b, 0xea), 3) and out == paper
+        note = (size, inside, line, out)
+    except Exception as e:			# noqa: BLE001
+        good, note = False, f"{e}: {got[:40]}"
+    ok &= report(good, "Paint: a line, a fill, and a PNG others can read",
+                 note)
+    o.key("alt-f", *"paint", "ret")
+    o.type("e]]")
+    o.drag((X + 150, Y + 150), (X + 250, Y + 150))
+    a = o.shot().getpixel((X + 200, Y + 150))
+    o.key("ctrl-z")
+    time.sleep(.2)
+    b = o.shot().getpixel((X + 200, Y + 150))
+    o.key("ctrl-y", "alt-w")
+    time.sleep(.3)
+    o.key("s")
+    time.sleep(.5)
+    try:
+        size, inside, line, out = look(o.files().get("drawing1.png", b""))
+    except Exception as e:			# noqa: BLE001
+        inside = e
+    ok &= report(a == paper and near(b, (0xf7, 0xc9, 0x31), 3) and
+                 inside == paper, "Paint: eraser, undo, redo, and saving "
+                 "when it closes", (a, b, inside))
+
+    names = list(o.files())
+    fx, fy, wide = o.open(1)
+    o.click(fx + 100, fy + 44 + names.index("drawing1.png") * 26 + 10)
+    o.click(fx + wide - 16 - 68 - 6 - 76 - 6 - 26, fy + 372 - 50 + 26)
+    time.sleep(.6)
+    f = o.front()
+    px = o.shot().getpixel((f[0] - 9 + 10 + 100, f[1] + 43 + 56 + 100)) \
+        if f else None
+    ok &= report(px and near(px, (0xf7, 0xc9, 0x31), 3),
+                 "Paint: opening it again from Files", px)
+    return ok
+
+
+def handy(o):
+    ok = True
+    o.key("alt-f")
+    o.type("(19.99+5)*3\n")
+    got = o.pasted()
+    ok &= report(got == "74.97", "Search: a sum", got)
+    o.cmd("write shopping.txt milk and saffron")
+    o.key("alt-f")
+    o.type("saffron\n")			# found by what is in it
+    time.sleep(.6)
+    a = o.front()
+    o.key("alt-w")
+    time.sleep(.3)
+    b = o.front()
+    ok &= report(a and b and a != b, "Search: a file by what is in it",
+                 (a, b))
+
+    o.open(RAIL.index("Tasks"))
+    o.type("water the plants\nring the dentist\nbuy bread\n")
+    o.key("up", "up", "ret", "down", "delete")
+    got = o.files().get("tasks.txt")
+    ok &= report(got == b"[x] water the plants\n[ ] buy bread\n",
+                 "Tasks: added, ticked off, deleted", got)
+    o.cmd("append tasks.txt [ ] call home")
+    time.sleep(1.5)
+    x, y, wide = o.open(RAIL.index("Tasks"))
+    o.click(x + 26, y + 60 + 2 * 34 + 16)
+    got = o.files().get("tasks.txt", b"")
+    ok &= report(got.endswith(b"[x] call home\n"),
+                 "Tasks: takes over what the terminal added", got)
+
+    o.cmd("timer 2s", "ring")
+    end = time.time() + 8
+    while "notice: Timer: Time is up." not in o.log() and time.time() < end:
+        time.sleep(.2)
+    a = o.shot().getpixel((o.w - 100, 40))
+    o.click(o.w - 100, 50)
+    time.sleep(.3)
+    b = o.shot().getpixel((o.w - 100, 40))
+    ok &= report("notice: Timer: Time is up." in o.log() and a != b,
+                 "Clock: a timer rings, and stops when clicked", (a, b))
+    x, y, wide = o.open(RAIL.index("Clock"))
+    o.click(x + 10 + 80 + 40, y + 26)
+    o.click(x + wide / 2 - 44, y + 75, 5)		# 7:30 to 12:30
+    o.click(x + wide / 2 + 44, y + 175, 5)		# and back to 12:05
+    o.key("spc")
+    got = o.files().get("clock.state")
+    ok &= report(got == b"alarm 12:05 on\n", "Clock: setting an alarm", got)
+
+    o.key("alt-1", "alt-p")
+    time.sleep(1)
+    w = o.front()
+    try:
+        im = Image.open(io.BytesIO(o.files().get("screenshot1.png", b"")))
+        im.load()
+        good = abs(im.width - w[2] - 20) < 6 and im.height > 300
+        note = (im.size, w)
+    except Exception as e:			# noqa: BLE001
+        good, note = False, e
+    ok &= report(good, "A screenshot of the window in front", note)
+
+    o.cmd("cp shopping.txt list.txt")
+    o.cmd("mv list.txt plan.txt")
+    out = o.cmd("find SAFFRON", "plan.txt: milk")
+    got = o.files()
+    ok &= report(got.get("plan.txt") == got.get("shopping.txt") ==
+                 b"milk and saffron\n" and "list.txt" not in got and
+                 "shopping.txt: milk and saffron" in out,
+                 "The terminal: cp, mv and find", out)
+    out = o.cmd("calc 1/8 + 2", "2.125")
+    ok &= report("2.125" in out, "The terminal: calc", out)
+    return ok
+
+
+def main():
+    want = sys.argv[1:]
+    jobs = [j for j in (first_half, second_half, handy, counting, writing, drawing)
+            if not want or j.__name__ in want]
+
+    def run(job, work):
+        o = Orvix(work, job.__name__)
+        try:
+            ok = job(o)
+        except Exception as e:			# noqa: BLE001
+            ok = report(False, job.__name__, f"{type(e).__name__}: {e}")
+            if os.environ.get("KEEP"):
+                o.shot().save(os.path.join(os.environ["KEEP"],
+                                           job.__name__ + ".png"))
+        return report(o.close(), f"no faults ({job.__name__})",
+                      o.log()[-1500:]) and ok
+
+    with tempfile.TemporaryDirectory() as work, \
+            ThreadPoolExecutor(4) as pool:
+        ok = all(list(pool.map(lambda j: run(j, work), jobs)))
+    print("DONE" if ok else f"{RED}FAILURES{OFF}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

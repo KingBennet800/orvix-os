@@ -90,6 +90,7 @@ extern u32 theme[TH_COUNT];
 #define WIN_MIN_W   240
 #define WIN_MIN_H   140
 
+struct dec;
 struct window {
 	int  used, visible;
 	int  x, y, w, h;		/* content area                 */
@@ -167,6 +168,18 @@ int  ui_eyebrow_w(const char *s);
 int  term_cw(void);
 int  term_ch(void);
 
+/* Closing with something unsaved: a bar along the bottom of the window with
+ * the question in it (apps.c). Both of the others say -1 for none of them. */
+enum { ASK_SAVE, ASK_DISCARD, ASK_CANCEL };
+void ui_ask_draw(struct window *w, const char *question);
+int  ui_ask_hit(struct window *w, int x, int y);
+int  ui_ask_key(int key);
+
+/* clip.c: what was last copied, for all of them */
+int         clip_set(const char *s, int n);
+const char *clip_get(int *n);
+int         clip_line(char *out, int room);	/* its first line; length */
+
 #define SCROLLBAR_W 12
 #define UI_LINE     19		/* fb_font_line(FONT_UI) */
 
@@ -181,7 +194,24 @@ void app_alert(const char *title, const char *l1, const char *l2);
 void app_puzzle(void);
 void app_clock(void);
 void app_notepad(const char *name);
-void app_paint(void);
+void app_paint(const char *name);
+void app_search(void);
+void app_tasks(void);
+void app_setting(int id);		/* Settings, open at that one */
+void app_browse(const char *words);	/* an address, or something to look up */
+int  sheet_sum(const char *s, struct dec *out);	/* 1 if it was one */
+
+/* clock.c */
+void clock_poll(void);			/* once a second, for the alarm */
+void clock_timer(u32 ms);
+
+/* gui.c: a word in the corner of the screen, with a ring or without */
+void gui_notice(const char *head, const char *body, int rings);
+int         rail_entries(void);
+const char *rail_entry(int i);		/* NULL if it is not on the rail */
+void        rail_reveal(int i);
+void        rail_picture(int i, int cx, int cy, u32 ink);
+					/* -1 Settings, -2 Packages */
 void app_monitor(void);
 void app_packages(void);
 void app_settings(void);

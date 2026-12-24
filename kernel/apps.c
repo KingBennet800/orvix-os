@@ -5,6 +5,7 @@
  */
 #include "gui.h"
 #include "picture.h"
+#include "dec.h"
 
 #define T_PAD 14
 
@@ -276,6 +277,19 @@ static void term_key(struct window *w, int key)
 			t->ilen--;
 		}
 		break;
+	case 22: {				/* Ctrl-V: one line of it */
+		char buf[T_COLS];
+		int n = clip_line(buf, T_COLS - 10 - t->ilen);
+
+		if (n <= 0)
+			break;
+		memmove(t->input + t->ipos + n, t->input + t->ipos,
+			(size_t)(t->ilen - t->ipos));
+		memcpy(t->input + t->ipos, buf, (size_t)n);
+		t->ilen += n;
+		t->ipos += n;
+		break;
+	}
 	case KEY_LEFT:
 	case 2:					/* Ctrl-B */
 		if (t->ipos > 0)
@@ -674,17 +688,95 @@ void app_about(void)
 }
 
 /* ================================================================== *
+ * "Save your changes?"
+ * ================================================================== */
+#define ASK_H 44
+#define ASKS  3
+
+static const struct { const char *label; int w; } ask_btn[ASKS] = {
+	{ "Save", 64 }, { "Don't save", 96 }, { "Cancel", 72 },
+};
+
+/* Right-aligned, so x for a button is the window's width less the rest. */
+static int ask_x(struct window *w, int b)
+{
+	int x = w->w - GRIP;
+
+	for (; b < ASKS; b++)
+		x -= ask_btn[b].w + (b < ASKS - 1 ? 8 : 0);
+	return x;
+}
+
+void ui_ask_draw(struct window *w, const char *question)
+{
+	int y = w->y + w->h - ASK_H, b;
+
+	fb_fill(w->x, y, w->w, ASK_H, C_HEAD);
+	fb_fill(w->x, y, w->w, 2, C_ACCENT);
+	ui_text_fit(w->x + 14, y + (ASK_H - UI_LINE) / 2,
+		    ask_x(w, 0) - 26, question, FONT_UI_BOLD, C_TEXT);
+	for (b = 0; b < ASKS; b++)
+		ui_button(w->x + ask_x(w, b), y + 8, ask_btn[b].w, 28,
+			  ask_btn[b].label, 0, 1,
+			  b == ASK_SAVE ? BTN_PRIMARY : BTN_NORMAL);
+}
+
+int ui_ask_hit(struct window *w, int x, int y)
+{
+	int b;
+
+	for (b = 0; b < ASKS; b++)
+		if (ui_hit(x, y, ask_x(w, b), w->h - ASK_H + 8, ask_btn[b].w,
+			   28))
+			return b;
+	return -1;
+}
+
+int ui_ask_key(int key)
+{
+	switch (key) {
+	case '\n': case 's': case 'S': return ASK_SAVE;
+	case 'd':  case 'D':           return ASK_DISCARD;
+	case 27:                       return ASK_CANCEL;
+	default:                       return -1;
+	}
+}
+
+/* ================================================================== *
  * Files
  *
- * The volume's whole contents, with the sizes. Double-click opens a
- * file in the viewer; there are no directories, so there is nothing to
- * navigate and no path to show.
+ * The volume's whole contents, with the sizes, and what can be done to
+ * the one that is selected. Double-click opens it; there are no
+ * directories, so there is nothing to navigate and no path to show.
  * ================================================================== */
 #define FL_HEAD 44
-#define FL_FOOT 38
+#define FL_FOOT 50
 #define FL_ROW  26
 
-struct files_state { int sel; int top; };
+enum { FB_NEW, FB_OPEN, FB_EDIT, FB_RENAME, FB_DELETE, FL_BTNS };
+static const struct { const char *label; int w; } fl_btn[FL_BTNS] = {
+	{ "New", 52 }, { "Open", 58 }, { "Edit", 52 }, { "Rename", 76 },
+	{ "Delete", 68 },
+};
+
+struct files_state {
+	int  sel;
+	int  top;
+	int  pressed;			/* a button held down, or -1 */
+	int  mode;			/* 0 the buttons, or one of FB_ */
+	char name[FS_NAME_MAX];		/* the one being renamed or deleted */
+	char edit[FS_NAME_MAX];
+	const char *why;		/* a new name was no good */
+};
+
+static int fl_btn_x(struct window *w, int b)
+{
+	int x = w->w - 16;
+
+	for (; b < FL_BTNS; b++)
+		x -= fl_btn[b].w + (b < FL_BTNS - 1 ? 6 : 0);
+	return x;
+}
 
 static int fl_rows(struct window *w)
 {
@@ -711,6 +803,55 @@ static void fl_icon(int x, int y, u32 ink)
 	fb_fill(x + 3, y + 6, 7, 1, ink);
 	fb_fill(x + 3, y + 9, 7, 1, ink);
 	fb_fill(x + 3, y + 12, 4, 1, ink);
+}
+
+static void fl_foot(struct window *w, struct files_state *st, int n)
+{
+	int x = w->x + 16, y = w->y + w->h - FL_FOOT, b, room;
+	char buf[80];
+
+	ui_hairline(x, y + 4, w->w - 32);
+	if (st->mode) {
+		int yes = w->w - 16 - 72 - 8 - 76;
+
+		room = yes - 16 - 12;
+		if (st->mode == FB_RENAME) {
+			int cw = fb_char_wf('0', FONT_MONO);
+			int l = (int)strlen(st->edit), fit = (room - 18) / cw;
+			const char *s = st->edit + (l > fit ? l - fit : 0);
+
+			ui_sunken(x, y + 11, room, 30);
+			fb_text_f(x + 8, y + 17, s, FONT_MONO, C_TEXT);
+			fb_fill(x + 8 + (int)strlen(s) * cw, y + 16, 2,
+				UI_LINE, C_ACCENT);
+			if (st->why) {
+				int tw = fb_text_wf(st->why, FONT_UI_BOLD);
+
+				fb_round_rect_aa(x, y - 28, tw + 20, 28, 7,
+						 C_WARN, 255);
+				fb_text_f(x + 10, y - 23, st->why,
+					  FONT_UI_BOLD, C_WHITE);
+			}
+		} else {
+			snprintf(buf, sizeof(buf), "Delete %s?", st->name);
+			ui_text_fit(x, y + 17, room, buf, FONT_UI_BOLD,
+				    C_TEXT);
+		}
+		ui_button(w->x + yes, y + 11, 76, 30, fl_btn[st->mode].label,
+			  0, 1, BTN_PRIMARY);
+		ui_button(w->x + w->w - 16 - 72, y + 11, 72, 30, "Cancel", 0,
+			  1, BTN_NORMAL);
+		return;
+	}
+	for (b = 0; b < FL_BTNS; b++)
+		ui_button(w->x + fl_btn_x(w, b), y + 11, fl_btn[b].w, 30,
+			  fl_btn[b].label, st->pressed == b,
+			  b == FB_NEW || st->sel >= 0, BTN_NORMAL);
+	if (vol_mounted())
+		snprintf(buf, sizeof(buf), "%d item%s", n, n == 1 ? "" : "s");
+	else
+		snprintf(buf, sizeof(buf), "Not saved");
+	ui_text_fit(x, y + 17, fl_btn_x(w, 0) - 24, buf, FONT_UI, C_TEXT_3);
 }
 
 static void files_draw(struct window *w)
@@ -765,61 +906,155 @@ static void files_draw(struct window *w)
 	ui_scrollbar(w->x + w->w - 20, w->y + FL_HEAD, rows * FL_ROW,
 		     st->top, n, rows);
 
-	ui_hairline(x, w->y + w->h - FL_FOOT + 4, w->w - 32);
-	snprintf(buf, sizeof(buf), "%d item%s%s", n, n == 1 ? "" : "s",
-		 vol_mounted() ? "" : "   -   no volume: nothing is being saved");
-	fb_text_f(x, w->y + w->h - FL_FOOT + 12, buf, FONT_UI, C_TEXT_3);
+	fl_foot(w, st, n);
+}
+
+/* What is opened to change it, rather than to look at it. */
+static void fl_edit(const char *name)
+{
+	struct fs_file *f = fs_find(name);
+	int w, h;
+
+	if (f && pic_size((const u8 *)f->data, f->size, &w, &h))
+		app_paint(name);
+	else
+		app_notepad(name);
+}
+
+static void fl_do(struct window *w, int b)
+{
+	struct files_state *st = w->data;
+	struct fs_file *f = fs_at(st->sel);
+
+	if (b == FB_NEW) {
+		app_notepad(NULL);
+		return;
+	}
+	if (!f || st->sel < 0)
+		return;
+	switch (b) {
+	case FB_OPEN: app_open_file(f->name); break;
+	case FB_EDIT: fl_edit(f->name); break;
+	default:
+		st->mode = b;
+		st->why = NULL;
+		strzcpy(st->name, f->name, sizeof(st->name));
+		strzcpy(st->edit, f->name, sizeof(st->edit));
+		break;
+	}
+}
+
+/* The answer to either question in the bar. */
+static void fl_done(struct window *w, int yes)
+{
+	struct files_state *st = w->data;
+
+	if (yes && st->mode == FB_DELETE)
+		fs_delete(st->name);
+	if (yes && st->mode == FB_RENAME && strcmp(st->edit, st->name) != 0 &&
+	    fs_rename(st->name, st->edit) == -2) {
+		st->why = st->edit[0] ? "That name is taken" : "Type a name";
+		return;
+	}
+	st->mode = 0;
+	st->why = NULL;
+	if (st->sel >= fs_count())
+		st->sel = fs_count() - 1;
 }
 
 static void files_click(struct window *w, int x, int y, int down, int dbl)
 {
 	struct files_state *st = w->data;
-	int idx;
+	int b, idx;
 
-	(void)x;
-	if (!down)
+	if (!down) {
+		b = st->pressed;
+		st->pressed = -1;
+		if (b >= 0) {
+			if (ui_hit(x, y, fl_btn_x(w, b), w->h - FL_FOOT + 11,
+				   fl_btn[b].w, 30))
+				fl_do(w, b);
+			gui_invalidate();
+		}
 		return;
-	idx = st->top + (y - FL_HEAD) / FL_ROW;
-	if (y < FL_HEAD || idx < 0 || idx >= fs_count())
-		return;
-	st->sel = idx;
-	if (dbl) {
-		struct fs_file *f = fs_at(idx);
-
-		if (f)
-			app_open_file(f->name);
 	}
+	if (st->mode) {
+		if (ui_hit(x, y, w->w - 16 - 72, w->h - FL_FOOT + 11, 72, 30))
+			fl_done(w, 0);
+		else if (ui_hit(x, y, w->w - 16 - 72 - 8 - 76,
+				w->h - FL_FOOT + 11, 76, 30))
+			fl_done(w, 1);
+		gui_invalidate();
+		return;
+	}
+	if (y >= w->h - FL_FOOT) {
+		for (b = 0; b < FL_BTNS; b++)
+			if (ui_hit(x, y, fl_btn_x(w, b), w->h - FL_FOOT + 11,
+				   fl_btn[b].w, 30) &&
+			    (b == FB_NEW || st->sel >= 0))
+				st->pressed = b;
+		gui_damage_body(w);
+		return;
+	}
+	idx = st->top + (y - FL_HEAD) / FL_ROW;
+	if (y < FL_HEAD)
+		return;
+	if (idx < 0 || idx >= fs_count()) {
+		st->sel = -1;
+		gui_damage_body(w);
+		return;
+	}
+	st->sel = idx;
+	if (dbl)
+		fl_do(w, FB_OPEN);
 	gui_invalidate();
+}
+
+/* Here so that letting go somewhere else is heard of too. */
+static void files_motion(struct window *w, int x, int y)
+{
+	(void)w; (void)x; (void)y;
 }
 
 static void files_key(struct window *w, int key)
 {
 	struct files_state *st = w->data;
-	int n = fs_count(), rows = fl_rows(w);
+	int n = fs_count(), rows = fl_rows(w), l = (int)strlen(st->edit);
 
-	switch (key) {
-	case KEY_UP:
-		if (st->sel > 0)
-			st->sel--;
-		break;
-	case KEY_DOWN:
-		if (st->sel < n - 1)
-			st->sel++;
-		break;
-	case '\n':
-		if (st->sel >= 0 && st->sel < n) {
-			struct fs_file *f = fs_at(st->sel);
-
-			if (f)
-				app_open_file(f->name);
+	if (st->mode) {
+		if (key == '\n' || key == 27) {
+			fl_done(w, key == '\n');
+		} else if (st->mode == FB_RENAME) {
+			st->why = NULL;
+			if (key == '\b' && l)
+				st->edit[l - 1] = '\0';
+			else if (key > ' ' && key < 0x7f && key != '/' &&
+				 l < FS_NAME_MAX - 1) {
+				st->edit[l] = (char)key;
+				st->edit[l + 1] = '\0';
+			}
 		}
-		return;
-	default:
+		gui_invalidate();
 		return;
 	}
+	switch (key) {
+	case KEY_UP:     st->sel--; break;
+	case KEY_DOWN:   st->sel++; break;
+	case KEY_PGUP:   st->sel -= rows - 1; break;
+	case KEY_PGDN:   st->sel += rows - 1; break;
+	case KEY_HOME:   st->sel = 0; break;
+	case KEY_END:    st->sel = n - 1; break;
+	case '\n':       fl_do(w, FB_OPEN); return;
+	case KEY_DELETE: fl_do(w, FB_DELETE); break;
+	default:         return;
+	}
+	if (st->sel > n - 1)
+		st->sel = n - 1;
+	if (st->sel < 0)
+		st->sel = n ? 0 : -1;
 	/* Keep the selection on screen, which is the whole reason the
 	 * keyboard path has to touch the scroll position at all. */
-	if (st->sel < st->top)
+	if (st->sel >= 0 && st->sel < st->top)
 		st->top = st->sel;
 	if (st->sel >= st->top + rows)
 		st->top = st->sel - rows + 1;
@@ -848,6 +1083,8 @@ void app_open_file(const char *name)
 			 pic_size((const u8 *)f->data, f->size, &w, &h))) {
 		snprintf(url, sizeof(url), "file:%s", name);
 		app_browser(url);
+	} else if (!strcmp(name, "book1.sheet")) {
+		app_sheet();
 	} else {
 		app_viewer(name);
 	}
@@ -855,7 +1092,7 @@ void app_open_file(const char *name)
 
 void app_files(void)
 {
-	struct window *w = win_open("Files", 0, 0, 460, 348);
+	struct window *w = win_open("Files", 0, 0, 500, 372);
 	struct files_state *st;
 
 	if (!w)
@@ -865,10 +1102,13 @@ void app_files(void)
 		win_close(w);
 		return;
 	}
-	st->sel = -1;
+	st->sel = st->pressed = -1;
 	w->data = st;
+	w->min_w = 440;
+	w->min_h = 200;
 	w->draw = files_draw;
 	w->click = files_click;
+	w->motion = files_motion;
 	w->key = files_key;
 	w->wheel = files_wheel;
 	win_focus(w);
@@ -992,6 +1232,11 @@ void app_viewer(const char *name)
 
 	/* One viewer per file: opening the same document twice from the
 	 * Files list should bring the existing window forward. */
+	w = win_named(name);
+	if (w && w->draw == viewer_draw) {
+		win_focus(w);
+		return;
+	}
 	w = win_open(name, 0, 0, 560, 400);
 	if (!w)
 		return;
@@ -1012,8 +1257,10 @@ void app_viewer(const char *name)
  * Calculator
  * ================================================================== */
 struct calc_state {
-	s32  acc, cur;
-	char op;
+	struct dec acc, cur;
+	struct dec again;	/* what a second "=" does once more */
+	char op, again_op;
+	char typed[DEC_DIGITS + 3];	/* the number as far as it is typed */
 	int  fresh;		/* next digit starts a new number */
 	int  pressed;		/* index of the button being held, or -1 */
 };
@@ -1084,7 +1331,7 @@ static void calc_sign(char c, int cx, int cy, int r, u32 ink)
 static void calc_draw(struct window *w)
 {
 	struct calc_state *st = w->data;
-	char buf[24];
+	char buf[DEC_TEXT];
 	int i, tw, font = FONT_DISPLAY;
 	int room = w->w - CALC_PAD * 2 - 28;
 
@@ -1092,9 +1339,16 @@ static void calc_draw(struct window *w)
 	fb_round_rect_aa(w->x + CALC_PAD, w->y + CALC_PAD,
 			 w->w - CALC_PAD * 2, CALC_TOP - CALC_PAD * 2, 10,
 			 C_DWIN, 255);
-	snprintf(buf, sizeof(buf), "%d", st->cur);
-	if (fb_text_wf(buf, font) > room - (st->op ? 18 : 0))
+	if (st->fresh)
+		dec_text(st->cur, buf);
+	else
+		strcpy(buf, st->typed);
+	/* The big figures are only that: there are no letters in them. */
+	if (strchr(buf, 'E') || strchr(buf, 'e') ||
+	    fb_text_wf(buf, font) > room - (st->op ? 18 : 0))
 		font = FONT_TITLE;
+	if (fb_text_wf(buf, font) > room - (st->op ? 18 : 0))
+		font = FONT_UI_BOLD;
 	tw = fb_text_wf(buf, font);
 	fb_text_f(w->x + w->w - CALC_PAD - 14 - tw,
 		  w->y + CALC_TOP / 2 - fb_font_line(font) / 2, buf, font,
@@ -1134,48 +1388,68 @@ static void calc_draw(struct window *w)
 	}
 }
 
-static void calc_apply(struct calc_state *st)
+static struct dec calc_sum(struct dec a, char op, struct dec b)
 {
-	switch (st->op) {
-	case '+': st->acc += st->cur; break;
-	case '-': st->acc -= st->cur; break;
-	case '*': st->acc *= st->cur; break;
-	case '/': st->acc = st->cur ? st->acc / st->cur : 0; break;
-	default:  st->acc = st->cur; break;
+	switch (op) {
+	case '+': return dec_add(a, b);
+	case '-': return dec_sub(a, b);
+	case '*': return dec_mul(a, b);
+	case '/': return dec_div(a, b);
+	default:  return b;
 	}
-	st->cur = st->acc;
 }
 
 static void calc_input(struct calc_state *st, char c)
 {
-	if (c >= '0' && c <= '9') {
+	int l = (int)strlen(st->typed), i, digits = 0;
+
+	if ((c >= '0' && c <= '9') || c == '.') {
 		if (st->fresh) {
-			st->cur = 0;
-			st->fresh = 0;
+			st->fresh = l = 0;
+			st->typed[0] = '\0';
 		}
-		if (st->cur < 99999999 && st->cur > -99999999)
-			st->cur = st->cur * 10 + (c - '0');
+		for (i = 0; i < l; i++)
+			digits += st->typed[i] != '.';
+		if (c == '.' && strchr(st->typed, '.'))
+			return;
+		if (c != '.' && digits >= DEC_DIGITS)
+			return;
+		if (c == '.' && !l)
+			st->typed[l++] = '0';
+		else if (c != '.' && l == 1 && st->typed[0] == '0')
+			l = 0;				/* 07 is 7 */
+		st->typed[l] = c;
+		st->typed[l + 1] = '\0';
+		dec_parse(st->typed, &st->cur);
 		return;
 	}
 	switch (c) {
 	case 'C':
-		st->acc = st->cur = 0;
-		st->op = 0;
-		st->fresh = 1;
+		memset(st, 0, sizeof(*st));
+		st->pressed = -1;
 		break;
 	case '=':
-		calc_apply(st);
+		if (st->op) {
+			st->again = st->cur;
+			st->again_op = st->op;
+			st->cur = calc_sum(st->acc, st->op, st->cur);
+		} else if (st->again_op) {
+			st->cur = calc_sum(st->cur, st->again_op, st->again);
+		}
 		st->op = 0;
-		st->fresh = 1;
 		break;
 	case '+': case '-': case '*': case '/':
-		calc_apply(st);
+		/* Changing your mind about the sign is not another sum. */
+		if (st->op && !st->fresh)
+			st->cur = calc_sum(st->acc, st->op, st->cur);
+		st->acc = st->cur;
 		st->op = c;
-		st->fresh = 1;
+		st->again_op = 0;
 		break;
 	default:
-		break;
+		return;
 	}
+	st->fresh = 1;
 }
 
 static void calc_click(struct window *w, int mx, int my, int down, int dbl)
@@ -1186,8 +1460,13 @@ static void calc_click(struct window *w, int mx, int my, int down, int dbl)
 	(void)dbl;
 	if (!down) {
 		if (st->pressed >= 0) {
-			calc_input(st, calc_keys[st->pressed][0]);
+			int x, y, bw, bh;
+
+			calc_rect(st->pressed, &x, &y, &bw, &bh);
+			i = st->pressed;
 			st->pressed = -1;
+			if (ui_hit(mx, my, x, y, bw, bh))
+				calc_input(st, calc_keys[i][0]);
 			gui_damage_body(w);
 		}
 		return;
@@ -1206,6 +1485,12 @@ static void calc_click(struct window *w, int mx, int my, int down, int dbl)
 	}
 }
 
+/* Here so that letting go somewhere else is heard of too. */
+static void calc_motion(struct window *w, int mx, int my)
+{
+	(void)w; (void)mx; (void)my;
+}
+
 static void calc_key(struct window *w, int key)
 {
 	struct calc_state *st = w->data;
@@ -1214,12 +1499,25 @@ static void calc_key(struct window *w, int key)
 		key = '=';
 	if (key == 27 || key == 'c' || key == 'C')
 		key = 'C';
+	if (key == ',')
+		key = '.';
 	if (key == '\b') {
-		st->cur /= 10;
-		gui_damage_body(w);
-		return;
+		int l = (int)strlen(st->typed);
+
+		if (!st->fresh && l) {
+			st->typed[l - 1] = '\0';
+			if (l == 1)
+				strcpy(st->typed, "0");
+			dec_parse(st->typed, &st->cur);
+		}
+	} else if (key == 3) {				/* Ctrl-C */
+		char buf[DEC_TEXT];
+
+		dec_text(st->cur, buf);
+		clip_set(buf, (int)strlen(buf));
+	} else if (key < 0x7f) {
+		calc_input(st, (char)key);
 	}
-	calc_input(st, (char)key);
 	gui_damage_body(w);
 }
 
@@ -1243,6 +1541,7 @@ void app_calc(void)
 	w->data = st;
 	w->draw = calc_draw;
 	w->click = calc_click;
+	w->motion = calc_motion;
 	w->key = calc_key;
 	win_focus(w);
 }

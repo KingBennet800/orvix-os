@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.5.1"
+#define ORVIX_VERSION "1.6.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Paint draws again, and the mouse wheel goes the right way"
+#define ORVIX_NEWS "Search, Tasks, alarms and screenshots, a better Notepad, and Paint in colour"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -220,6 +220,7 @@ void sleep_ms(u32 ms);
  * the key that closes it. Above every KEY_* above so the two never
  * collide. */
 #define KEY_ALT    0x200
+#define KEY_SHIFT  0x400	/* on the cursor keys; see kbd_shifted() */
 
 void keyboard_init(void);
 void sys_restart(void);		/* save, then restart; may ask instead */
@@ -229,7 +230,9 @@ void kbd_raw_inject(u8 scancode);	/* set-1 code, 0x80 bit = release */
 int  kbd_raw_poll(void);		/* 0 when empty */
 void kbd_raw_flush(void);
 int  kbd_alt_held(void);	/* for Alt as a mouse modifier */
+int  kbd_shift_held(void);	/* and Shift, to select as far as here */
 int  kbd_poll(void);		/* non-blocking, 0 if nothing ready */
+int  kbd_shifted(void);	/* Shift was down for the last kbd_poll() key */
 int  kbd_caps(void);		/* caps lock currently engaged */
 void kbd_inject(int key);	/* a key from a non-PS/2 keyboard */
 
@@ -359,6 +362,7 @@ struct fs_file  *fs_create(const char *name);
 int              fs_write(const char *name, const char *data, u32 len);
 int              fs_append(const char *name, const char *data, u32 len);
 int              fs_delete(const char *name);
+int              fs_rename(const char *from, const char *to);
 int              fs_full(void);		/* no slot for another file */
 int              fs_count(void);
 struct fs_file  *fs_at(int i);
@@ -479,6 +483,7 @@ void fb_blit_fit(int x, int y, int w, int h, const u32 *src, int sw, int sh,
 		 u32 border);
 /* alpha << 24 | rgb with the alpha multiplied in; any size to any size */
 void fb_image(int x, int y, int w, int h, const u32 *src, int sw, int sh);
+void fb_read(int x, int y, int w, int h, u32 *dst);	/* physical pixels */
 void fb_frame(int x, int y, int w, int h, u32 c);	/* 1px outline */
 void fb_hline(int x, int y, int w, u32 c);
 void fb_vline(int x, int y, int h, u32 c);

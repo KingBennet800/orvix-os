@@ -2,9 +2,10 @@
   var $ = function (s, r) { return (r || document).querySelector(s); }, $$ = function (s, r) { return [].slice.call((r || document).querySelectorAll(s)); };
   var root = document.documentElement, still = matchMedia('(prefers-reduced-motion:reduce)').matches;
   var clamp = function (v) { return v < 0 ? 0 : v > 1 ? 1 : v; }, ease = function (t) { return t * t * (3 - 2 * t); };
-  var M = window.OrvixMachine, small = matchMedia('(max-width:860px)').matches;
+  var UPRIGHT = '(max-width:560px),(max-width:860px) and (min-height:501px)';      /* the phone's composition, as in page.css */
+  var M = window.OrvixMachine, small = matchMedia(UPRIGHT).matches, low = matchMedia('(max-height:500px)').matches;
   /* The last act is longer than a phone, so there it scrolls like any page. */
-  if (small) { $('#install').dataset.scAct = 'flow'; $('#install').removeAttribute('data-sc-span'); }
+  if (small || low) { $('#install').dataset.scAct = 'flow'; $('#install').removeAttribute('data-sc-span'); }
   var sc = ScrollCraft.mount(document.body);
   var P = function (el) { return parseFloat(el.style.getPropertyValue('--sc-p')) || 0; };
   var near = function (el, by) { var r = el.getBoundingClientRect(), h = innerHeight; return r.top < h * (1 + by) && r.bottom > -h * by; };
@@ -37,7 +38,7 @@
     if (near(hero, 0)) {
       var p = P(hero), q = p * p * (still ? 1 : 1), par = still ? 0 : (px - .5);
       var off = [-.05 * p + up * .1, -.1 * p + up * .3, -.2 * p + up * .5, -.3 * q - .12 * p + up * .9, -.68 * q + up * 1.3 + py * .012, -.92 * q + up * 1.7 + py * .02, -1.24 * q + up * 2.1 + py * .03];
-      if (innerWidth < 861) { var d = cal.offsetTop / innerHeight - .5; off[2] += .08 + d; off[3] += .16 + d; off[4] += .16 + d; off[5] += .14 + d; off[6] += .1 + d; }
+      if (phone) { var d = cal.offsetTop / innerHeight - .5; off[2] += .08 + d; off[3] += .16 + d; off[4] += .16 + d; off[5] += .14 + d; off[6] += .1 + d; }
       var o = { t: t, light: light, px: px, glow: glow, accent: accent, off: off };
       if (far) { far.draw(o); mid.draw(o); o.light = light * (1 + 1.7 * p); nearF.draw(o); }
       var rise = (1 - light) * 26, h = innerHeight / 100;
@@ -95,7 +96,7 @@
     }
   }
 
-  var save = navigator.connection && navigator.connection.saveData, phone = matchMedia('(max-width:860px)').matches;
+  var save = navigator.connection && navigator.connection.saveData, phone = matchMedia(UPRIGHT).matches;
   M.onstate = function (s) { key = ''; root.dataset.machine = s; };
   var note = $('#note'), noteWas = note.innerHTML;
   M.onkept = function (app) { note.innerHTML = '<b></b> is in the full version. <a href="#install">Install Orvix</a>, it is free.'; $('b', note).textContent = app; };
@@ -136,7 +137,7 @@
     here.style.opacity = c < 0 ? 0 : 1;
     if (c >= 0) here.style.transform = 'translate(' + (phone ? links[c].offsetLeft : 0) + 'px,' + (phone ? 0 : links[c].offsetTop) + 'px)';
   }
-  addEventListener('resize', function () { cur = -2; phone = matchMedia('(max-width:860px)').matches; key = ''; });
+  addEventListener('resize', function () { cur = -2; phone = matchMedia(UPRIGHT).matches; key = ''; });
   /* Arriving at the machine by link means wanting to use it. */
   $$('a[href="#machine"]').forEach(function (a) {
     a.addEventListener('click', function (e) { e.preventDefault(); M.start(); var r = box.getBoundingClientRect(); scrollTo({ top: r.top + scrollY + (box.offsetHeight - innerHeight) * .82, behavior: still ? 'auto' : 'smooth' }); history.replaceState(null, '', '#machine'); });
@@ -170,7 +171,7 @@
     requestAnimationFrame(frame);
     if (document.hidden) return;
     folds(now); rail(); colours();
-    if (near(box, 1.1) && M.state === 'off' && !M.asked) { M.asked = true; if (phone || save || typeof DecompressionStream === 'undefined') { $('#power').hidden = false; $('#log').textContent = 'Off'; } else M.start(); }
+    if (near(box, 1.1) && M.state === 'off' && !M.asked) { M.asked = true; if (phone || low || save || typeof DecompressionStream === 'undefined') { $('#power').hidden = false; $('#log').textContent = 'Off'; } else M.start(); }
     if (near(box, .1)) draw();
     var see = near(box, 0); if (see !== live) { live = see; M.visible(see); if (!see) M.release(); }
     /* Before the tiles have turned, the machine is not for touching. */

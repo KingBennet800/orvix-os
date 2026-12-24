@@ -7,7 +7,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var screen = $('screen'), glass = $('glass'), log = $('log'), soft = $('soft'), power = $('power');
   var canvas = document.querySelector('#vga canvas');
-  var small = matchMedia('(max-width:860px),(max-height:480px)').matches;
+  var small = matchMedia('(max-width:860px),(max-height:500px)').matches;
   var W = small ? 800 : 1280, H = small ? 600 : 800;    /* Orvix's own units; it says when they change */
   var M = window.OrvixMachine = { state: 'off', canvas: canvas, onstate: function () {}, onkept: function () {}, onfull: function () {} };
   var emu, disk, code, want = false, line = '', gx = 0, gy = 0, homed = false, buttons = [false, false, false], pumping = 0;

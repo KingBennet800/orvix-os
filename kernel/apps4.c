@@ -7,6 +7,7 @@
  * a reboot without anyone having to press save.
  */
 #include "gui.h"
+#include "dec.h"
 
 /* ================================================================== *
  * Calendar
@@ -454,14 +455,13 @@ void app_calendar(void)
 /* ================================================================== *
  * Sheet - a small spreadsheet
  *
- * Integer arithmetic only, because the kernel is built without SSE and
- * without a soft-float library; a spreadsheet of whole numbers is still
- * a spreadsheet. Formulas start with '=' and understand + - * / ( ),
- * cell references and SUM over a rectangular range.
+ * Decimal arithmetic (dec.c), so a column of prices adds up to the cent.
+ * Formulas start with '=' and understand + - * / ( ), cell references, and
+ * SUM, AVG, MIN, MAX and COUNT over a rectangular range.
  * ================================================================== */
 #define SH_COLS  8
 #define SH_ROWS  24
-#define SH_CELL  14			/* characters per cell */
+#define SH_CELL  32			/* characters per cell */
 #define SH_FILE  "book1.sheet"
 #define SH_BAR   46
 #define SH_HDRH  24
@@ -474,10 +474,38 @@ struct sheet {
 	int  editing;
 	char edit[SH_CELL];
 	char status[60];
-	u8   busy[SH_ROWS][SH_COLS];	/* cycle guard during evaluation */
+	u8   state[SH_ROWS][SH_COLS];	/* of the values below, SH_NEW etc. */
+	struct dec val[SH_ROWS][SH_COLS];
+	int  fresh;			/* they are all worked out */
+	int  deep, late;		/* see sh_work() */
 };
 
-static int sh_value(struct sheet *s, int r, int c, int *ok);
+#define SH_DEEP 60			/* about 40 KB of stack */
+
+enum { SH_NEW, SH_BUSY, SH_DONE, SH_WRONG };
+
+/* Is all of this cell a number? */
+static int sh_number(const char *t, struct dec *v)
+{
+	int neg;
+	const char *q;
+
+	while (*t == ' ')
+		t++;
+	neg = *t == '-';
+	q = dec_parse(t + neg, v);
+	if (q == t + neg)
+		return 0;
+	while (*q == ' ')
+		q++;
+	if (neg)
+		*v = dec_sub(dec_int(0), *v);
+	if (*q)
+		*v = dec_int(0);		/* 3 apples is words */
+	return !*q;
+}
+
+static struct dec sh_value(struct sheet *s, int r, int c, int *ok);
 
 /* ---- the expression parser ---- *
  * Recursive descent over one cell's text. `p` walks the string; every
@@ -491,7 +519,7 @@ struct sh_parse {
 	int           ok;
 };
 
-static int sh_expr(struct sh_parse *ps);
+static struct dec sh_expr(struct sh_parse *ps);
 
 static void sh_spaces(struct sh_parse *ps)
 {
@@ -525,15 +553,99 @@ static int sh_ref(struct sh_parse *ps, int *r, int *c)
 	return 1;
 }
 
-static int sh_factor(struct sh_parse *ps)
+/* An error is a value too: it goes through every sum it is in. */
+static struct dec sh_bad(struct sh_parse *ps)
 {
-	int v = 0;
+	ps->ok = 0;
+	return dec_int(0);
+}
+
+/* SUM(A1:B4), and the others that take a range: inclusive, in either
+ * corner order. Returns 0 if this is not one of them. */
+static int sh_range(struct sh_parse *ps, struct dec *out)
+{
+	static const char *const names[] = { "SUM(", "AVG(", "MIN(", "MAX(",
+					     "COUNT(" };
+	int which, r0, c0, r1, c1, r, c, l = 0, n = 0;
+	struct dec v = dec_int(0), one;
+
+	for (which = 0; which < 5; which++) {
+		l = (int)strlen(names[which]);
+		for (c = 0; c < l; c++) {
+			char ch = ps->p[c];
+
+			if (ch >= 'a' && ch <= 'z')
+				ch -= 32;
+			if (ch != names[which][c])
+				break;
+		}
+		if (c == l)
+			break;
+	}
+	if (which == 5)
+		return 0;
+	ps->p += l;
+	*out = v;
+	if (!sh_ref(ps, &r0, &c0) || *ps->p != ':') {
+		ps->ok = 0;
+		return 1;
+	}
+	ps->p++;
+	if (!sh_ref(ps, &r1, &c1) || *ps->p != ')') {
+		ps->ok = 0;
+		return 1;
+	}
+	ps->p++;
+	if (r0 > r1) { r = r0; r0 = r1; r1 = r; }
+	if (c0 > c1) { c = c0; c0 = c1; c1 = c; }
+	for (r = r0; r <= r1; r++) {
+		for (c = c0; c <= c1; c++) {
+			const char *t = ps->s->cell[r][c];
+
+			/* Words and empty cells are not counted. */
+			if (t[0] != '=' && !sh_number(t, &one))
+				continue;
+			one = sh_value(ps->s, r, c, &ps->ok);
+			if (which < 2)
+				v = dec_add(v, one);
+			else if (!n || (which == 2 && dec_cmp(one, v) < 0) ||
+				 (which == 3 && dec_cmp(one, v) > 0))
+				v = one;
+			n++;
+		}
+	}
+	if (which == 1)
+		v = dec_div(v, dec_int(n));
+	*out = which == 4 ? dec_int(n) : v;
+	return 1;
+}
+
+static struct dec sh_atom(struct sh_parse *ps);
+
+static struct dec sh_factor(struct sh_parse *ps)
+{
+	struct dec v;
+
+	if (ps->s->deep >= SH_DEEP)
+		ps->s->late = 1;
+	if (ps->s->late)
+		return sh_bad(ps);
+	ps->s->deep++;
+	v = sh_atom(ps);
+	ps->s->deep--;
+	return v;
+}
+
+static struct dec sh_atom(struct sh_parse *ps)
+{
+	struct dec v;
+	const char *q;
+	int r, c;
 
 	sh_spaces(ps);
-
 	if (*ps->p == '-') {
 		ps->p++;
-		return -sh_factor(ps);
+		return dec_sub(dec_int(0), sh_factor(ps));
 	}
 	if (*ps->p == '+') {
 		ps->p++;
@@ -543,105 +655,53 @@ static int sh_factor(struct sh_parse *ps)
 		ps->p++;
 		v = sh_expr(ps);
 		sh_spaces(ps);
-		if (*ps->p == ')')
-			ps->p++;
-		else
-			ps->ok = 0;
+		if (*ps->p != ')')
+			return sh_bad(ps);
+		ps->p++;
 		return v;
 	}
-	if (*ps->p >= '0' && *ps->p <= '9') {
-		while (*ps->p >= '0' && *ps->p <= '9')
-			v = v * 10 + (*ps->p++ - '0');
+	q = dec_parse(ps->p, &v);
+	if (q != ps->p) {
+		ps->p = q;
 		return v;
 	}
-
-	/* SUM(A1:B4) - inclusive, in either corner order. */
-	if ((ps->p[0] == 'S' || ps->p[0] == 's') &&
-	    (ps->p[1] == 'U' || ps->p[1] == 'u') &&
-	    (ps->p[2] == 'M' || ps->p[2] == 'm') && ps->p[3] == '(') {
-		int r0, c0, r1, c1, r, c, sum = 0;
-
-		ps->p += 4;
-		if (!sh_ref(ps, &r0, &c0) || *ps->p != ':') {
-			ps->ok = 0;
-			return 0;
-		}
-		ps->p++;
-		if (!sh_ref(ps, &r1, &c1) || *ps->p != ')') {
-			ps->ok = 0;
-			return 0;
-		}
-		ps->p++;
-		if (r0 > r1) { r = r0; r0 = r1; r1 = r; }
-		if (c0 > c1) { c = c0; c0 = c1; c1 = c; }
-		for (r = r0; r <= r1; r++) {
-			for (c = c0; c <= c1; c++) {
-				int ok = 1;
-				int cv = sh_value(ps->s, r, c, &ok);
-
-				if (!ok)
-					ps->ok = 0;
-				sum += cv;
-			}
-		}
-		return sum;
-	}
-
-	{
-		int r, c;
-
-		if (sh_ref(ps, &r, &c)) {
-			int ok = 1;
-			int cv = sh_value(ps->s, r, c, &ok);
-
-			if (!ok)
-				ps->ok = 0;
-			return cv;
-		}
-	}
-
-	ps->ok = 0;
-	return 0;
+	if (sh_range(ps, &v))
+		return v;
+	if (sh_ref(ps, &r, &c))
+		return sh_value(ps->s, r, c, &ps->ok);
+	return sh_bad(ps);
 }
 
-static int sh_term(struct sh_parse *ps)
+static struct dec sh_term(struct sh_parse *ps)
 {
-	int v = sh_factor(ps);
+	struct dec v = sh_factor(ps);
 
 	for (;;) {
 		sh_spaces(ps);
 		if (*ps->p == '*') {
 			ps->p++;
-			v *= sh_factor(ps);
+			v = dec_mul(v, sh_factor(ps));
 		} else if (*ps->p == '/') {
-			int d;
-
 			ps->p++;
-			d = sh_factor(ps);
-			if (!d) {		/* division by zero is #ERR,
-						 * not a fault */
-				ps->ok = 0;
-				return 0;
-			}
-			v /= d;
+			v = dec_div(v, sh_factor(ps));
 		} else {
 			return v;
 		}
 	}
 }
 
-static int sh_expr(struct sh_parse *ps)
+static struct dec sh_expr(struct sh_parse *ps)
 {
-	int v = sh_term(ps);
+	struct dec v = sh_term(ps);
 
 	for (;;) {
 		sh_spaces(ps);
 		if (*ps->p == '+') {
 			ps->p++;
-			v += sh_term(ps);
+			v = dec_add(v, sh_term(ps));
 		} else if (*ps->p == '-') {
 			ps->p++;
-			v -= sh_term(ps);
+			v = dec_sub(v, sh_term(ps));
 		} else {
 			return v;
 		}
@@ -651,50 +711,93 @@ static int sh_expr(struct sh_parse *ps)
 /* The value of one cell: a formula is evaluated, a number is itself,
  * and text is zero. `busy` breaks reference cycles, so =A1 in A1 shows
  * #ERR instead of recursing until the stack runs out. */
-static int sh_value(struct sheet *s, int r, int c, int *ok)
+static struct dec sh_value(struct sheet *s, int r, int c, int *ok)
 {
 	const char *t;
 	struct sh_parse ps;
-	int v;
+	struct dec v = dec_int(0);
 
 	if (r < 0 || c < 0 || r >= SH_ROWS || c >= SH_COLS) {
 		*ok = 0;
-		return 0;
+		return v;
 	}
 	t = s->cell[r][c];
-	if (!t[0])
-		return 0;
-
 	if (t[0] != '=') {
-		int neg = 0;
-
-		v = 0;
-		if (*t == '-') { neg = 1; t++; }
-		if (!(*t >= '0' && *t <= '9'))
-			return 0;		/* text counts as zero */
-		while (*t >= '0' && *t <= '9')
-			v = v * 10 + (*t++ - '0');
-		return neg ? -v : v;
+		sh_number(t, &v);
+		return v;
 	}
-
-	if (s->busy[r][c]) {
+	if (s->state[r][c] == SH_BUSY) {
 		*ok = 0;
+		return v;
+	}
+	/* Worked out once for each time the sheet changes. Without that a
+	 * column where every cell uses the one above twice takes 2^24. */
+	if (s->state[r][c] == SH_NEW) {
+		s->state[r][c] = SH_BUSY;
+		ps.s  = s;
+		ps.p  = t + 1;
+		ps.ok = 1;
+		v = sh_expr(&ps);
+		sh_spaces(&ps);
+		if (*ps.p || v.bad)
+			ps.ok = 0;		/* trailing rubbish */
+		if (s->late) {			/* no answer yet */
+			s->state[r][c] = SH_NEW;
+			*ok = 0;
+			return v;
+		}
+		s->val[r][c] = v;
+		s->state[r][c] = ps.ok ? SH_DONE : SH_WRONG;
+	}
+	if (s->state[r][c] == SH_WRONG)
+		*ok = 0;
+	return s->val[r][c];
+}
+
+/* Work out every cell. A long chain, each using the one before, would run
+ * down the stack, so one that gets too deep is dropped and tried again when
+ * more of the chain is known. When a round finds out nothing new, what is
+ * left goes in a circle. */
+static void sh_work(struct sheet *s)
+{
+	int r, c, ok, more = 1, was;
+
+	if (s->fresh)
+		return;
+	memset(s->state, SH_NEW, sizeof(s->state));
+	while (more) {
+		for (more = r = 0; r < SH_ROWS; r++)
+			for (c = 0; c < SH_COLS; c++) {
+				was = s->state[r][c];
+				s->deep = s->late = 0;
+				if (s->cell[r][c][0] == '=' && was == SH_NEW)
+					sh_value(s, r, c, &ok);
+				more |= was != s->state[r][c];
+			}
+	}
+	for (r = 0; r < SH_ROWS; r++)
+		for (c = 0; c < SH_COLS; c++)
+			if (s->state[r][c] == SH_NEW)
+				s->state[r][c] = SH_WRONG;
+	s->deep = s->late = 0;
+	s->fresh = 1;
+}
+
+/* One sum on its own, for Search and the terminal: there are no cells. */
+int sheet_sum(const char *text, struct dec *out)
+{
+	struct sheet *s = kcalloc(1, sizeof(*s));
+	struct sh_parse ps;
+
+	if (!s)
 		return 0;
-	}
-	s->busy[r][c] = 1;
-
-	ps.s  = s;
-	ps.p  = t + 1;
+	ps.s = s;
+	ps.p = text;
 	ps.ok = 1;
-	v = sh_expr(&ps);
+	*out = sh_expr(&ps);
 	sh_spaces(&ps);
-	if (*ps.p)
-		ps.ok = 0;			/* trailing rubbish */
-
-	s->busy[r][c] = 0;
-	if (!ps.ok)
-		*ok = 0;
-	return v;
+	kfree(s);
+	return ps.ok && !*ps.p;
 }
 
 /* ---- the file ---- */
@@ -705,6 +808,7 @@ static void sh_save(struct sheet *s)
 	u32 n = 0;
 	int r, c;
 
+	s->fresh = 0;
 	out = kmalloc(cap);
 	if (!out)
 		return;
@@ -797,6 +901,8 @@ static void sh_draw(struct window *w)
 	char buf[80];
 	int r, c;
 
+	sh_work(s);
+
 	/* ---- formula bar ---- */
 	fb_fill(w->x, w->y, w->w, SH_BAR, C_HEAD);
 	ui_hairline(w->x, w->y + SH_BAR - 1, w->w);
@@ -816,9 +922,16 @@ static void sh_draw(struct window *w)
 
 		ui_sunken(w->x + 56, w->y + 9, fw, 28);
 		fb_clip_set(w->x + 60, w->y + 11, fw - 8, 24);
+		if (s->editing) {
+			int fit = (fw - 20) / fb_char_wf('0', FONT_MONO);
+			int l = (int)strlen(shown);
+
+			if (l > fit)		/* the end is being typed */
+				shown += l - fit;
+		}
 		fb_text_f(w->x + 62, w->y + 13, shown, FONT_MONO, C_TEXT);
 		if (s->editing)
-			fb_fill(w->x + 64 + fb_text_wf(s->edit, FONT_MONO),
+			fb_fill(w->x + 64 + fb_text_wf(shown, FONT_MONO),
 				w->y + 13, 2, UI_LINE - 2, C_ACCENT);
 		fb_clip_reset();
 
@@ -877,10 +990,11 @@ static void sh_draw(struct window *w)
 			fb_clip_set(x + 4, y + 1, cw - 8, rh - 2);
 			if (t[0] == '=') {
 				int ok = 1;
-				int v = sh_value(s, row, c, &ok);
+				struct dec v = sh_value(s, row, c, &ok);
 
 				if (ok)
-					snprintf(buf, sizeof(buf), "%d", v);
+					dec_fit(v, buf, (cw - 10) /
+						fb_char_wf('0', FONT_MONO));
 				else
 					strcpy(buf, "#ERR");
 				/* Numbers right-align, like every other
@@ -965,12 +1079,65 @@ static void sh_click(struct window *w, int mx, int my, int down, int dbl)
 	gui_damage_body(w);
 }
 
+/* A tab starts the next column and a line end the next row, which is how
+ * other spreadsheets hand theirs over. */
+static void sh_paste(struct sheet *s)
+{
+	int n, r = s->cr, c = s->cc, i = 0;
+	const char *p = clip_get(&n), *end = p + n;
+
+	if (!n)
+		return;
+	if (s->editing) {
+		i = (int)strlen(s->edit);
+		for (; p < end && *p != '\n' && i < SH_CELL - 1; p++)
+			if (*p >= ' ' && *p < 0x7f)
+				s->edit[i++] = *p;
+		s->edit[i] = '\0';
+		return;
+	}
+	for (; p <= end; p++) {
+		int stop = p == end || *p == '\n' || *p == '\t';
+
+		if (r < SH_ROWS && c < SH_COLS) {
+			/* A last line end is not one more empty cell. */
+			if (stop && (i || p < end))
+				s->cell[r][c][i] = '\0';
+			else if (!stop && i < SH_CELL - 1 && *p >= ' ' &&
+				 *p < 0x7f)
+				s->cell[r][c][i++] = *p;
+		}
+		if (!stop)
+			continue;
+		i = 0;
+		c = p < end && *p == '\t' ? c + 1 : s->cc;
+		r += p < end && *p == '\n';
+	}
+	sh_save(s);
+}
+
 static void sh_key(struct window *w, int key)
 {
 	struct sheet *s = w->data;
 	int len;
 
 	switch (key) {
+	case 3:						/* Ctrl-C, Ctrl-X */
+	case 24:
+		if (s->editing || !s->cell[s->cr][s->cc][0])
+			break;
+		clip_set(s->cell[s->cr][s->cc],
+			 (int)strlen(s->cell[s->cr][s->cc]));
+		if (key == 24) {
+			s->cell[s->cr][s->cc][0] = '\0';
+			sh_save(s);
+		}
+		snprintf(s->status, sizeof(s->status), "%s",
+			 key == 24 ? "Cut" : "Copied");
+		break;
+	case 22:					/* Ctrl-V */
+		sh_paste(s);
+		break;
 	case '\n':
 		if (s->editing) {
 			sh_commit(w, s);
@@ -1059,6 +1226,13 @@ void app_sheet(void)
 
 	if (kept_app("Sheet"))
 		return;
+	/* There is one file, so there is one window on it: two would each
+	 * save over what the other one did. */
+	w = app_window(APP_SHEET);
+	if (w) {
+		win_focus(w);
+		return;
+	}
 	w = win_open("Sheet", 160, 100, 620, 466);
 	if (!w)
 		return;
