@@ -200,7 +200,7 @@ static const struct pkg repo[] = {
 	  APP_CLOCK, 0 },
 
 	{ "paint", "2.0.0",
-	  "Drawing in colour, saved as PNG pictures",
+	  "Drawing in color, saved as PNG pictures",
 	  "apps", { "patterns", NULL },
 	  { { NULL, NULL } },
 	  APP_PAINT, 0 },

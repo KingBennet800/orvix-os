@@ -161,6 +161,8 @@ code,dt,output{font-family:var(--sc-font-mono)}
 .net__web{display:grid;grid-template-columns:minmax(280px,4fr) 7fr;align-items:center;gap:clamp(32px,5vw,90px);padding-left:var(--edge)}
 .net__say p,.slots__say p{margin-top:22px;color:#d3cecb;font-size:clamp(1.05rem,.95rem + .3vw,1.2rem);line-height:1.6;max-width:33em}
 .net__shot{margin-right:-5vw}
+.net__web--safe{padding-top:clamp(110px,20svh,220px)}
+@media(min-width:861px){.net__web--safe{grid-template-columns:7fr minmax(280px,4fr);padding-right:var(--right)}.net__web--safe .net__shot{order:-1;margin:0}}
 .net__shot img{width:100%;height:auto;border-radius:12px;box-shadow:var(--shadow)}
 .size{display:grid;grid-template-columns:auto minmax(0,24em);align-items:end;gap:clamp(24px,4vw,70px);padding:clamp(120px,24svh,260px) var(--right) clamp(120px,24svh,260px) var(--edge)}
 .size__n{font-weight:300;font-size:clamp(5rem,17.5vw,18rem);line-height:.76;letter-spacing:-.065em;white-space:nowrap;font-variant-numeric:tabular-nums}

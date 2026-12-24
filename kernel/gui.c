@@ -2227,7 +2227,7 @@ static void sh_search(void) { sheet_open = 0; app_search(); }
 
 static const struct sheet_item sheet[] = {
 	{ "Search",       "applications, files, sums: Alt-F", sh_search },
-	{ "Settings",     "appearance, layout, behaviour", sh_set   },
+	{ "Settings",     "appearance, layout, behavior", sh_set   },
 	{ "App Store",    "more applications, made for Orvix", sh_pkg },
 	{ "Updates",      NULL,				 sh_updates },
 	{ "About Orvix",  "version and hardware",        sh_about   },

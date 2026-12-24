@@ -523,6 +523,10 @@ static int cfg_read_file(void)
 		parsed = cfg_parse_value(id, val);
 		if (parsed < 0)
 			continue;
+		/* As below: off was what it said unless somebody had gone
+		 * and tried it, and since 2.0 it is how Orvix looks. */
+		if (id == S_NEW_LOOK && !parsed && key[0] == 'b')
+			continue;
 		tbl[id].value = (s16)parsed;
 		if (id == S_WALL)
 			seen_wall = 1;

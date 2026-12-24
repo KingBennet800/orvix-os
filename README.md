@@ -39,9 +39,9 @@ anything](#building-without-losing-anything).
 | Area | Implementation |
 |---|---|
 | Boot | Two-stage BIOS bootloader, INT 13h LBA reads with a full CHS fallback; a separate UEFI loader |
-| CPU mode | Real mode → 32-bit protected mode, flat segmentation |
-| Memory | BIOS E820 parsing, 4 KiB physical frame bitmap, `kmalloc`/`kfree` heap |
-| Paging | Identity-mapped, 4 MiB PSE pages (4 KiB fallback), `CR0.PG` enabled |
+| CPU mode | Real mode → 32-bit protected mode; the kernel in ring 0, store applications in ring 3 |
+| Memory | BIOS E820 parsing, 4 KiB physical frame bitmap, `kmalloc`/`kfree` heap; code cannot be written to, and data cannot be run |
+| Paging | Identity-mapped, PAE with NX where there is one, or 4 MiB PSE or 4 KiB pages; a space of its own for each store application |
 | Interrupts | Own IDT, all 32 exceptions, 8259 PIC remapped to `0x20`–`0x2f` |
 | Drivers | VGA text 80×25, PS/2 keyboard and mouse, ATA disk, PIT timer, CMOS RTC, 16550 UART |
 | USB | PCI enumeration, xHCI, EHCI and UHCI host controllers, keyboards, mice and touch tablets |
@@ -51,8 +51,8 @@ anything](#building-without-losing-anything).
 | Network | Intel e1000 family Ethernet, ARP, IPv4, DHCP, DNS, TCP, TLS 1.3, HTTP |
 | Browser (beta) | Text, pictures, links, tables and forms, over HTTPS |
 | Preview | PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, QOI, PNM, SVG and PDF, each with a decoder written here |
-| Packages | `.opk` files that can carry programs, versions, dependency resolution |
-| Storage | ATA PIO disk driver and its own on-disk filesystem, with folders; files, settings and packages survive a reboot |
+| App Store | Applications from this repository, checked against a list inside Orvix, and sealed off from everything else |
+| Storage | ATA PIO disk driver and its own on-disk filesystem, with folders; files, settings and applications survive a reboot |
 | Sound | Intel HD Audio, AC'97 and Sound Blaster 16, through a mixer of its own; the PC speaker without them |
 | Userland | A shell with history, cursor editing and tab completion |
 
@@ -66,13 +66,13 @@ Every pixel, glyph and window is drawn by Orvix itself, on the CPU, into a
 atlases of Cantarell and JetBrains Mono rendered at build time by
 `tools/mkfont.py`.
 
-**The rail** down the side holds a tile for every application, in three
-groups: what you work in, what you play with, and the machine itself. The
-one you are using is filled, and one that is open elsewhere has a dot beside
-it. Below them are the system menu (Search, Settings, Packages, Updates, About,
-Tidy up, Restart and Shut down) and the time.
+**The dock** along the bottom holds an icon for every application, in three
+groups: what you work in, what you play with, and the machine itself. One
+that is open has a dot under it, and the one you are using a line. After them
+are the system menu (Search, Settings, App Store, Updates, About, Tidy up,
+Restart and Shut down) and the time.
 
-**Search** opens with Alt-F, or with the mark at the top of the rail. One
+**Search** opens with Alt-F, or with the mark at the left of the dock. One
 field finds applications, files by name and by what is in them, and settings,
 works out sums, and hands the rest to the web.
 
@@ -83,7 +83,7 @@ controls minimise, maximise and close.
 | Keys | |
 |---|---|
 | Alt-Tab | the next window |
-| Alt-1 … Alt-9 | the first nine tiles on the rail |
+| Alt-1 … Alt-9 | the first nine on the dock |
 | Alt-F | search |
 | Alt-P, or PrtSc | a picture of the window in front, as a PNG in Files |
 | Alt-Space | the system menu |
@@ -102,7 +102,7 @@ controls minimise, maximise and close.
 | Terminal | The full shell, in a window. Several can run at once. |
 | Files | Folders, drag and drop, undo and Trash: see [Files](#files) |
 | Tasks | What there is to do, kept in `tasks.txt` |
-| Package Manager | Browse, install and remove packages |
+| App Store | More applications: see [The App Store](#the-app-store) |
 | Browser | The web, or the parts of it that are mostly words. A beta |
 | Preview | Pictures, drawings and PDFs: see [Preview](#preview) |
 | Calculator | Decimals to twelve digits, mouse or keyboard |
@@ -111,9 +111,9 @@ controls minimise, maximise and close.
 | Player | WAV files, with a scrubber |
 | Welcome | The first time only: the look, the theme and the accent. `welcome` brings it back |
 | About | Live memory bars, CPU, display and pointer |
-| Settings | Appearance, layout, behaviour, updates, and what is in beta |
+| Settings | Appearance, layout, behavior, updates, and how safe it is |
 
-| Installed by package | |
+| Switched on and off in the App Store, under Built in | |
 |---|---|
 | Clock * | The time, an alarm, a timer and a stopwatch |
 | Calendar * | A month at a time, with notes |
@@ -210,33 +210,34 @@ wants, so they are as sharp at 200% as at 100%. The Calendar's has today's
 date on it. After changing one, `python3 tools/mkicons.py` packs them into
 the kernel.
 
-### The new look, in beta
+### The look
 
-![The new look](docs/new-look.png)
+![The desktop with several windows open](docs/new-look.png)
 
-**Settings → Beta → New look**, or `set beta.look on`. The rail becomes a
-dock along the bottom, frosted, with a colour for each application. The
-wallpaper is the same cloth by day, windows are one sheet with no header
-across them, and all the greys take a little of the accent. Themes, accents
-and scale work as before. It can be switched off the same way, and
-everything is then as it was.
+The dock is frosted, the wallpaper is lit in the accent color, a window is one
+sheet with no header across it, and all the greys take a little of the
+accent. This was in beta until 2.0. **Settings → Appearance → Dock and
+color**, or `set look.new off`, brings back what was there before: a dark
+rail down the side, and flat panels. Themes, accents and scale work with
+both.
 
-### Liquid glass, in beta
+### Liquid glass
 
 ![Liquid glass](docs/glass.png)
 
-**Settings → Beta → Liquid glass**, or `set beta.glass on`. The dock and the
-buttons become clear glass: what is behind them comes through as it is in the
-middle, is bent at the rim, and splits into colours where it bends the most.
-It works with the new look and with the rail. The clock and the marks on the
-dock turn white or black, whichever can be read on what is under them.
+**Settings → Appearance → Liquid glass**, or `set look.glass on`. The dock and
+the buttons become clear glass: what is behind them comes through as it is in
+the middle, is bent at the rim, and splits into colors where it bends the
+most. The clock and the marks on the dock turn white or black, whichever can
+be read on what is under them.
 
 It is [liquid-glass-webgpu](https://github.com/arya3d/liquid-glass-webgpu) by
 arya3d (MIT licence), a shader for a graphics card. Orvix has no graphics
 card to give it to, so `kernel/glass.c` does the same sums on the processor,
 in whole numbers. All of it depends on how far a point is from the edge, so
 that is worked out once for each size, and a dock takes the 2 ms it takes to
-frost one. With light effects (Settings → System) there is no glass.
+frost one. With light effects (Settings → System) there is no glass, and it
+may not work in the demo on the web page.
 
 ### Display scale
 
@@ -249,61 +250,91 @@ pixels*, and `kernel/fb.c` converts to the display's own before anything is
 rasterised, not after, so curves and text are drawn at full sharpness
 instead of being enlarged. There is a separate font atlas for each scale.
 
-## The package manager
+## The App Store
 
-Packages come from two places: a catalogue compiled into the kernel, and
-`.opk` files, which you download in the browser, open in Files or name in the
-shell. Installing copies a package's payload onto the volume and puts any
-application it provides on the rail immediately. An `.opk` can bring a
-program that Orvix has never seen; see [Making a
-package](#making-a-package).
+![The App Store](docs/store.png)
 
-What makes it a package manager rather than a file copier is the
-bookkeeping — versions, recursive dependency resolution before install, and
-reverse-dependency checks that refuse a removal which would strand
-something else.
+Every application in it is in this repository, under `apps/`. Orvix fetches
+them from GitHub when you press Get, and puts them on the dock.
 
-![Package Manager](docs/packages.png)
+**Nobody else can add one.** Orvix carries a list of the applications there
+are, with the SHA-256 of each (`kernel/storelist.c`). A file that is not on
+the list, or is not exactly what the list says, is not installed, wherever it
+came from. It is checked again every time it is opened, so changing it on the
+disk does not work either. There is no way to install one from a file or a web
+page. So the only way in is to put it in `apps/` and release a new Orvix.
 
-The same catalogue is reachable from the shell:
+**And each is sealed off.** An application runs in ring 3, in memory of its
+own. It can draw in its window, be told about the keyboard and the mouse while
+that is in front, and keep up to 64 files and 2 MB in `Apps/<its name>/`. It
+cannot see your other files or any other application, and it cannot use the
+network. If it crashes, or tries something it may not, it is closed and
+nothing else notices. If it hangs, the desktop goes on without it.
+
+What comes with Orvix is under **Built in**: those are part of the kernel, and
+only switched on and off. The shell can do all of it too:
 
 ```
-pkg list              every package, installed ones marked
-pkg installed         just what is installed
-pkg info <name>       version, size, dependencies, files, provided app
+pkg list              everything there is, installed ones marked
+pkg info <name>       version, size, and what it is
 pkg search <text>     match names and summaries, case-insensitively
-pkg install <name>    pulls in dependencies first
-pkg install <file.opk or address> [yes]
-                      from the volume or the web; `yes` allows a program
-pkg remove <name>     refused if something still depends on it
+pkg install <name>    get it, or switch it on
+pkg remove <name>     and take it away
 ```
 
-![pkg on the command line](docs/pkg-cli.png)
+The Orvix on the web page has no network, so its applications are built in.
 
-`orvix-base` is marked essential and will not be removed. The installed set
-is recorded in `pkg.state` on the volume and read back at boot, so the
-applications you installed are still on the rail next time. A volume that
-has never been used starts with base, docs, storage notes, the clock and
-the calendar.
+### Making an application for it
 
-### Making a package
-
-A package is a folder with a `package.txt` in it. `sdk/examples/hello` is the
-smallest one with a program, and `sdk/examples/life` is a whole application.
+An application is a folder in `apps/`: some C, an `icon.svg` and a
+`package.txt`. `sdk/orvix.h` is all that it can use, and `apps/units` is a
+small one to look at.
 
 ```bash
-make packages                                   # both examples
-python3 tools/mkpkg.py sdk/examples/hello -o hello.opk
-python3 tools/mkpkg.py --show hello.opk         # what is in it
+make store                               # build what is new
+python3 tools/mkpkg.py --check           # is it all as it should be?
+python3 tools/mkpkg.py apps/units -o x.opk     # one, to look at
 ```
 
-A program is C, built against `sdk/orvix.h`, and is given a window, drawing,
-files on the volume and a timer.
+That writes `apps/built/<name>-<version>.opk` and the list. What is in
+`apps/built` and has been released is never built again, since those who have
+an older Orvix still want exactly that file: a change needs a new version.
+When a release passes its tests, the workflow in `.github` puts the files on
+the branch `updates`, where Orvix looks for them.
 
-**Only install programs you trust.** A program runs inside the kernel with
-full control of the machine, and Orvix asks before installing one. The
-checksum in a package shows that it arrived whole. It is not a signature and
-says nothing about who made it.
+## Security
+
+![Settings, Security](docs/security.png)
+
+Settings → Security says how things are on the machine in front of you.
+
+- **There is nothing to connect to.** Orvix listens on no port and offers no
+  service. It does not answer a ping or refuse a connection; it says nothing,
+  and `net` counts how often that happened. Only answers to what it asked
+  itself are taken, and they have to come from who was asked.
+- **A web page cannot reach your home network.** What comes from the internet
+  may not load, send or redirect to anything with a private address: your
+  router, a printer, the computer beside it. That is decided by the address a
+  name turns out to have, not by the name. Following a link there shows a
+  warning first. Pages run no scripts, since Orvix has none.
+- **Applications cannot either**; see above.
+- **A mistake in the kernel is harder to use.** Its code cannot be changed and
+  its data cannot be run, on any processor that can tell the difference; the
+  stack ends in a page that is not there, and a function that has written past
+  its own notices before it returns.
+- **Updates and applications** come over HTTPS with the certificate checked,
+  and applications have to match the list as well.
+
+And what it does not do:
+
+- The Browser, Preview and the network code are part of the kernel. They are
+  tested with thousands of damaged pages, pictures and packets on each run,
+  but if there is a mistake left in one, a page that knows about it has the
+  machine. Nobody outside this project has looked at any of it, so keep
+  passwords that matter out of it.
+- Whoever can push to this repository decides what an Orvix updates itself to.
+  Turn on two-factor authentication for the GitHub account.
+- Files are not encrypted on the disk, and there is no password to start it.
 
 ### Mouse
 
@@ -351,7 +382,7 @@ nobody has audited it, so do not type a password you care about into it.
 Twenty seconds after it starts, and every six hours, Orvix looks for a newer
 version of itself. If there is one it is fetched, checked, and written to the
 part of the disk that is not in use, and it starts the next time the machine
-does. A dot on the rail says so. Your files are elsewhere on the disk and are
+does. A dot on the dock says so. Your files are elsewhere on the disk and are
 not touched. Settings, System, Updates turns this off or makes it ask first.
 
 ```
@@ -511,9 +542,9 @@ boot log and `df` both say so.
 
 | | |
 |---|---|
-| Files | Everything in `ls`, including anything a package installed |
+| Files | Everything in `ls`, including what applications keep in `Apps` |
 | Settings | `settings.conf`, written whenever a value changes, read at boot |
-| Packages | `pkg.state`, so the rail comes up with the same applications |
+| Applications | `pkg.state` and `.apps`, so the dock comes up with the same ones |
 | Calendar notes | `calendar.txt`, one `YYYY-MM-DD note` line per day |
 | Spreadsheets | Any `.sheet` file, one `A1=content` line per cell |
 | Snake high score | `snake.score` |
@@ -792,7 +823,7 @@ mv        rename or move a file or folder
 net       the network card and address
 open      open a file or folder in a window
 ping      see whether another machine answers
-pkg       package manager: list/install/remove
+pkg       applications: list/install/remove
 pwd       which folder this is
 redraw    force a full repaint of the screen
 reboot    save, then restart the machine
@@ -877,7 +908,7 @@ make test                 # everything under Tests
 make utm                  # build/Orvix-for-UTM.zip, for UTM on a Mac, iPad or iPhone
 make site                 # build/site, the web page with Orvix running in it
 make update               # build/update: what a running Orvix updates itself from
-make packages             # the example packages, in build/packages
+make store                # build what is new in apps/
 make run                  # boot the hard-disk image, console mirrored to stdio
 make run-tty              # boot with the console on your terminal only
 make run-floppy           # boot the floppy image
@@ -901,20 +932,22 @@ gdb build/kernel.elf -ex 'target remote :1234' -ex 'break kmain'
 ```bash
 make test                          # everything below
 python3 tools/crypto-test.py       # the cryptography, against known answers
-python3 tools/page-test.py         # reading pages and packages, damaged ones too
+python3 tools/page-test.py         # reading pages and applications, damaged ones too
 python3 tools/picture-test.py      # every kind of picture and gzip, against Pillow and zlib
 python3 tools/preview-test.py      # PDF and SVG, by their pixels, and against poppler
+python3 tools/wire-test.py         # what an attacker could send: packets, TLS and HTTP
 python3 tools/hid-test.py          # USB tablets and mice that describe themselves
 python3 tools/dec-test.py          # the numbers in Calculator and Sheet
 python3 tools/app-test.py          # every application, used with a mouse and keys
-python3 tools/net-test.py          # network, browser and packages, in QEMU
+python3 tools/net-test.py          # network, browser, App Store and those who mean harm, in QEMU
 python3 tools/volume-test.py       # saving, and losing power while saving
 python3 tools/boot-matrix.py       # every way of booting, in QEMU
 python3 tools/boot-matrix.py uefi  # only the cases whose name matches
 ```
 
 The network tests include updating: versions that arrive damaged, that do not
-start, and that lose power half way.
+start, and that lose power half way. They also include an application that tries
+everything it may not do, and a web page that goes looking for the router.
 
 The boot tests cover hard disk, floppy, CD and USB stick under BIOS, UEFI,
 Multiboot, 64 MB of memory, 24-bit video, a slow disk, USB keyboards and mice on all
@@ -1008,7 +1041,8 @@ kernel/settings.c  every setting, the themes, settings.conf
 kernel/apps.c      terminal, about, viewer, calculator, alerts
 kernel/files.c     Files, and the window every application opens and saves with
 kernel/welcome.c   what a new disk starts with
-kernel/apps2.c     package manager, settings, puzzle, monitor
+kernel/apps2.c     settings, puzzle, monitor
+kernel/storewin.c  the App Store window
 kernel/apps3.c     disks, disk sectors
 kernel/apps4.c     calendar, sheet, snake, tones
 kernel/notepad.c   Notepad; clip.c is what it copies to
@@ -1019,9 +1053,11 @@ kernel/search.c    Search
 kernel/dec.c       decimal numbers, for Calculator, Sheet and Search
 kernel/doomapp.c   the Doom window; wadsrc.c finds its data, doom/ is the port
 kernel/shell.c     line editor and builtins
-kernel/pkg.c       package manager: catalogue, deps, install/remove
+kernel/pkg.c       what is built in, switched on and off
+kernel/store.c     the App Store: fetching, checking, keeping; storelist.c is the list
+kernel/proc.c      store applications: ring 3, a space each, and what they may ask for
 kernel/limited.c   what the Orvix in the web page keeps back
-kernel/opk.c       .opk files: checking, installing and running them
+kernel/opk.c       .opk files: checking them and putting them in memory
 
 kernel/e1000.c     Intel Ethernet driver
 kernel/net.c       ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP
@@ -1063,13 +1099,13 @@ tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
 tools/boot-matrix.py   boot tests
 tools/app-test.py      uses every application
 tools/sound-test.py    listens to every sound card
-tools/crypto-test.py, page-test.py, picture-test.py, preview-test.py, hid-test.py, dec-test.py, net-test.py   the rest
+tools/crypto-test.py, page-test.py, picture-test.py, preview-test.py, wire-test.py, hid-test.py, dec-test.py, net-test.py   the rest
 tools/mkupdate.py      packs a build for a running Orvix to update to
 tools/make-utm.py      packs the disk as a machine for UTM
 tools/mksite.sh        puts the web page together, with its own Orvix
 site/                  the web page
                        of the tests
-tools/mkpkg.py         builds a package; sdk/ is what programs build against
+tools/mkpkg.py         builds the applications in apps/ and the list; sdk/ is what they build against
 tools/mkicons.py       packs the icons in design/icons
 tools/mkroots.py       bakes the root certificates
 tools/mkfont.py        bakes the font atlases
@@ -1083,13 +1119,11 @@ tools/backup.sh        the whole repository in one file
 
 Orvix is a teaching-scale kernel, and these are missing on purpose:
 
-- **Ring 0 only.** The GDT defines user segments but there is no TSS, no
-  syscall boundary and no process model. Everything runs in the kernel, the
-  desktop included.
-- **No scheduler.** One thread of control. The desktop is a single event
-  loop, so a shell command that blocks also blocks the UI until it returns.
-- **Programs are not contained.** With no ring 3, a program from a package
-  can do anything the kernel can. Packages are not signed.
+- **Most of it is ring 0.** The desktop and what is built in run in the kernel.
+  Only what comes from the App Store runs in ring 3.
+- **One thread of control for the desktop.** Store applications are given
+  time in turn, but the desktop is a single event loop, so a shell command
+  that blocks also blocks the UI until it returns.
 - **Small storage.** Up to 2048 files in 16 MiB, held in memory while the
   machine runs, on ATA disks only. No SATA in AHCI mode, no NVMe, no USB
   sticks.
@@ -1099,8 +1133,8 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
 - **USB is keyboards, mice and tablets only.**
 - **No graphics driver.** The framebuffer comes from firmware and its
   size is fixed at boot.
-- **Identity mapping only.** Paging is enabled for protection, not for
-  virtual address spaces or demand paging.
+- **No demand paging.** Paging is there for protection; everything is in
+  memory all the time.
 
 ## Requirements
 

@@ -697,11 +697,11 @@ static void cmd_color(int argc, char **argv)
 			bg = i;
 	}
 	if (fg < 0) {
-		kprintf("color: unknown colour '%s'\n", argv[1]);
+		kprintf("color: unknown color '%s'\n", argv[1]);
 		return;
 	}
 	console_set_color((u8)fg, (u8)bg);
-	kprintf("colour set\n");
+	kprintf("color set\n");
 }
 
 static void cmd_sleep(int argc, char **argv)
@@ -1962,7 +1962,7 @@ static const struct cmd cmds[] = {
 	{ "cat",     "print a file",                          cmd_cat     },
 	{ "cd",      "go to a folder; on its own, home",      cmd_cd      },
 	{ "clear",   "clear the screen",                      cmd_clear   },
-	{ "color",   "set foreground/background colour",      cmd_color   },
+	{ "color",   "set foreground/background color",      cmd_color   },
 	{ "cp",      "copy a file or folder",                 cmd_cp      },
 	{ "cpu",     "CPU vendor, model and feature flags",   cmd_cpu     },
 	{ "crash",   "fault on purpose: page, data, code, stack, smash", cmd_crash   },
@@ -1996,7 +1996,7 @@ static const struct cmd cmds[] = {
 	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },
 	{ "rm",      "put a file or folder in Trash",         cmd_rm      },
 	{ "sector",  "hex dump one disk sector",              cmd_sector  },
-	{ "set",     "configure look and behaviour",          cmd_set     },
+	{ "set",     "configure look and behavior",          cmd_set     },
 	{ "sleep",   "pause for N milliseconds",              cmd_sleep   },
 	{ "sync",    "write the volume out now",              cmd_sync    },
 	{ "timer",   "ring in some minutes: timer 5, timer 30s", cmd_timer },

@@ -893,19 +893,31 @@ def glass(o):
     return ok
 
 
+def older(o):
+    """With the settings of 1.9, which knew the new look as a beta."""
+    said = o.cmd("set", "Security")
+    want = {"look.new": "on", "look.glass": "on", "look.theme": "Slate"}
+    got = dict(line.split()[:2] for line in said.splitlines()
+               if len(line.split()) > 2)
+    return report(all(got.get(k) == v for k, v in want.items()),
+                  "Settings: what an older Orvix kept", said)
+
+
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
-                          drawing, looking, new_look, glass)
+                          drawing, looking, new_look, glass, older)
             if not want or j.__name__ in want]
 
     def run(job, work):
-        o = Orvix(work, job.__name__, showable() if job is looking else None,
-                  greeted=job is not welcome)
+        o = Orvix(work, job.__name__, showable() if job is looking else
+                  {"settings.conf": b"look.theme Slate\nlook.wallpaper Folds\n"
+                   b"beta.look off\nbeta.glass on\n"} if job is older else None,
+                  greeted=job not in (welcome, older))
         try:
             # Most of these find things by the rail and by the line along
             # the top of the window in front, which the old look has.
-            if job is not welcome:
+            if job not in (welcome, older):
                 o.cmd("set look.new off", "look.new")
             ok = job(o)
         except Exception as e:			# noqa: BLE001
