@@ -872,6 +872,14 @@ void pkg_init(void)
 	install_index(pkg_index("orvix-storage"), 0, NULL);
 	install_index(pkg_index("clock"), 0, NULL);
 	install_index(pkg_index("calendar"), 0, NULL);
+	if (limited()) {		/* all on the rail, to be looked at */
+		static const char *const show[] = { "notepad", "paint",
+			"puzzle", "sheet", "snake", "tones", "monitor" };
+		unsigned i;
+
+		for (i = 0; i < sizeof(show) / sizeof(show[0]); i++)
+			install_index(pkg_index(show[i]), 0, NULL);
+	}
 	pkg_write_state();
 }
 

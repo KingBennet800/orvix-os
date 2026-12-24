@@ -295,9 +295,12 @@ static void pm_wheel(struct window *w, int notches)
 
 void app_packages(void)
 {
-	struct window *w = win_open("Package Manager", 0, 0, 600, 460);
+	struct window *w;
 	struct pm_state *st;
 
+	if (kept_app("Packages"))
+		return;
+	w = win_open("Package Manager", 0, 0, 600, 460);
 	if (!w)
 		return;
 	st = kcalloc(1, sizeof(*st));
@@ -334,8 +337,16 @@ struct settings_state {
 	int sel;
 	int top;
 	int asked;			/* Reset has been clicked once */
+	int admin;			/* the password is being typed */
+	char word[16];
 	char status[72];
 };
+
+/* Not a setting: the last row of every section in the limited version,
+ * where the password that opens the full one goes. */
+#define S_ADMIN S_COUNT
+#define ADMIN_BW 84
+#define ADMIN_FW 170
 
 static int set_row_h(void)
 {
@@ -359,6 +370,8 @@ static int set_rows(struct settings_state *st, int *out, int max)
 	for (i = 0; i < S_COUNT && n < max; i++)
 		if (cfg_cat(i) == st->cat)
 			out[n++] = i;
+	if (limited() && n < max)
+		out[n++] = S_ADMIN;
 	return n;
 }
 
@@ -377,6 +390,10 @@ static void set_report(struct settings_state *st, int id)
 {
 	char v[24];
 
+	if (id == S_ADMIN) {
+		set_say(st, "Admin");
+		return;
+	}
 	cfg_value_text(id, v, sizeof(v));
 	if (id == S_SCALE && cfg(id) && cfg(id) * 50 + 50 != fb_scale())
 		set_say(st, "This screen only has room for %d%%", fb_scale());
@@ -409,6 +426,8 @@ static int set_segw(int id)
 /* How much of the right-hand end of a row its control takes. */
 static int set_control_w(int id)
 {
+	if (id == S_ADMIN)
+		return ADMIN_FW + 8 + ADMIN_BW;
 	switch (cfg_type(id)) {
 	case ST_BOOL: return 46;
 	case ST_INT:  return 26 + 54 + 26;
@@ -430,6 +449,40 @@ static void set_swatches(int sx, int y, int h)
 		}
 		fb_circle(cx, cy, 9, cfg_accent(i), 255);
 	}
+}
+
+/* The Admin button, and once it is pressed the password beside it. */
+static void set_admin(struct settings_state *st, int x, int y, int w, int h)
+{
+	int bx = x + w - ADMIN_BW, fx = bx - 8 - ADMIN_FW, ty = y + (h - 30) / 2;
+	int i, n = (int)strlen(st->word);
+
+	ui_button(bx, ty, ADMIN_BW, 30, st->admin ? "Unlock" : "Admin", 0, 1,
+		  st->admin ? BTN_PRIMARY : BTN_NORMAL);
+	if (!st->admin)
+		return;
+	fb_round_rect_aa(fx, ty, ADMIN_FW, 30, 7, C_FIELD, 255);
+	fb_round_frame_aa(fx, ty, ADMIN_FW, 30, 7, C_ACCENT, 255, 1);
+	if (!n)
+		fb_text_f(fx + 14, ty + (30 - UI_LINE) / 2, "Password",
+			  FONT_UI, C_TEXT_3);
+	for (i = 0; i < n; i++)
+		fb_circle(fx + 15 + i * 10, ty + 15, 3, C_TEXT, 255);
+	fb_fill(fx + (n ? 12 + n * 10 : 10), ty + 7, 2, 16, C_ACCENT);
+}
+
+static void set_unlock(struct settings_state *st)
+{
+	if (unlock(st->word)) {
+		st->admin = 0;
+		st->sel = S_THEME;
+		st->cat = SC_LOOK;
+		set_say(st, "This is the full version now, until it restarts");
+	} else {
+		set_say(st, st->word[0] ? "That is not the password"
+					: "Type the password first");
+	}
+	st->word[0] = '\0';
 }
 
 /* The control for one row: a switch, a stepper, or a segmented picker. */
@@ -504,7 +557,7 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 static void settings_draw(struct window *w)
 {
 	struct settings_state *st = w->data;
-	int rows[S_COUNT], n, i;
+	int rows[S_COUNT + 1], n, i;
 	int rh = set_row_h();
 	int lx = w->x + SET_CATW;
 	int lw = w->w - SET_CATW - 16;
@@ -534,7 +587,7 @@ static void settings_draw(struct window *w)
 		  st->asked ? BTN_PRIMARY : BTN_NORMAL);
 
 	/* rows */
-	n = set_rows(st, rows, S_COUNT);
+	n = set_rows(st, rows, S_COUNT + 1);
 	if (st->top > n - visible)
 		st->top = n - visible;
 	if (st->top < 0)
@@ -549,6 +602,15 @@ static void settings_draw(struct window *w)
 			fb_fill(lx, ry, lw + 16, rh, C_HEAD_OFF);
 
 		tw = lw - 16 - set_control_w(id) - 12;
+		if (id == S_ADMIN) {
+			ui_text_fit(lx + 8, ry + (rh - UI_LINE) / 2, tw,
+				    st->admin ? "Admin" :
+				    "This is the limited version",
+				    FONT_UI_BOLD, C_TEXT);
+			set_admin(st, lx + 8, ry, lw - 16, rh);
+			ui_hairline(lx + 8, ry + rh - 1, lw);
+			continue;
+		}
 		if (cfg(S_DENSITY)) {
 			ui_text_fit(lx + 8, ry + (rh - UI_LINE) / 2, tw,
 				    cfg_label(id), FONT_UI_BOLD, C_TEXT);
@@ -578,7 +640,7 @@ static void settings_draw(struct window *w)
 static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 {
 	struct settings_state *st = w->data;
-	int rows[S_COUNT], n, i;
+	int rows[S_COUNT + 1], n, i;
 	int rh = set_row_h();
 	int lx = SET_CATW, lw = w->w - SET_CATW - 16;
 	int ly = 14;
@@ -596,7 +658,9 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 		if (ui_hit(mx, my, 0, 40 + i * 34, SET_CATW, 30)) {
 			st->cat = i;
 			st->top = 0;
-			if (set_rows(st, rows, S_COUNT))
+			st->admin = 0;
+			st->word[0] = '\0';
+			if (set_rows(st, rows, S_COUNT + 1))
 				st->sel = rows[0];
 			gui_invalidate();
 			return;
@@ -617,7 +681,7 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 		return;
 	}
 
-	n = set_rows(st, rows, S_COUNT);
+	n = set_rows(st, rows, S_COUNT + 1);
 	for (i = st->top; i < n && i < st->top + visible; i++) {
 		int id = rows[i];
 		int ry = ly + (i - st->top) * rh;
@@ -625,6 +689,19 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 		if (!ui_hit(mx, my, lx, ry, lw + 16, rh))
 			continue;
 		st->sel = id;
+
+		if (id == S_ADMIN) {
+			if (mx < lx + 8 + lw - 16 - ADMIN_BW)
+				;		/* the field, or the words */
+			else if (st->admin)
+				set_unlock(st);
+			else {
+				st->admin = 1;
+				set_say(st, "Type the password, then Enter");
+			}
+			gui_invalidate();
+			return;
+		}
 
 		switch (cfg_type(id)) {
 		case ST_BOOL:
@@ -663,9 +740,32 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 static void settings_key(struct window *w, int key)
 {
 	struct settings_state *st = w->data;
-	int rows[S_COUNT], n, i, pos = 0;
+	int rows[S_COUNT + 1], n, i, pos = 0;
 
-	n = set_rows(st, rows, S_COUNT);
+	if (limited() && st->admin) {	/* everything typed is the password */
+		int len = (int)strlen(st->word);
+
+		if (key == '\n') {
+			set_unlock(st);
+		} else if (key == 27) {
+			st->admin = 0;
+			st->word[0] = '\0';
+			set_say(st, "Changes are saved as you make them");
+		} else if (key == '\b') {
+			if (len)
+				st->word[len - 1] = '\0';
+		} else if (key >= 32 && key < 127 &&
+			   len < (int)sizeof(st->word) - 1) {
+			st->word[len] = (char)key;
+			st->word[len + 1] = '\0';
+		} else {
+			return;
+		}
+		gui_damage_body(w);
+		return;
+	}
+
+	n = set_rows(st, rows, S_COUNT + 1);
 	for (i = 0; i < n; i++)
 		if (rows[i] == st->sel)
 			pos = i;
@@ -673,13 +773,25 @@ static void settings_key(struct window *w, int key)
 	switch (key) {
 	case KEY_UP:    if (pos > 0) st->sel = rows[pos - 1]; break;
 	case KEY_DOWN:  if (pos < n - 1) st->sel = rows[pos + 1]; break;
-	case KEY_LEFT:  cfg_bump(st->sel, -1); break;
-	case KEY_RIGHT: cfg_bump(st->sel, +1); break;
-	case '\n':      cfg_bump(st->sel, +1); break;
+	case KEY_LEFT:
+		if (st->sel != S_ADMIN)
+			cfg_bump(st->sel, -1);
+		break;
+	case KEY_RIGHT:
+	case '\n':
+		if (st->sel != S_ADMIN) {
+			cfg_bump(st->sel, +1);
+		} else if (key == '\n') {
+			st->admin = 1;
+			set_say(st, "Type the password, then Enter");
+			gui_invalidate();
+			return;
+		}
+		break;
 	case '\t':
 		st->cat = (st->cat + 1) % SC_COUNT;
 		st->top = 0;
-		n = set_rows(st, rows, S_COUNT);
+		n = set_rows(st, rows, S_COUNT + 1);
 		if (n)
 			st->sel = rows[0];
 		break;
@@ -688,7 +800,7 @@ static void settings_key(struct window *w, int key)
 	}
 	/* Follow the selection, or the arrows walk off the end of a list
 	 * that is taller than the window. */
-	n = set_rows(st, rows, S_COUNT);
+	n = set_rows(st, rows, S_COUNT + 1);
 	for (i = 0; i < n; i++)
 		if (rows[i] == st->sel)
 			pos = i;
@@ -1170,6 +1282,9 @@ void app_notepad(const char *name)
 	struct fs_file *f = name ? fs_find(name) : NULL;
 	char title[FS_NAME_MAX];
 	int i;
+
+	if (kept_app("Notepad"))
+		return;
 
 	if (f && f->size > NP_MAX - NP_ROOM) {
 		app_alert("Notepad", "That file is too long to edit here.",
@@ -1911,9 +2026,12 @@ static void monitor_draw(struct window *w)
 
 void app_monitor(void)
 {
-	struct window *w = win_open("Monitor", 0, 0, 500, 400);
+	struct window *w;
 	struct monitor *m;
 
+	if (kept_app("Monitor"))
+		return;
+	w = win_open("Monitor", 0, 0, 500, 400);
 	if (!w)
 		return;
 	m = kcalloc(1, sizeof(*m));

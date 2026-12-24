@@ -1054,9 +1054,12 @@ static void sh_wheel(struct window *w, int notches)
 
 void app_sheet(void)
 {
-	struct window *w = win_open("Sheet", 160, 100, 620, 466);
+	struct window *w;
 	struct sheet *s;
 
+	if (kept_app("Sheet"))
+		return;
+	w = win_open("Sheet", 160, 100, 620, 466);
 	if (!w)
 		return;
 	s = kcalloc(1, sizeof(*s));
@@ -1331,9 +1334,12 @@ static void sn_click(struct window *w, int mx, int my, int down, int dbl)
 
 void app_snake(void)
 {
-	struct window *w = win_open("Snake", 220, 130, 520, 440);
+	struct window *w;
 	struct snake *s;
 
+	if (kept_app("Snake"))
+		return;
+	w = win_open("Snake", 220, 130, 520, 440);
 	if (!w)
 		return;
 	s = kcalloc(1, sizeof(*s));
@@ -1619,9 +1625,12 @@ static void tn_closed(struct window *w)
 
 void app_tones(void)
 {
-	struct window *w = win_open("Tones", 240, 150, 560, 380);
+	struct window *w;
 	struct tones *t;
 
+	if (kept_app("Tones"))
+		return;
+	w = win_open("Tones", 240, 150, 560, 380);
 	if (!w)
 		return;
 	t = kcalloc(1, sizeof(*t));

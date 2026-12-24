@@ -184,6 +184,9 @@ void app_doom(void)
 	struct window *w;
 	struct doom_state *s;
 
+	if (kept_app("Doom"))
+		return;
+
 	/* One at a time, always: two windows would be two engines, and
 	 * there is only one of everything inside it. */
 	if (doom_win) {

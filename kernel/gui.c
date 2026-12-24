@@ -990,6 +990,8 @@ void gui_apply_scale(void)
 		}
 		win_clamp(p);
 	}
+	if (limited())
+		kprintf("[orvix] layout %d %d\n", fb_width(), fb_height());
 	gui_invalidate();
 }
 
@@ -1287,11 +1289,22 @@ static void draw_rail(void)
 		{
 			u32 ink = is_focus ? C_WHITE : hot || p ? lit : rest;
 			int mx = rx + rw / 2, my = rail[i].y + RAIL_TILE / 2;
+			int kept = kept_back(rail[i].name);
+
+			if (kept && !hot)
+				ink = RGB(0x5c, 0x5c, 0x66);
 
 			if (rail[i].app >= APP_COUNT)
 				pkg_app_icon(rail[i].app, mx, my, ink);
 			else
 				rail_mark(rail[i].mark, mx, my, ink);
+			if (kept) {		/* a small padlock */
+				fb_circle(mx + 12, my + 8, 8, C_RAIL, 255);
+				fb_round_frame_aa(mx + 9, my + 2, 7, 9, 3, lit,
+						  255, 1);
+				fb_round_rect_aa(mx + 7, my + 6, 11, 8, 2, lit,
+						 255);
+			}
 		}
 
 		if (hot) {			/* name, out over the desktop */
@@ -1374,7 +1387,7 @@ static void rail_activate(int r)
 	}
 	p = rail[r].match ? win_named(rail[r].match) : NULL;
 
-	if (p && (p->minimised || p != win_front()))
+	if (p && (limited() || p->minimised || p != win_front()))
 		win_focus(p);
 	else if (p && !cfg(S_SOLO) && rail[r].open)
 		rail[r].open();
@@ -2546,7 +2559,21 @@ void gui_run(void)
 	gui_invalidate();
 	gui_pump();
 
+	if (limited()) {		/* something that moves, to begin with */
+		struct window *w;
+
+		app_clock();
+		w = win_front();
+		if (w && fb_width() > 900) {
+			w->x = fb_width() - w->w - 40;
+			w->y = HEADER_H + 40;
+		}
+	}
 	app_terminal();
+	/* The page draws from here on, and steers the pointer by these. */
+	if (limited())
+		kprintf("[orvix] layout %d %d\n[orvix] desktop ready\n",
+			fb_width(), fb_height());
 
 	for (;;) {
 		int key, ex, ey, wheel;

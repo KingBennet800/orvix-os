@@ -107,6 +107,12 @@ ifeq ($(FORCE_CHS),1)
 ASFLAGS += -DFORCE_CHS
 endif
 
+# LIMITED=1 is the version the website runs in a page: some applications are
+# kept back until it is installed for real. See kernel/limited.c.
+ifeq ($(LIMITED),1)
+CFLAGS += -DLIMITED
+endif
+
 # TEXTMODE=1 skips VESA entirely and boots the 80x25 text shell instead of
 # the desktop. Useful on firmware whose VBE implementation misbehaves.
 ifeq ($(TEXTMODE),1)
@@ -127,7 +133,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
         kernel/roots.c kernel/tls.c kernel/http.c \
         kernel/html.c kernel/browser.c kernel/opk.c kernel/update.c \
-        kernel/inflate.c kernel/picture.c
+        kernel/inflate.c kernel/picture.c kernel/limited.c
 KASM := kernel/entry.S kernel/isr.S
 
 # The UEFI loader is a 64-bit PE32+ application, so it is built with its
@@ -151,7 +157,7 @@ ESP     := $(BUILD)/esp.img
 KOBJ := $(patsubst kernel/%.c,$(BUILD)/%.o,$(KSRC)) \
         $(patsubst kernel/%.S,$(BUILD)/%.o,$(KASM))
 
-.PHONY: all fresh test utm update packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
+.PHONY: all fresh test utm site update packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
 .SUFFIXES:
 
 all: $(IMG) $(FLP) $(ISO)
@@ -429,6 +435,10 @@ fresh:
 # A machine for UTM and UTM SE, with a copy of the disk as it is now.
 utm: $(IMG)
 	@python3 tools/make-utm.py $(IMG) $(BUILD)/Orvix-for-UTM.zip
+
+# The web page, with an Orvix running in it: see tools/mksite.sh.
+site:
+	@MAKE="$(MAKE)" tools/mksite.sh $(BUILD)
 
 # What a running Orvix fetches to update itself: see tools/mkupdate.py.
 update: all

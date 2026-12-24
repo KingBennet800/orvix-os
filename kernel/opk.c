@@ -712,6 +712,11 @@ void app_install(const void *d, u32 n, const char *from)
 	struct ask *a = kcalloc(1, sizeof(*a));
 	const char *bad = "There is not enough memory.";
 
+	if (kept_app("Packages")) {
+		kfree(a);
+		return;
+	}
+
 	if (a)
 		a->d = kmalloc(n);
 	if (a && a->d) {
