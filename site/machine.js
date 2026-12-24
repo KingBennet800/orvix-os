@@ -10,7 +10,7 @@
   var small = matchMedia('(max-width:860px),(max-height:500px)').matches;
   var W = small ? 800 : 1280, H = small ? 600 : 800;    /* Orvix's own units; it says when they change */
   var M = window.OrvixMachine = { state: 'off', canvas: canvas, onstate: function () {}, onkept: function () {}, onfull: function () {} };
-  var emu, disk, code, want = false, line = '', gx = 0, gy = 0, homed = false, buttons = [false, false, false], pumping = 0;
+  var emu, disk, code, want = false, line = '', term = [44, 90], gx = 0, gy = 0, homed = false, buttons = [false, false, false], pumping = 0;
   document.getElementById('machine').style.setProperty('--ar', W / H);
 
   function say(t) { log.textContent = t; }
@@ -33,7 +33,7 @@
 
   M.start = function () {
     if (M.state !== 'off') return;
-    power.hidden = true; state('loading'); say('Fetching a computer, 1.5 MB');
+    power.hidden = true; state('loading'); say('Fetching a computer, 1.8 MB');
     Promise.all([get('machine/orvix.bin'), get('machine/v86.bin'), window.V86 ? 0 : script('machine/libv86.js')]).then(function (r) {
       disk = r[0]; code = r[1]; boot();
     }).catch(function (e) {
@@ -57,8 +57,8 @@
       var kept = /^\[orvix\] kept back: (.+)/.exec(t);
       if (kept) return M.onkept(kept[1]);
       if (/^\[orvix\] full version/.test(t)) return M.onfull();
-      var size = /^\[orvix\] layout (\d+) (\d+)/.exec(t);
-      if (size) { W = +size[1]; H = +size[2]; homed = 0; return; }
+      var size = /^\[orvix\] layout (\d+) (\d+)(?: (\d+) (\d+))?/.exec(t);
+      if (size) { W = +size[1]; H = +size[2]; if (size[3]) term = [+size[3], +size[4]]; homed = 0; return; }
       if (M.state !== 'live' && /^\[|^cpu|^memory|^display/.test(t)) say(t.replace(/\s+/g, ' '));
       if (/desktop ready/.test(t)) setTimeout(function () { state('live'); say('Running, with 64 MB of memory. Your browser gives it no network.'); M.visible(want); if (later) { later = false; enter(); } }, 500);
     });
@@ -171,7 +171,7 @@
   M.type = function (text) {
     if (M.state !== 'live' || typing) return;
     typing = true; release();
-    point(44, 90); press(0, true); press(0, false);
+    point(term[0], term[1]); press(0, true); press(0, false);
     add({ w: 250, f: function () { emu.keyboard_set_enabled(true); } });
     add({ f: function () {
       var i = 0; (function next() {

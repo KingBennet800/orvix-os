@@ -13,12 +13,13 @@
 #include "html.h"
 #include "opk.h"
 #include "picture.h"
+#include "pdf.h"
 
 #define BAR_H   48
 #define FOOT_H  28
 #define PAD     22
 #define HIST    24
-#define BODY_MAX (2 * 1024 * 1024)	/* a page, unpacked */
+#define BODY_MAX body_max()		/* a page or a file, unpacked */
 #define PICS    96			/* on one page */
 #define FETCHES 3			/* at one time */
 #define SEARCH  "https://html.duckduckgo.com/html/"
@@ -81,6 +82,17 @@ static void go(const char *url, const char *post, int how);
  * Memory: big, so it comes straight from the page allocator, and as much
  * as there is up to what is useful.
  * ------------------------------------------------------------------ */
+/* 2 MB does for a page. A PDF can be a lot more than that, so where there is
+ * plenty of memory there is more, up to what the volume could hold. */
+static u32 body_max(void)
+{
+	u32 kb = mem_free_kb(), mb = 2;
+
+	while (mb < 16 && kb / 1024 >= mb * 20)
+		mb *= 2;
+	return mb * 1024 * 1024;
+}
+
 static int mem_get(struct page_mem *m, u32 want, u32 least)
 {
 	if (m->p)
@@ -360,8 +372,8 @@ static void pic_start(struct pic *p)
 		return;
 	f->pic = p;
 	p->state = PIC_BUSY;
-	http_start_as(&f->h, url, NULL, "image/png, image/jpeg, image/gif",
-		      f->mem.p, f->mem.n);
+	http_start_as(&f->h, url, NULL, "image/webp, image/png, image/jpeg, "
+		      "image/gif, image/svg+xml, image/*;q=0.5", f->mem.p, f->mem.n);
 }
 
 /* What to fetch next, if anything is near enough. */
@@ -513,7 +525,8 @@ static void page_start(void)
 	int n = 0, i, k = 0;
 	char a[20];
 
-	n = put(n, "<title>Orvix Browser</title><h1>Orvix Browser</h1>"
+	n = put(n, "<title>Orvix Browser (Beta)</title>"
+		   "<h1>Orvix Browser <small>Beta</small></h1>"
 		   "<form action='" SEARCH "'><input name=q size=36 "
 		   "placeholder='Search the web'> <input type=submit "
 		   "value=Search></form><p><small>");
@@ -550,10 +563,11 @@ static void page_start(void)
 	if (k)
 		n = put(n, "</ul>");
 	n = put(n, "<h3>What to expect</h3><p>Pages are set in the desktop's "
-		"own type from their HTML, with their pictures (PNG, JPEG and "
-		"GIF). There is no CSS and no JavaScript, so sites that are "
-		"really programs will come out empty. Links, tables, lists "
-		"and forms work.<p>Keys: "
+		"own type from their HTML, with their pictures (PNG, JPEG, "
+		"WebP, GIF, SVG and more), and PDFs open in Preview. There is "
+		"no CSS and no JavaScript, so sites that are really programs "
+		"will come out empty. Links, tables, lists and forms work. "
+		"It is a beta: some pages will look wrong.<p>Keys: "
 		"<b>Tab</b> moves through links, <b>Enter</b> opens one, "
 		"<b>Backspace</b> goes back, <b>Ctrl-L</b> is the address, "
 		"<b>Ctrl-R</b> loads again.");
@@ -636,7 +650,8 @@ static void page_download(const char *url)
 	n = put(n, "</h2><p>");
 	snprintf(b, sizeof(b), "%u bytes, ", B->body_n);
 	n = put(n, b);
-	n = put(n, opk ? "an Orvix package" : B->h.type[0] ? B->h.type :
+	n = put(n, opk ? "an Orvix package" : is_pdf(B->body.p, B->body_n) ?
+		   "a PDF" : B->h.type[0] ? B->h.type :
 		   "of no stated type");
 	n = put(n, ". ");
 	if (B->h.cut) {
@@ -651,6 +666,9 @@ static void page_download(const char *url)
 		if (opk)
 			n = put(n, "<a href='orvix:install'>Look inside and "
 				   "install</a><p>");
+		if (is_pdf(B->body.p, B->body_n))
+			n = put(n, "<a href='orvix:preview'>Open in Preview"
+				   "</a><p>");
 		n = put(n, "<a href='orvix:save'>Save to the volume</a>");
 	}
 	if (!B->secure)
@@ -675,7 +693,8 @@ static void page_picture(const char *url, const char *name, int keep)
 		 (B->body_n + 1023) / 1024);
 	n = put(n, b);
 	if (keep)
-		n = put(n, "<p><a href='orvix:save'>Save to the volume</a>");
+		n = put(n, "<p><a href='orvix:preview'>Open in Preview</a>"
+			   "<p><a href='orvix:save'>Save to the volume</a>");
 	show_own(n, url);
 }
 
@@ -989,6 +1008,8 @@ static void own_link(const char *what)
 			snprintf(b, sizeof(b), "Saved as %s", B->save_as);
 			say(b);
 		}
+	} else if (!strcmp(what, "orvix:preview")) {
+		app_preview_bytes(B->save_as, B->body.p, B->body_n);
 	} else if (!strcmp(what, "orvix:install")) {
 		app_install(B->body.p, B->body_n, B->url);
 	}
@@ -1232,6 +1253,7 @@ static void draw_foot(struct window *w)
 	} else if (B->hover || (B->at && !B->typing)) {
 		link_of(B->hover ? B->hover : B->at, u);
 		s = !strcmp(u, "orvix:save") ? "Save" :
+		    !strcmp(u, "orvix:preview") ? "Open in Preview" :
 		    !strcmp(u, "orvix:install") ? "Install" : u;
 	}
 	if (!*s && pics_busy()) {

@@ -636,7 +636,7 @@ def group_pictures():
     m = Machine("pictures")
     ok = True
 
-    def on_screen(name, *colours, there=True):
+    def on_screen(name, *colours, there=True, least=9000):
         nonlocal ok
         path, end = m.path(".ppm"), time.time() + 12
         while True:
@@ -648,7 +648,7 @@ def group_pictures():
                     for w in colours:   # JPEG is a shade out
                         if max(abs(a - b) for a, b in zip(c, w)) < 4:
                             have[w] += n
-            good = all((n > 9000) == there for n in have.values())
+            good = all((n > least) == there for n in have.values())
             if good or time.time() > end:
                 break
         ok &= report(good, "pictures", name, str(have))
@@ -682,7 +682,7 @@ def group_pictures():
     m.key("ctrl-l")
     m.type(f"http://a.test:{PORT['pics']}/red.png\n")
     on_screen("one on its own", RED_PNG)
-    m.key("tab", "ret")                 # Save
+    m.key("tab", "tab", "ret")          # past Open in Preview, to Save
     end = time.time() + 30
     while time.time() < end and "red.png" not in \
             orvixvol.read(m.path(".img")):
@@ -695,6 +695,13 @@ def group_pictures():
     m.key("ctrl-l")
     m.type("file:red.png\n")
     on_screen("and opened from the volume", RED_PNG)
+    m.key("ctrl-l")
+    m.type(f"http://a.test:{PORT['pics']}/red.png\n")
+    time.sleep(2)
+    m.key("tab", "ret")
+    time.sleep(1.5)
+    m.key("shift-equal", "shift-equal", "shift-equal", "shift-equal")
+    on_screen("handed to Preview, and made bigger", RED_PNG, least=60000)
     return ok & report(m.close(), "pictures", "still running")
 
 

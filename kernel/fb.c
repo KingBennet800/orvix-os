@@ -16,6 +16,7 @@
  * that touch in the layout touch on the glass, at any scale.
  */
 #include "include/orvix.h"
+#include "picture.h"
 
 static u32 *back;
 static u8  *lfb;
@@ -84,6 +85,30 @@ static inline int PT(int t) { int p = t * sc2 / 2; return p < 1 ? 1 : p; }
 #define AUTO_150 1440
 #endif
 
+/* The letters for a scale, unpacked the first time. */
+static int letters(int s)
+{
+	const struct font_pack *k = &font_packs[s];
+	u32 len = 0;
+	u8 *p;
+	int i;
+
+	if (fonts[s][0].bits)
+		return 1;
+	p = big_alloc(k->size);
+	if (!p)
+		return 0;
+	if (gunzip(k->z, k->n, p, k->size, &len) != 1 || len != k->size) {
+		big_free(p, k->size);
+		return 0;
+	}
+	for (i = 0; i < FONT_COUNT; i++) {
+		fonts[s][i].bits = p;
+		p += fonts[s][i].nbits;
+	}
+	return 1;
+}
+
 int fb_set_scale(int percent)
 {
 	int want = percent / 50;
@@ -99,6 +124,8 @@ int fb_set_scale(int percent)
 			    height * 2 / want < MIN_LAYOUT_H))
 		want--;
 	if (want < 2)
+		want = 2;
+	if (!letters(want - 2))
 		want = 2;
 	if (want == sc2)
 		return 0;
@@ -662,7 +689,7 @@ void fb_fill_alpha(int x, int y, int w, int h, u32 color, u8 alpha)
 			h == 1 ? PT(1) : PS(y, h), color, alpha);
 }
 
-static u32 lerp_rgb(u32 a, u32 b, int num, int den)
+u32 rgb_mix(u32 a, u32 b, int num, int den)
 {
 	u32 ar = (a >> 16) & 0xff, ag = (a >> 8) & 0xff, ab = a & 0xff;
 	u32 br = (b >> 16) & 0xff, bg = (b >> 8) & 0xff, bb = b & 0xff;
@@ -680,7 +707,7 @@ void fb_gradient_v(int x, int y, int w, int h, u32 top, u32 bottom)
 
 	for (row = 0; row < ph; row++)
 		fill_phys(px, py + row, pw, 1,
-			  lerp_rgb(top, bottom, row, ph - 1));
+			  rgb_mix(top, bottom, row, ph - 1));
 }
 
 /* Coverage of a rounded rectangle at one pixel, 0..255.
@@ -757,6 +784,133 @@ void fb_round_rect_aa(int x, int y, int w, int h, int r, u32 color, u8 alpha)
 	round_rect_phys(P(x), P(y), PS(x, w), PS(y, h), P(r), color, alpha);
 }
 
+void fb_round_gradient(int lx, int ly, int lw, int lh, int lr, u32 top,
+		       u32 bottom)
+{
+	int x = P(lx), y = P(ly), w = PS(lx, lw), h = PS(ly, lh), r = P(lr);
+	int yy, xx, x0, y0, x1, y1;
+
+	visible(x, y, w, h, &x0, &y0, &x1, &y1);
+	for (yy = y0; yy < y1; yy++) {
+		u32 c = rgb_mix(top, bottom, yy - y, h - 1);
+
+		for (xx = x0; xx < x1; xx++)
+			blend(xx, yy, c, (u8)rr_cover(xx, yy, x, y, w, h, r));
+	}
+}
+
+/* ------------------------------------------------------------------ *
+ * Frosted glass
+ *
+ * What is behind the panel, blurred, with a tint over it. The blurring is
+ * done on a picture a quarter of the size, which is both faster and
+ * softer; `line` is one row of that, stretched back out.
+ * ------------------------------------------------------------------ */
+#define FROST 4
+
+/* n numbers, `step` apart, each the average of the 2r + 1 around it. */
+static void smear(u32 *p, int n, int step, int r, u32 *line)
+{
+	int rs = 0, gs = 0, bs = 0, i, d = r * 2 + 1;
+
+	for (i = 0; i < n; i++)
+		line[i] = p[i * step];
+	for (i = -r; i <= r; i++) {
+		u32 c = line[i < 0 ? 0 : i >= n ? n - 1 : i];
+
+		rs += (int)(c >> 16 & 0xff);
+		gs += (int)(c >> 8 & 0xff);
+		bs += (int)(c & 0xff);
+	}
+	for (i = 0; i < n; i++) {
+		u32 in = line[i + r + 1 >= n ? n - 1 : i + r + 1];
+		u32 out = line[i - r < 0 ? 0 : i - r];
+
+		p[i * step] = RGB(rs / d, gs / d, bs / d);
+		rs += (int)(in >> 16 & 0xff) - (int)(out >> 16 & 0xff);
+		gs += (int)(in >> 8 & 0xff) - (int)(out >> 8 & 0xff);
+		bs += (int)(in & 0xff) - (int)(out & 0xff);
+	}
+}
+
+static u32 part(u32 a, u32 b, u32 n)	/* n eighths of the way to b */
+{
+	return (((a & 0xff00ff) * (8 - n) + (b & 0xff00ff) * n) >> 3
+		& 0xff00ff) |
+	       (((a & 0x00ff00) * (8 - n) + (b & 0x00ff00) * n) >> 3
+		& 0x00ff00);
+}
+
+void fb_frost(int lx, int ly, int lw, int lh, int lr, u32 tint, u8 alpha)
+{
+	int x = P(lx), y = P(ly), w = PS(lx, lw), h = PS(ly, lh), r = P(lr);
+	int sw = (w + FROST - 1) / FROST, sh = (h + FROST - 1) / FROST;
+	int n = sw > sh ? sw : sh, reach = P(3);
+	int xx, yy, i, k, x0, y0, x1, y1;
+	u32 *s, *line;
+
+	visible(x, y, w, h, &x0, &y0, &x1, &y1);
+	if (!ready || x0 >= x1 || y0 >= y1)
+		return;
+	s = cpu_light() ? NULL : kmalloc((u32)(sw * sh + n) * 4);
+	if (!s) {			/* plain, and hardly to be seen through */
+		round_rect_phys(x, y, w, h, r, tint, 240);
+		return;
+	}
+	line = s + sw * sh;
+
+	for (yy = 0; yy < sh; yy++) {
+		for (xx = 0; xx < sw; xx++) {
+			u32 rb = 0, g = 0;
+
+			for (i = 0; i < 4; i++) {	/* four of the 16 */
+				int px = x + xx * FROST + 1 + (i & 1) * 2;
+				int py = y + yy * FROST + 1 + (i >> 1) * 2;
+				u32 c;
+
+				px = px < 0 ? 0 : px >= width ? width - 1 : px;
+				py = py < 0 ? 0 : py >= height ? height - 1
+							       : py;
+				c = back[(u32)py * width + px];
+				rb += c >> 2 & 0x3f003f;
+				g += c >> 2 & 0x003f00;
+			}
+			s[yy * sw + xx] = (rb & 0xff00ff) | (g & 0xff00);
+		}
+	}
+	for (k = 0; k < 3; k++) {
+		for (yy = 0; yy < sh; yy++)
+			smear(s + yy * sw, sw, 1, reach, line);
+		for (xx = 0; xx < sw; xx++)
+			smear(s + xx, sh, sw, reach, line);
+	}
+
+	for (yy = y0; yy < y1; yy++) {
+		int v = (yy - y) * 2 - (FROST - 1), sy = v < 0 ? 0 : v >> 3;
+		u32 fy = v < 0 ? 0 : (u32)(v & 7);
+		const u32 *a = s + sy * sw;
+		const u32 *b = sy + 1 < sh ? a + sw : a;
+		int round = yy < y + r || yy >= y + h - r;
+
+		for (xx = 0; xx < sw; xx++)
+			line[xx] = over(part(a[xx], b[xx], fy), tint,
+					full(alpha));
+		for (xx = x0; xx < x1; xx++) {
+			int u = (xx - x) * 2 - (FROST - 1);
+			int sx = u < 0 ? 0 : u >> 3;
+			u32 c = part(line[sx], line[sx + 1 < sw ? sx + 1 : sx],
+				     u < 0 ? 0 : (u32)(u & 7));
+
+			if (round && (xx < x + r || xx >= x + w - r))
+				blend(xx, yy, c, (u8)rr_cover(xx, yy, x, y, w,
+							      h, r));
+			else
+				back[(u32)yy * width + xx] = c;
+		}
+	}
+	kfree(s);
+}
+
 void fb_round_frame_aa(int lx, int ly, int lw, int lh, int lr, u32 color,
 		       u8 alpha, int lt)
 {
@@ -800,7 +954,7 @@ void fb_round_frame_aa(int lx, int ly, int lw, int lh, int lr, u32 color,
  * drawn and blended back afterwards, by however much of each the rounded
  * shape does not cover.
  * ------------------------------------------------------------------ */
-#define CORNER_MAX (14 * 2)		/* largest radius, largest scale */
+#define CORNER_MAX (20 * 2)		/* largest radius, largest scale */
 
 static u32 corner_px[2][CORNER_MAX][CORNER_MAX];
 

@@ -55,7 +55,7 @@ WAD_LBA     := 104448
 # megabyte, and Doom takes a good third of that. So most of it is built to be
 # small, and only what does the heavy lifting -- pixels, memory, ciphers,
 # and in Doom the renderer -- to be fast.
-FAST      := fb fbcon wall gui mem string crypto picture inflate
+FAST      := fb fbcon wall gui mem string crypto picture inflate vec
 FAST_DOOM := r_bsp r_data r_draw r_main r_plane r_segs r_things v_video \
              i_video m_fixed tables doomgeneric_orvix orvix_libc
 OPT       := -Os
@@ -136,7 +136,11 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/vga.c kernel/serial.c kernel/printf.
         kernel/inflate.c kernel/picture.c kernel/pngout.c \
         kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
         kernel/search.c kernel/tasks.c kernel/clock.c \
-        kernel/limited.c
+        kernel/limited.c kernel/co.c kernel/preview.c kernel/vec.c \
+        kernel/icon.c kernel/icons.c \
+        kernel/glyph.c kernel/glyphs.c kernel/svg.c kernel/picmore.c \
+        kernel/webp.c kernel/unpack.c kernel/pdf.c kernel/pdfcrypt.c \
+        kernel/pdffunc.c kernel/pdffont.c kernel/pdfpic.c kernel/pdfdraw.c
 KASM := kernel/entry.S kernel/isr.S
 
 # The UEFI loader is a 64-bit PE32+ application, so it is built with its
@@ -451,6 +455,7 @@ test: all
 	python3 tools/crypto-test.py
 	python3 tools/page-test.py
 	python3 tools/picture-test.py
+	python3 tools/preview-test.py
 	python3 tools/hid-test.py
 	python3 tools/dec-test.py
 	python3 tools/volume-test.py

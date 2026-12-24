@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Try the demo, Orvix</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="A demo of Orvix, an operating system for real PCs, running in your browser. Nothing to install.">
+<meta name="theme-color" content="#110e10">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23151518'/><path d='M7 9h18' stroke='%23ef5b30' stroke-width='3'/><path d='M11 16h10M7 23h18' stroke='%238a8a96' stroke-width='3'/></svg>">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="assets/icon.png">
+<link rel="canonical" href="https://orvix.bennettholland.com/demo">
+<meta property="og:title" content="Try the Orvix demo">
+<meta property="og:description" content="An operating system for real PCs. This is a demo of it, in your browser.">
+<meta property="og:image" content="https://orvix.bennettholland.com/assets/share.jpg?3">
+<link rel="preload" href="machine/orvix.bin" as="fetch" crossorigin>
+<link rel="stylesheet" href="scrollcraft.css">
+<link rel="stylesheet" href="page.css">
+<style>
+/* The demo by itself: the last step of the machine on the front page, with nothing to scroll past. */
+:root{--edge:var(--right)}
+.brand{position:absolute;z-index:5;left:var(--edge);top:26px;display:flex;align-items:center;gap:14px;min-height:44px;color:var(--sc-ink);font-weight:800;font-size:1.25rem;letter-spacing:-.02em;text-decoration:none}
+.brand svg{width:28px}
+.machine [data-sc-stage]{min-height:100svh;padding-top:84px;padding-bottom:26px}
+.machine h1{font-size:clamp(2.3rem,1.2rem + 2.500vw,3.800rem)}
+.machine__say p{max-width:26em}
+.machine .go{margin-top:22px}
+.is-full .brand{visibility:hidden}
+.note{min-height:0}
+@media(max-width:560px),(max-width:860px) and (min-height:501px){
+  .brand{top:12px}
+  .machine [data-sc-stage]{align-content:start;padding-top:70px}
+  .machine__body{--w:100%}
+  .tries{flex-wrap:wrap}
+  .machine h1{font-size:2rem}
+}
+@media(max-height:500px){.brand{top:6px}.machine [data-sc-stage]{padding-top:54px}.machine h1{font-size:1.5rem}.machine__body{--w:min(52vw,calc((100svh - 150px)*var(--ar,1.33)))}}
+</style>
+</head>
+<body>
+<a class="brand" href="/"><svg viewBox="0 0 28 19" aria-hidden="true"><path d="M0 1.5h28" stroke="#ef5b30" stroke-width="3"/><path d="M6 9.5h16M0 17.500h28" stroke="#8a8a96" stroke-width="3"/></svg>Orvix</a>
+<main>
+<section id="machine" class="machine usable">
+  <div data-sc-stage>
+    <div class="machine__say">
+      <div class="use">
+        <h1>Try Orvix.</h1>
+        <p><span class="mou">Drag a window. Open the Calendar.</span><span class="tch">Tap around. In full screen you can drag, too.</span> Or have a go at one of these:</p>
+        <div class="tries">
+          <button type="button" data-type="help">Type <code>help</code></button>
+          <button type="button" data-type="set look.accent teal"><span class="mou">Turn it teal</span><span class="tch">Teal</span></button>
+          <button type="button" data-type="set look.theme ink"><span class="mou">Dim the windows</span><span class="tch">Dark</span></button>
+          <button type="button" data-type="set beta.look on">The new look</button>
+        </div>
+        <p class="note" id="note" role="status">Some apps are locked in the demo. On a real computer they all open.</p>
+        <div class="go"><a class="btn" href="/install">Get Orvix, free</a><a class="btn btn--quiet" href="/">What is Orvix?</a></div>
+      </div>
+    </div>
+
+
+    <div class="machine__body">
+      <p class="demo"><b>Demo</b><span>A pretend PC in your browser</span></p>
+      <div class="screen" id="screen">
+        <div id="vga"><div></div><canvas></canvas></div>
+        <canvas id="bytes" role="img" aria-label="The 512 bytes of the Orvix boot sector in hexadecimal, ending in 55 AA"></canvas>
+        <div id="glass" tabindex="0" role="application" aria-label="Orvix, running. Press Enter to give it your keyboard, Shift and Escape to take it back."></div>
+        <textarea id="soft" aria-label="Type into Orvix" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+        <button type="button" class="power" id="power" hidden>Turn it on<small>1.8 MB</small></button>
+        <p class="keys" id="keys">Shift + Esc gives your keyboard back</p>
+        <button type="button" class="leave" id="leave">Leave full screen</button>
+      </div>
+      <div class="strip">
+        <output id="log">Waiting for the bytes</output>
+        <span class="strip__do">
+          <button type="button" id="kbd">Keyboard</button>
+          <button type="button" id="full">Full screen</button>
+          <button type="button" id="again">Restart</button>
+        </span>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+<script src="machine.js"></script>
+<script>
+(function () {
+  var $ = function (s) { return document.querySelector(s); }, M = window.OrvixMachine, note = $('#note'), was = note.innerHTML;
+  M.onkept = function (app) { note.innerHTML = '<b></b> is locked in the demo. <a href="/install">Put Orvix on a computer</a> and it opens. It is free.'; $('#note b').textContent = app; };
+  M.onfull = function () { note.textContent = 'Everything is unlocked, until it restarts.'; };
+  $('#again').addEventListener('click', function () { note.innerHTML = was; });
+  document.querySelectorAll('[data-type]').forEach(function (b) { b.addEventListener('click', function () { M.type(b.dataset.type); }); });
+  document.addEventListener('visibilitychange', function () { M.visible(!document.hidden); });
+  M.visible(!document.hidden);
+  if (typeof DecompressionStream === 'undefined') { $('#log').textContent = 'This needs a newer browser'; note.textContent = 'The demo needs a newer browser than this one.'; }
+  else if (navigator.connection && navigator.connection.saveData) $('#power').hidden = false;
+  else M.start();
+})();
+</script>
+</body>
+</html>

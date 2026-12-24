@@ -70,7 +70,8 @@ extern u32 theme[TH_COUNT];
 /* Driven by Settings; read fresh on every layout and paint. */
 #define RAIL_W      cfg(S_RAIL_W)
 #define SCREEN_PAD  cfg(S_GAP)
-#define WIN_RADIUS  cfg(S_RADIUS)
+#define NEW_LOOK    cfg(S_NEW_LOOK)	/* Settings, Beta */
+#define WIN_RADIUS  (cfg(S_RADIUS) + (NEW_LOOK && cfg(S_RADIUS) ? 6 : 0))
 #define HEADER_H    (cfg(S_DENSITY) ? 34 : 44)
 #define RAIL_LEFT   (cfg(S_RAIL_SIDE) == 0)
 
@@ -82,10 +83,15 @@ extern u32 theme[TH_COUNT];
 #define RAIL_X      (RAIL_LEFT ? RAIL_PAD : fb_width() - RAIL_W - RAIL_PAD)
 #define RAIL_Y      RAIL_PAD
 #define RAIL_H      (fb_height() - RAIL_PAD * 2)
+/* In the new look there is a dock along the bottom instead, as wide as
+ * what is on it. */
+#define DOCK_H      66
+#define DOCK_Y      (fb_height() - DOCK_H - RAIL_PAD)
 #define RAIL_R      (RAIL_W / 2)	/* fully round ends */
 
-#define DESK_X      (RAIL_LEFT ? (RAIL_W + RAIL_PAD * 2) : 0)
-#define DESK_W      (fb_width() - RAIL_W - RAIL_PAD * 2)
+#define DESK_X      (!NEW_LOOK && RAIL_LEFT ? RAIL_W + RAIL_PAD * 2 : 0)
+#define DESK_W      (fb_width() - (NEW_LOOK ? 0 : RAIL_W + RAIL_PAD * 2))
+#define DESK_H      (NEW_LOOK ? DOCK_Y : fb_height())
 #define GRIP        18			/* resize handle */
 #define WIN_MIN_W   240
 #define WIN_MIN_H   140
@@ -135,6 +141,7 @@ struct window *win_named(const char *title);
 void           win_focus(struct window *w);
 struct window *win_front(void);
 void           gui_apply_scale(void);	/* the look.scale setting */
+void           gui_refit(void);		/* the desktop is another shape */
 void           gui_invalidate(void);		/* request a repaint */
 void           gui_pump(void);			/* paint one frame now */
 void           gui_repaint(struct window *w);	/* same, as a tick callback */
@@ -155,6 +162,7 @@ enum { BTN_NORMAL, BTN_PRIMARY, BTN_QUIET };
 void ui_button(int x, int y, int w, int h, const char *label,
 	       int pressed, int enabled, int style);
 void ui_text_fit(int x, int y, int w, const char *s, int font, u32 color);
+int  ui_beta(int x, int y);			/* the tag; returns its width */
 int  ui_hit(int px, int py, int x, int y, int w, int h);
 void ui_shadow_frame(int x, int y, int w, int h);
 void ui_scrollbar(int x, int y, int h, int pos, int range, int page);
@@ -210,7 +218,7 @@ void gui_notice(const char *head, const char *body, int rings);
 int         rail_entries(void);
 const char *rail_entry(int i);		/* NULL if it is not on the rail */
 void        rail_reveal(int i);
-void        rail_picture(int i, int cx, int cy, u32 ink);
+void        rail_picture(int i, int cx, int cy, int size);
 					/* -1 Settings, -2 Packages */
 void app_monitor(void);
 void app_packages(void);
@@ -224,6 +232,8 @@ void app_tones(void);
 void app_doom(void);
 void app_browser(const char *url);
 void app_open_file(const char *name);	/* with whatever suits it */
+void app_preview(const char *name);	/* NULL: to choose one */
+void app_preview_bytes(const char *name, const void *p, u32 n);
 void app_install(const void *opk, u32 n, const char *from);
 
 /* Applications that came in packages, by number */

@@ -5,6 +5,7 @@
  */
 #include "gui.h"
 #include "picture.h"
+#include "pdf.h"
 #include "dec.h"
 
 #define T_PAD 14
@@ -915,7 +916,10 @@ static void fl_edit(const char *name)
 	struct fs_file *f = fs_find(name);
 	int w, h;
 
-	if (f && pic_size((const u8 *)f->data, f->size, &w, &h))
+	if (f && is_pdf((const u8 *)f->data, f->size))
+		app_preview(name);	/* there is no changing those */
+	else if (f && pic_size((const u8 *)f->data, f->size, &w, &h) &&
+		 !is_svg((const u8 *)f->data, f->size))
 		app_paint(name);
 	else
 		app_notepad(name);
@@ -1079,8 +1083,10 @@ void app_open_file(const char *name)
 
 	if (f && n > 4 && !strcasecmp(name + n - 4, ".opk")) {
 		app_install(f->data, f->size, "this volume");
-	} else if (f && ((n > 5 && !strcasecmp(name + n - 5, ".html")) ||
+	} else if (f && (is_pdf((const u8 *)f->data, f->size) ||
 			 pic_size((const u8 *)f->data, f->size, &w, &h))) {
+		app_preview(name);
+	} else if (f && n > 5 && !strcasecmp(name + n - 5, ".html")) {
 		snprintf(url, sizeof(url), "file:%s", name);
 		app_browser(url);
 	} else if (!strcmp(name, "book1.sheet")) {

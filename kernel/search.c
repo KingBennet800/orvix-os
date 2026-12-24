@@ -180,7 +180,7 @@ static void search_draw(struct window *w)
 			fb_round_rect_aa(x - 6, y, w->w - 28, SE_ROW - 3, 8,
 					 C_FILL, 255);
 		if (h->kind == SE_APP)
-			rail_picture(h->id, x + 16, y + SE_ROW / 2 - 2, dim);
+			rail_picture(h->id, x + 16, y + SE_ROW / 2 - 2, 28);
 		else if (h->kind == SE_SUM)
 			fb_text_f(x + 11, y + 9, "=", FONT_UI_BOLD, dim);
 		else if (h->kind == SE_FILE) {
@@ -190,9 +190,9 @@ static void search_draw(struct window *w)
 			fb_hline(x + 12, y + 19, 8, dim);
 			fb_hline(x + 12, y + 23, 5, dim);
 		} else if (h->kind == SE_PKG) {
-			rail_picture(-2, x + 16, y + SE_ROW / 2 - 2, dim);
+			rail_picture(-2, x + 16, y + SE_ROW / 2 - 2, 28);
 		} else if (h->kind == SE_SETTING) {
-			rail_picture(-1, x + 16, y + SE_ROW / 2 - 2, dim);
+			rail_picture(-1, x + 16, y + SE_ROW / 2 - 2, 28);
 		} else {
 			fb_round_frame_aa(x + 9, y + 11, 15, 15, 7, dim, 255,
 					  1);

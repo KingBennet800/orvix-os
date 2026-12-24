@@ -218,7 +218,7 @@ static void dk_click(struct window *w, int mx, int my, int down, int dbl)
 		if (idx >= 0 && idx < fs_count() && idx < d->top + rows) {
 			f = fs_at(idx);
 			if (f)
-				app_viewer(f->name);
+				app_open_file(f->name);
 		}
 	}
 	gui_damage_body(w);

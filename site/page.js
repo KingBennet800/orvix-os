@@ -99,7 +99,7 @@
   var save = navigator.connection && navigator.connection.saveData, phone = matchMedia(UPRIGHT).matches;
   M.onstate = function (s) { key = ''; root.dataset.machine = s; };
   var note = $('#note'), noteWas = note.innerHTML;
-  M.onkept = function (app) { note.innerHTML = '<b></b> is in the full version. <a href="#install">Install Orvix</a>, it is free.'; $('b', note).textContent = app; };
+  M.onkept = function (app) { note.innerHTML = '<b></b> is locked in the demo. <a href="#install">Put Orvix on a computer</a> and it opens. It is free.'; $('b', note).textContent = app; };
   M.onfull = function () { note.textContent = 'Everything is unlocked, until it restarts.'; };
   $('#again').addEventListener('click', function () { note.innerHTML = noteWas; });
   $$('[data-type]').forEach(function (b) { b.addEventListener('click', function () { M.type(b.dataset.type); }); });
@@ -107,7 +107,7 @@
   /* --------------------------------------------------------- six colours */
   var pal = $('#colours'), seq = [0, 1, 2, 3, 4, 5, 0], slides = $('#slides'), sw = $('#swatches');
   seq.forEach(function (c, n) {
-    var im = new Image(); im.alt = ''; im.decoding = 'async'; im.dataset.src = 'assets/theme/' + C[c][0].toLowerCase() + (phone ? '-m' : '') + '.webp'; slides.appendChild(im);
+    var im = new Image(); im.alt = ''; im.decoding = 'async'; im.dataset.src = 'assets/theme/' + C[c][0].toLowerCase() + (phone ? '-m' : '') + '.webp?17'; slides.appendChild(im);
     if (n) im.style.clipPath = 'polygon(0 0,0 0,0 0,0 0)';
   });
   C.forEach(function (c, i) {
@@ -142,6 +142,18 @@
   $$('a[href="#machine"]').forEach(function (a) {
     a.addEventListener('click', function (e) { e.preventDefault(); M.start(); var r = box.getBoundingClientRect(); scrollTo({ top: r.top + scrollY + (box.offsetHeight - innerHeight) * .82, behavior: still ? 'auto' : 'smooth' }); history.replaceState(null, '', '#machine'); });
   });
+  /* A link from somewhere else, or a short one like /demo, to a part of the page. */
+  /* At once, and again when everything has arrived and the browser has made its own jump, which lands where
+     the part begins. Not if somebody has started reading by then. */
+  var linked = /^#[a-z]+$/.test(location.hash) && $(location.hash), moved = false;
+  function land() {
+    if (!linked || moved) return;
+    if (linked === box) M.start();
+    scrollTo({ top: linked.getBoundingClientRect().top + scrollY + (linked === box ? (box.offsetHeight - innerHeight) * .82 : 0), behavior: 'instant' });
+  }
+  ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(function (e) { addEventListener(e, function () { moved = true; }, { passive: true, once: true }); });
+  setTimeout(land, 0);
+  addEventListener('load', function () { setTimeout(land, 80); });
   function clock() {
     var d = new Date(); $('.rail__clock b').textContent = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
     $('.rail__clock span').textContent = d.getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];

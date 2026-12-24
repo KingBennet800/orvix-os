@@ -49,7 +49,8 @@ anything](#building-without-losing-anything).
 | Input | PS/2 keyboard and mouse (IRQ12, IntelliMouse wheel), and USB |
 | Desktop | Window manager with resizing and snapping, anti-aliased text, themes, display scaling to 200% |
 | Network | Intel e1000 family Ethernet, ARP, IPv4, DHCP, DNS, TCP, TLS 1.3, HTTP |
-| Browser | Text, pictures, links, tables and forms, over HTTPS |
+| Browser (beta) | Text, pictures, links, tables and forms, over HTTPS |
+| Preview | PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, QOI, PNM, SVG and PDF, each with a decoder written here |
 | Packages | `.opk` files that can carry programs, versions, dependency resolution |
 | Storage | ATA PIO disk driver and its own on-disk filesystem; files, settings and packages survive a reboot |
 | Sound | PC speaker, PIT channel 2 |
@@ -102,11 +103,13 @@ controls minimise, maximise and close.
 | Files | Everything on the volume: open, edit, rename and delete |
 | Tasks | What there is to do, kept in `tasks.txt` |
 | Package Manager | Browse, install and remove packages |
+| Browser | The web, or the parts of it that are mostly words. A beta |
+| Preview | Pictures, drawings and PDFs: see [Preview](#preview) |
 | Calculator | Decimals to twelve digits, mouse or keyboard |
 | Disks | The volume, the drive under it, and what is stored |
 | Disk Sectors | Any sector of the disk, in hex |
 | About | Live memory bars, CPU, display and pointer |
-| Settings | Appearance, layout, behaviour |
+| Settings | Appearance, layout, behaviour, updates, and what is in beta |
 
 | Installed by package | |
 |---|---|
@@ -122,9 +125,37 @@ controls minimise, maximise and close.
 
 Those with a * are there from the start.
 
-![Paint, Sheet, Tasks and Search](docs/apps.png)
+![Preview, Paint, Tasks and Search](docs/apps.png)
 
 ![Files and the viewer](docs/files.png)
+
+### Preview
+
+![A PDF in Preview](docs/preview.png)
+
+One application for looking at things. Open it for small pictures of all it
+can show from the volume, or open a file in Files, or choose *Open in
+Preview* in the Browser.
+
+| | |
+|---|---|
+| Pictures | PNG, JPEG, WebP, TIFF, BMP, ICO, QOI, PBM, PGM, PPM and PAM |
+| Moving | GIF. An animated WebP shows its first frame |
+| Drawings | SVG, with style sheets, gradients, patterns, clips, masks and text |
+| Documents | PDF, with the fonts inside it, shadings, transparency and forms that were filled in |
+
+`+` and `-` zoom, `f` fits it to the window, `1` is its own size, `r` turns
+it, and the arrows go to the next one. In a PDF a number and Enter goes to
+that page. The pencil opens a picture in Paint and a drawing in Notepad.
+
+It does not open HEIC, AVIF, video or Word files, or a PDF that needs a
+password. Inside a PDF, pictures packed as JPEG 2000 or JBIG2 are left out,
+and it says so. In an SVG, filters are ignored. PDFs that rely on fonts they
+do not bring get Liberation Sans, Serif and Mono, cut from the originals by
+`tools/mkglyphs.py`. Those are under the SIL Open Font License, version 1.1.
+
+Large files are drawn a few milliseconds at a time, so the desktop stays
+usable and the picture fills in as it goes.
 
 ### Settings
 
@@ -147,6 +178,25 @@ In every theme, text on a window or a filled button has a contrast ratio of
 at least 4.5:1, the WCAG AA line. An accent is several colours for that
 reason: the one you picked, a darker one that white text is legible on, and
 one that can be read as text on the window.
+
+### Icons
+
+The applications' icons are SVG files, in `design/icons`. The kernel draws
+them with the same code that shows an SVG in Preview, at the size the display
+wants, so they are as sharp at 200% as at 100%. The Calendar's has today's
+date on it. After changing one, `python3 tools/mkicons.py` packs them into
+the kernel.
+
+### The new look, in beta
+
+![The new look](docs/new-look.png)
+
+**Settings → Beta → New look**, or `set beta.look on`. The rail becomes a
+dock along the bottom, frosted, with a colour for each application. The
+wallpaper is the same cloth by day, windows are one sheet with no header
+across them, and all the greys take a little of the accent. Themes, accents
+and scale work as before. It can be switched off the same way, and
+everything is then as it was.
 
 ### Display scale
 
@@ -243,12 +293,12 @@ do CSS, JavaScript, sound or video, so sites that are built by a script come
 out empty. Text is ASCII: accents are dropped and other alphabets show as
 `?`.
 
-Pictures can be PNG, JPEG or GIF, and a GIF shows its first frame only. SVG
-and WebP show their description instead. They are fetched as you get near
+Pictures can be PNG, JPEG, WebP, SVG, GIF and the rest of what
+[Preview](#preview) opens, and one that moves shows its first frame only.
+They are fetched as you get near
 them, shrunk to the size they are shown at while they are being unpacked, and
 let go again when memory runs short, so a twelve megapixel photograph needs
-less than a megabyte to work in. Files opens pictures from the volume the
-same way.
+less than a megabyte to work in. PDFs open in Preview.
 
 HTTPS is TLS 1.3 only, with the certificate chain, the name and the dates
 checked against 54 built-in root certificates. A site that fails is refused.
@@ -791,7 +841,8 @@ gdb build/kernel.elf -ex 'target remote :1234' -ex 'break kmain'
 make test                          # everything below
 python3 tools/crypto-test.py       # the cryptography, against known answers
 python3 tools/page-test.py         # reading pages and packages, damaged ones too
-python3 tools/picture-test.py      # PNG, JPEG, GIF and gzip, against Pillow and zlib
+python3 tools/picture-test.py      # every kind of picture and gzip, against Pillow and zlib
+python3 tools/preview-test.py      # PDF and SVG, by their pixels, and against poppler
 python3 tools/hid-test.py          # USB tablets and mice that describe themselves
 python3 tools/dec-test.py          # the numbers in Calculator and Sheet
 python3 tools/app-test.py          # every application, used with a mouse and keys
@@ -914,6 +965,13 @@ kernel/roots.c     root certificates, generated by tools/mkroots.py
 kernel/http.c      addresses, HTTP, redirects, connections kept for reuse
 kernel/inflate.c   gzip and zlib, unpacking only
 kernel/picture.c   PNG, JPEG and GIF; pngout.c writes PNG
+kernel/picmore.c   TIFF, BMP, ICO, QOI and the PNM family; webp.c, WebP
+kernel/vec.c       fills and strokes shapes; glyph.c, glyphs.c, letters as shapes
+kernel/svg.c       SVG
+kernel/pdf.c       reads a PDF; pdfcrypt, pdffunc, pdffont, pdfpic, pdfdraw
+kernel/unpack.c    LZW, fax, run lengths and the rest of what packs them
+kernel/icon.c      the applications' icons; icons.c, packed
+kernel/preview.c   the Preview window; co.c, work done a bit at a time
 kernel/html.c      reads a page and lays it out
 kernel/browser.c   the Browser window
 
@@ -937,13 +995,14 @@ kernel/divmod64.c  64-bit division helpers, so no 32-bit libgcc is needed
 tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
 tools/boot-matrix.py   boot tests
 tools/app-test.py      uses every application
-tools/crypto-test.py, page-test.py, picture-test.py, hid-test.py, dec-test.py, net-test.py   the rest
+tools/crypto-test.py, page-test.py, picture-test.py, preview-test.py, hid-test.py, dec-test.py, net-test.py   the rest
 tools/mkupdate.py      packs a build for a running Orvix to update to
 tools/make-utm.py      packs the disk as a machine for UTM
 tools/mksite.sh        puts the web page together, with its own Orvix
 site/                  the web page
                        of the tests
 tools/mkpkg.py         builds a package; sdk/ is what programs build against
+tools/mkicons.py       packs the icons in design/icons
 tools/mkroots.py       bakes the root certificates
 tools/mkfont.py        bakes the font atlases
 tools/mkiso.sh         builds the CD image
