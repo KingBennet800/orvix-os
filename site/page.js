@@ -99,7 +99,7 @@
   var save = navigator.connection && navigator.connection.saveData, phone = matchMedia(UPRIGHT).matches;
   M.onstate = function (s) { key = ''; root.dataset.machine = s; };
   var note = $('#note'), noteWas = note.innerHTML;
-  M.onkept = function (app) { note.innerHTML = '<b></b> is in the full version. <a href="#install">Install Orvix</a>, it is free.'; $('b', note).textContent = app; };
+  M.onkept = function (app) { note.innerHTML = '<b></b> is locked in the demo. <a href="#install">Put Orvix on a computer</a> and it opens. It is free.'; $('b', note).textContent = app; };
   M.onfull = function () { note.textContent = 'Everything is unlocked, until it restarts.'; };
   $('#again').addEventListener('click', function () { note.innerHTML = noteWas; });
   $$('[data-type]').forEach(function (b) { b.addEventListener('click', function () { M.type(b.dataset.type); }); });
@@ -141,6 +141,14 @@
   /* Arriving at the machine by link means wanting to use it. */
   $$('a[href="#machine"]').forEach(function (a) {
     a.addEventListener('click', function (e) { e.preventDefault(); M.start(); var r = box.getBoundingClientRect(); scrollTo({ top: r.top + scrollY + (box.offsetHeight - innerHeight) * .82, behavior: still ? 'auto' : 'smooth' }); history.replaceState(null, '', '#machine'); });
+  });
+  /* A link from somewhere else, or a short one like /demo, to a part of the page. */
+  addEventListener('load', function () {      /* after the browser's own jump, which lands where the part begins */
+    var el = /^#[a-z]+$/.test(location.hash) && $(location.hash);
+    if (el) setTimeout(function () {
+      if (el === box) M.start();
+      scrollTo({ top: el.getBoundingClientRect().top + scrollY + (el === box ? (box.offsetHeight - innerHeight) * .82 : 0), behavior: 'instant' });
+    }, 80);
   });
   function clock() {
     var d = new Date(); $('.rail__clock b').textContent = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);

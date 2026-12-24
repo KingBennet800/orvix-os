@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>No such page, Orvix</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#110e10">
+<link rel="icon" href="/favicon.ico">
+<!-- The server shows this at whatever address was missing, so every link starts at the root. -->
+<link rel="stylesheet" href="/scrollcraft.css">
+<link rel="stylesheet" href="/page.css">
+<style>
+body{min-height:100svh;display:grid;place-items:center;background:#110e10 url(/assets/theme/plain.webp) right/cover}
+main{width:min(720px,100% - 32px);padding:32px 0}
+.term{border-radius:14px;overflow:hidden;background:#111116;box-shadow:inset 0 3px var(--sc-accent),0 0 0 1px #35333b,var(--shadow);cursor:text}
+.term header{padding:16px 20px 13px;background:#1b1a20;margin-top:3px;font-weight:700}
+.term div{padding:18px 20px 24px;min-height:15em;max-height:60svh;overflow:auto;font:400 .98rem/1.6 var(--sc-font-mono);overflow-wrap:anywhere}
+.term p{white-space:pre-wrap;margin:0}
+.term i{font-style:normal;color:var(--sc-accent)}
+.term a{color:inherit}
+form{display:flex;gap:1ch}
+input:focus-visible{outline:0}
+input{flex:1;min-width:0;padding:0;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:max(16px,.98rem);caret-color:var(--sc-accent)}
+.go{margin-top:24px}
+</style>
+</head>
+<body>
+<main>
+<h1 style="font-size:clamp(2.4rem,7vw,4.2rem);margin-bottom:28px">No such page.</h1>
+<section class="term" aria-label="Terminal">
+  <header>Terminal</header>
+  <div id="out"><p id="said" aria-live="polite"></p><form id="f"><label for="in"><i>orvix&gt;</i></label><input id="in" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="80"></form></div>
+</section>
+<div class="go"><a class="btn" href="/">Back to Orvix</a><a class="btn btn--quiet" href="/demo">Try the demo</a></div>
+</main>
+<script>
+(function () {
+  var log = document.getElementById('said'), box = document.getElementById('out'), input = document.getElementById('in');
+  var go = { home: '/', demo: '/demo', install: '/install', apps: '/apps', licences: '/licences', bennett: 'https://bennettholland.com/' };
+  function say(t) { log.appendChild(document.createTextNode(t + '\n')); }
+  function typed(t) { var i = document.createElement('i'); i.textContent = 'orvix> '; log.appendChild(i); say(t); }
+  function run(line) {
+    var w = line.trim().split(/\s+/), c = w[0].toLowerCase();
+    typed(line);
+    if (c === 'open' || c === 'cd') c = (w[1] || 'home').toLowerCase().replace(/^\/+/, '') || 'home';
+    if (!c) return;
+    if (go.hasOwnProperty(c)) { say('opening ' + c + '...'); location.href = go[c]; }
+    else if (c === 'help') say('home      the front page\ndemo      try Orvix in your browser\ninstall   put it on a real computer\napps      what comes with it\nbennett   more by the same person\nls        what is here\nclear     start again');
+    else if (c === 'ls') say(Object.keys(go).join('  '));
+    else if (c === 'clear') log.textContent = '';
+    else if (w[0].toLowerCase() === 'open' || w[0].toLowerCase() === 'cd') say('open: ' + w[1] + ': no such file');
+    else say(w[0] + ": command not found (try 'help')");
+  }
+  var path = location.pathname; try { path = decodeURIComponent(path); } catch (e) {}
+  say("Orvix OS - type 'help' for commands\n"); run('open ' + path.slice(0, 80).replace(/\s+/g, '_'));
+  document.getElementById('f').addEventListener('submit', function (e) { e.preventDefault(); run(input.value); input.value = ''; box.scrollTop = box.scrollHeight; });
+  document.querySelector('.term').addEventListener('click', function () { if (!String(getSelection())) input.focus(); });
+  if (matchMedia('(hover:hover)').matches) input.focus({ preventScroll: true });
+})();
+</script>
+</body>
+</html>

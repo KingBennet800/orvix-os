@@ -2,18 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Orvix, an operating system written from the first byte</title>
+<title>Orvix, an operating system for your PC</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="A small operating system with its own boot loader, its own desktop and its own way onto the internet. It runs in this page, and you can install it.">
+<meta name="description" content="An operating system for real computers, like Windows or Linux, written from scratch. Put it on a USB stick and start a PC from it. There is a demo to try first.">
 <meta name="theme-color" content="#110e10">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23151518'/><path d='M7 9h18' stroke='%23ef5b30' stroke-width='3'/><path d='M11 16h10M7 23h18' stroke='%238a8a96' stroke-width='3'/></svg>">
+<link rel="icon" href="favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/icon.png">
 <link rel="canonical" href="https://orvix.bennettholland.com/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://orvix.bennettholland.com/">
-<meta property="og:title" content="Orvix. Written from the first byte.">
-<meta property="og:description" content="An operating system with its own boot loader, its own desktop and its own way onto the internet. It runs in the page.">
-<meta property="og:image" content="https://orvix.bennettholland.com/assets/share.jpg">
+<meta property="og:title" content="Orvix, an operating system for your PC">
+<meta property="og:description" content="It does the job Windows does, and it was written from scratch. Put it on a USB stick and start a PC from it, or try the demo first.">
+<meta property="og:image" content="https://orvix.bennettholland.com/assets/share.jpg?2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="The Orvix desktop: a calendar, a clock and a terminal between folds of orange cloth">
@@ -23,12 +24,12 @@
 <link rel="stylesheet" href="page.css">
 </head>
 <body>
-<a class="skip" href="#machine">Skip to the running system</a>
+<a class="skip" href="#machine">Skip to the demo</a>
 
 <nav class="rail" aria-label="Sections">
   <a class="rail__mark" href="#top" aria-label="Orvix, back to the top"><i></i><i></i><i></i></a>
   <span class="rail__here" aria-hidden="true"></span>
-  <a href="#machine" data-tip="Use it"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6l6 6-6 6M13 18h6"/></svg><span>Use it</span></a>
+  <a href="#machine" data-tip="Demo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6l6 6-6 6M13 18h6"/></svg><span>Demo</span></a>
   <a href="#colours" data-tip="Colours"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h10M19 8h2M3 16h2M11 16h10"/><circle cx="16" cy="8" r="2.6"/><circle cx="8" cy="16" r="2.6"/></svg><span>Colours</span></a>
   <a href="#apps" data-tip="Apps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M12 4v16M4 12h16"/></svg><span>Apps</span></a>
   <a href="#network" data-tip="Network"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.500c-5 5-5 12 0 17M12 3.500c5 5 5 12 0 17"/></svg><span>Network</span></a>
@@ -48,20 +49,39 @@
     <div class="win win--term" aria-hidden="true"><img src="assets/win/term.webp" width="1336" height="994" alt=""></div>
     <canvas class="plane" id="near" aria-hidden="true"></canvas>
     <div class="hero__copy" data-sc-cue="0 0.42 0 0.5">
-      <h1>Written from the first byte.</h1>
-      <p>Orvix is an operating system with its own boot loader, its own desktop and its own way onto the internet.</p>
+      <h1>It runs the whole computer.</h1>
+      <p>Orvix is an operating system. It does the job Windows or macOS does, on a real PC, and it was written from the first byte.</p>
       <div class="go">
-        <a class="btn" href="#machine">Use it here</a>
-        <a class="btn btn--quiet" href="#install">Install it</a>
+        <a class="btn" href="#install">Get Orvix</a>
+        <a class="btn btn--quiet" href="#machine">Try the demo</a>
       </div>
     </div>
   </div>
 </section>
 
-<!-- 2. Nothing underneath -->
+<!-- 2. What it is for: a stick, a PC, and nothing else -->
+<section id="real" class="real" data-sc-act="pin" data-sc-span="2.6">
+  <div data-sc-stage>
+    <div class="real__say">
+      <h2>It starts a real PC.</h2>
+      <ol class="steps">
+        <li style="--at:.1"><b>Put Orvix on a USB stick.</b></li>
+        <li style="--at:.3"><b>Turn the PC on.</b><span>It starts from the stick. Windows never loads.</span></li>
+        <li style="--at:.56"><b>The whole computer is Orvix.</b><span>No Windows behind it, and no web browser around it.</span></li>
+      </ol>
+    </div>
+    <div class="pc" role="img" aria-label="Drawing of a laptop. A USB stick goes in, and the laptop starts Orvix on its whole screen.">
+      <div class="pc__lid"><div class="pc__screen"><img class="pc__boot" src="assets/win/boot.webp" width="1280" height="800" alt=""><img class="pc__desk" loading="lazy" src="assets/theme/vermilion.webp" width="1920" height="1200" alt=""></div></div>
+      <div class="pc__base"></div>
+      <div class="pc__stick"><i></i><i></i><i></i></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3. Nothing underneath -->
 <section class="under" data-sc-act="pin" data-sc-span="2.4">
   <div data-sc-stage>
-    <h2>Nothing underneath.</h2>
+    <h2>Nothing borrowed underneath.</h2>
     <ul class="rows">
       <li style="--i:0"><s>GRUB</s><span>A boot loader of 2,431 bytes</span></li>
       <li style="--i:1"><s>Linux</s><span>A kernel of its own, 739 KB with everything in it</span></li>
@@ -73,7 +93,7 @@
   </div>
 </section>
 
-<!-- 3. The peak: 512 bytes turn into a computer -->
+<!-- 4. The demo: 512 bytes turn into a computer -->
 <section id="machine" class="machine" data-sc-act="pin" data-sc-span="5">
   <div data-sc-stage>
     <div class="machine__say">
@@ -91,21 +111,22 @@
       </div>
       <div data-sc-cue="0.45 0.66 0.2 0.25">
         <h2>And then there is a desktop.</h2>
-        <p>This is not a recording. Your browser is a PC for a moment, and Orvix has just started on it.</p>
+        <p>This part is a demo. Your browser is pretending to be a PC, so you can try Orvix before you put it on a real one.</p>
       </div>
       <div class="use" data-sc-cue="0.66">
-        <h2>Go on, use it.</h2>
+        <h2>Try the demo.</h2>
         <p><span class="mou">Drag a window. Open the Calendar.</span><span class="tch">Tap around. In full screen you can drag, too.</span> Or have a go at one of these:</p>
         <div class="tries">
           <button type="button" data-type="help">Type <code>help</code></button>
           <button type="button" data-type="set look.accent teal"><span class="mou">Turn it teal</span><span class="tch">Teal</span></button>
           <button type="button" data-type="set look.theme ink"><span class="mou">Dim the windows</span><span class="tch">Dark</span></button>
         </div>
-        <p class="note" id="note" role="status">Some apps have a padlock in this page. Install Orvix and they all open.</p>
+        <p class="note" id="note" role="status">Some apps are locked in the demo. On a real computer they all open.</p>
       </div>
     </div>
 
     <div class="machine__body">
+      <p class="demo"><b>Demo</b><span>A pretend PC in your browser</span></p>
       <div class="screen" id="screen">
         <div id="vga"><div></div><canvas></canvas></div>
         <canvas id="bytes" role="img" aria-label="The 512 bytes of the Orvix boot sector in hexadecimal, ending in 55 AA"></canvas>
@@ -127,7 +148,7 @@
   </div>
 </section>
 
-<!-- 4. Colour: the whole page goes with it -->
+<!-- 5. Colour: the whole page goes with it -->
 <section id="colours" class="colours" data-sc-act="pin" data-sc-span="4.2" aria-label="Six colours">
   <div data-sc-stage>
     <div class="slides" id="slides" aria-hidden="true"></div>
@@ -140,7 +161,7 @@
   </div>
 </section>
 
-<!-- 5. Apps, on paper -->
+<!-- 6. Apps, on paper -->
 <section id="apps" class="apps" data-sc-act="pan" data-sc-span="4.4">
   <div data-sc-stage>
     <div class="shelf" data-sc-pan="0">
@@ -161,7 +182,7 @@
   </div>
 </section>
 
-<!-- 6. The network, and coming back from a bad update -->
+<!-- 7. The network, and coming back from a bad update -->
 <section id="network" class="net" data-sc-act="flow">
   <div class="net__web">
     <div class="net__say" data-sc-in>
@@ -191,18 +212,18 @@
   </div>
 </section>
 
-<!-- 7. Install, and stay -->
+<!-- 8. Install, and stay -->
 <section id="install" class="install" data-sc-act="pin" data-sc-span="1.5">
   <div data-sc-stage>
     <canvas class="plane" id="end" aria-hidden="true"></canvas>
     <div class="install__in">
-      <h2>Now give it a machine of its own.</h2>
+      <h2>Now put it on a real computer.</h2>
       <ol class="ways">
-        <li><a href="downloads/Orvix-for-UTM.zip" download><b>iPad, iPhone or Mac</b><span>Unzip it and open it in the free app UTM. On an iPad or iPhone, that is UTM SE.</span><em>Download, 765 KB</em></a></li>
-        <li><a href="downloads/orvix.iso" download><b>A PC, or QEMU</b><span>Put it on a USB stick and start from that, with Secure Boot off. It leaves the PC&rsquo;s own disk alone.</span><em>Download, 11 MB</em></a></li>
+        <li><a href="downloads/orvix.iso" download><b>A PC</b><span>Put it on a USB stick and start the PC from that, with Secure Boot off. The PC&rsquo;s own disk is left alone, so what you save lasts until you turn it off.</span><em>Download, 11 MB</em></a></li>
+        <li><a href="downloads/Orvix-for-UTM.zip" download><b>iPad, iPhone or Mac</b><span>Unzip it and open it in the free app UTM, which gives Orvix a PC of its own. On an iPad or iPhone, that is UTM SE.</span><em>Download, 765 KB</em></a></li>
         <li><a href="https://github.com/KingBennet800/orvix-os"><b>The source</b><span>About 40,000 lines of C and assembly. Read it, change it, build it with one command.</span><em>Open on GitHub</em></a></li>
       </ol>
-      <p class="thanks">Borrowed, with thanks: the typefaces Cantarell and JetBrains Mono, a list of certificate authorities, <a href="https://github.com/copy/v86">v86</a>, which is the PC in this page, and <a href="https://github.com/nateherkai/scroll-craft">scroll-craft</a>, which moves it. <a href="licences.html">Licences</a></p>
+      <p class="thanks">Borrowed, with thanks: the typefaces Cantarell and JetBrains Mono, a list of certificate authorities, <a href="https://github.com/copy/v86">v86</a>, which is the pretend PC in the demo, and <a href="https://github.com/nateherkai/scroll-craft">scroll-craft</a>, which moves it. <a href="/licences">Licences</a>. More by Bennett at <a href="https://bennettholland.com/">bennettholland.com</a>.</p>
     </div>
   </div>
 </section>

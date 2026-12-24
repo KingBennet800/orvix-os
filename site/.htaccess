@@ -1,5 +1,6 @@
 # For the web server that serves this folder (Apache, LiteSpeed).
 Options -Indexes
+ErrorDocument 404 /404.html
 AddType application/wasm .wasm
 AddType application/octet-stream .bin .iso
 AddType image/webp .webp
@@ -25,4 +26,20 @@ AddType font/woff2 .woff2
   RewriteCond %{HTTPS} !=on
   RewriteCond %{HTTP:X-Forwarded-Proto} !=https
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+  # Short addresses that can be said out loud.
+  RewriteRule ^(demo|try)/?$ /#machine [R=302,NE,L]
+  RewriteRule ^(install|download|get)/?$ /#install [R=302,NE,L]
+  RewriteRule ^(apps|colours)/?$ /#$1 [R=302,NE,L]
+  RewriteRule ^iso/?$ /downloads/orvix.iso [R=302,L]
+  RewriteRule ^utm/?$ /downloads/Orvix-for-UTM.zip [R=302,L]
+
+  # The same as bennettholland.com: /licences/ goes to /licences, and
+  # /licences is licences.html.
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule ^(.+)/$ /$1 [R=302,L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteCond %{REQUEST_FILENAME}.html -f
+  RewriteRule ^(.+)$ $1.html [L]
 </IfModule>
