@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.8.0"
+#define ORVIX_VERSION "1.9.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Liquid glass, in Settings, Beta: a clear dock and buttons. And Preview, and new icons"
+#define ORVIX_NEWS "Folders, drag and drop, Trash, sound, and a welcome where you pick your look"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -583,6 +583,7 @@ void        settings_init(void);
 void        settings_theme_defaults(void);	/* palette, before any file */
 int         cfg(int id);
 void        cfg_set(int id, int v);
+void        cfg_theme_sample(int theme, u32 out[4]);
 void        cfg_bump(int id, int dir);		/* step a value */
 int         cfg_find(const char *key);
 const char *cfg_key(int id);
@@ -706,6 +707,7 @@ int         ata_write(u32 lba, u32 count, const void *buf);
 /* ------------------------------------------------------------------ *
  * vol.c - the persistent Orvix Volume on the boot disk
  * ------------------------------------------------------------------ */
+extern int   first_run;			/* that was the first time here */
 int         vol_mount(void);		/* 0 restored, 1 formatted, -1 no */
 int         vol_format(const char *label);
 int         vol_load(void);		/* disk -> memory, returns files */

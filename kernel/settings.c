@@ -202,6 +202,17 @@ u32 cfg_accent(int i)
 	return accents[i][0];
 }
 
+/* A window of a theme: itself, its title, its words and its lines. */
+void cfg_theme_sample(int t, u32 out[4])
+{
+	const struct palette *p = &palettes[t & 3];
+
+	out[0] = p->win;
+	out[1] = p->head;
+	out[2] = p->text;
+	out[3] = p->sep;
+}
+
 /* The new look has a little of the accent in all of its greys. Mono stays
  * without any. */
 static void tint(void)

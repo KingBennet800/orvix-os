@@ -127,7 +127,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/glass.c kernel/vga.c kernel/serial.c
         kernel/paging.c kernel/fb.c kernel/fbcon.c \
         kernel/console.c kernel/mouse.c kernel/gui.c kernel/apps.c \
         kernel/apps2.c kernel/pkg.c kernel/fonts.c kernel/settings.c \
-        kernel/ata.c kernel/vol.c kernel/speaker.c kernel/sound.c kernel/player.c \
+        kernel/ata.c kernel/vol.c kernel/speaker.c kernel/sound.c kernel/player.c kernel/welcome.c \
         kernel/apps3.c kernel/apps4.c kernel/pci.c kernel/xhci.c \
         kernel/wadsrc.c kernel/doomapp.c kernel/usbhid.c kernel/ehci.c kernel/uhci.c \
         kernel/splash.c kernel/romfont.c \

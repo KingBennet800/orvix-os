@@ -665,10 +665,12 @@ void sound_init(void)
 	u32 i;
 
 	/* The Sound Blaster wants its samples below 16 MB, and not across
-	 * a multiple of 128 KB. */
-	static u8 room[RING * 4] __attribute__((aligned(RING * 4)));
+	 * a multiple of 128 KB. Half of this always fits: asking the
+	 * compiler to line it up would move the Multiboot header too far
+	 * into kernel.elf to be found. */
+	static u8 room[RING * 8 + 128];
 
-	ring = (s16 *)room;
+	ring = (s16 *)(((u32)room + RING * 4 - 1) & ~(u32)(RING * 4 - 1));
 	for (i = 0; i < sizeof(cards) / sizeof(cards[0]); i++)
 		if (cards[i].find()) {
 			card = &cards[i];

@@ -579,6 +579,13 @@ static void cmd_calc(int argc, char **argv)
 	}
 }
 
+static void cmd_welcome(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	if (fb_ready())
+		app_welcome();
+}
+
 /* One that is not there yet as well. */
 static void cmd_edit(int argc, char **argv)
 {
@@ -1933,6 +1940,7 @@ static const struct cmd cmds[] = {
 	{ "mv",      "rename or move a file or folder",       cmd_mv      },
 	{ "net",     "the network card, and our address",    cmd_net     },
 	{ "open",    "open a file or folder in a window",     cmd_open    },
+	{ "welcome", "choose the look of it all again",       cmd_welcome },
 	{ "edit",    "open a file in Notepad, or a new one",  cmd_edit    },
 	{ "ping",    "see if a machine answers",             cmd_ping    },
 	{ "pkg",     "package manager: list/install/remove",  cmd_pkg     },

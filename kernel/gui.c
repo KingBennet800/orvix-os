@@ -635,6 +635,8 @@ void win_holds(struct window *w, const char *path)
 	gui_damage_win(w);
 }
 
+int first_run;
+
 static void file_moved(const char *from, const char *to)
 {
 	int i;
@@ -3399,6 +3401,8 @@ void gui_run(void)
 		}
 	}
 	app_terminal();
+	if (first_run && !limited())
+		app_welcome();
 	/* The page draws from here on, and steers the pointer by these. */
 	say_layout();
 	if (limited())

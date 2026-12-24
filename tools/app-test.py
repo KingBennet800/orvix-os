@@ -41,7 +41,8 @@ RAIL = ["Terminal", "Files", "Browser", "Notepad", "Calculator", "Sheet",
 
 
 class Orvix:
-    def __init__(self, work, tag, files=None, extra=()):
+    def __init__(self, work, tag, files=None, extra=(),
+                 greeted=True):
         self.path = lambda e: os.path.join(work, tag + e)
         shutil.copy(os.path.join(ROOT, "build", "orvix.img"),
                     self.path(".img"))
@@ -69,6 +70,8 @@ class Orvix:
         self.f.readline()
         self.ask("qmp_capabilities")
         self.w, self.h = self.shot().size
+        if greeted:
+            self.key("esc")             # Welcome, on a disk that is new
 
     def log(self):
         try:
@@ -211,6 +214,30 @@ def report(ok, name, note=""):
             for line in str(note).strip().splitlines():
                 print("       | " + line)
     return ok
+
+
+def welcome(o):
+    """On a disk that has nothing yet, and only then."""
+    at = lambda x, y: o.click(o.w // 2 + x - 300, o.h // 2 + y - 242)
+    corner = lambda: o.shot().getpixel((o.w - 20, o.h - 300))
+    before = corner()
+    at(300, 160)                    # the new look
+    time.sleep(.5)
+    at(210, 290)                    # Ink
+    at(95, 381)                     # indigo
+    time.sleep(.5)
+    ok = report(not near(before, corner(), 60),
+                "Welcome: the desktop follows", f"{before} {corner()}")
+    o.key("right", "ret")           # from there: moss, and done
+    o.cmd("write hi.txt it types in the terminal again")
+    got = o.files()
+    kept = got.get("settings.conf", b"").split()
+    kept = dict(zip(kept, kept[1:]))
+    ok &= report([kept.get(k) for k in (b"beta.look", b"look.theme",
+                                        b"look.accent")] ==
+                 [b"on", b"Ink", b"Moss"], "Welcome: and it is kept",
+                 got.get("settings.conf", b"")[:300])
+    return ok & report("hi.txt" in got, "Welcome: gone when done with")
 
 
 def first_half(o):
@@ -861,12 +888,13 @@ def glass(o):
 
 def main():
     want = sys.argv[1:]
-    jobs = [j for j in (first_half, second_half, handy, counting, writing, filing,
+    jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
                           drawing, looking, new_look, glass)
             if not want or j.__name__ in want]
 
     def run(job, work):
-        o = Orvix(work, job.__name__, showable() if job is looking else None)
+        o = Orvix(work, job.__name__, showable() if job is looking else None,
+                  greeted=job is not welcome)
         try:
             ok = job(o)
         except Exception as e:			# noqa: BLE001

@@ -247,6 +247,7 @@ void app_snake(void);
 void app_tones(void);
 void app_doom(void);
 void app_player(const char *path);	/* sound, from a file */
+void app_welcome(void);
 void app_browser(const char *url);
 void app_open_file(const char *name);	/* with whatever suits it */
 void app_preview(const char *name);	/* NULL: to choose one */

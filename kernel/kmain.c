@@ -246,6 +246,7 @@ void kmain(u32 magic, u32 info)
 					 vol_status());
 				note(vl);
 			} else if (rc == 1) {
+				first_run = 1;
 				fs_home();
 				/* Nothing of ours was on the disk, so a
 				 * fresh volume was laid down. Write the
