@@ -1,24 +1,27 @@
-/* Orvix OS - what a program in a package can use
+/* Orvix OS - what an application in the App Store can use
  *
- * This is all of it: one header, no library to install. A program is some
- * C files, linked to a flat image by tools/mkpkg.py, and starts at
+ * This is all of it: one header, no library to install. An application is
+ * some C files, linked by tools/mkpkg.py, and starts at
  *
  *     void ox_main(const struct ox_api *ox);
  *
  * which fills in a struct ox_app and calls ox->open() with it. After that
  * everything is a callback. There is one window, and it closes when the
- * user closes it or the program calls ox->close().
+ * user closes it or the application calls ox->close().
  *
  * Coordinates are layout pixels from the top left of the window's inside.
  * The kernel scales them, so 1 is the same size on every display and the
  * text is always sharp. Colours are 0xRRGGBB, but prefer ox->color(),
  * which follows the theme the user picked.
  *
- * A program is part of the kernel while it runs. Nothing stops it writing
- * where it should not, and a crash takes the machine down with it. There
- * is no floating point, no 64-bit division and 64 KB of stack shared with
- * everything else, so big arrays have to be static or from ox->alloc().
- * A callback that does not return stops the whole desktop.
+ * It runs by itself, in ring 3. The only memory it can reach is its own,
+ * and it cannot change its own code. Its files are in a folder of its own,
+ * and it cannot see any others. There is no way for it to use the network.
+ * If it does something it may not, or crashes, it is closed and nothing
+ * else notices; if it hangs, the desktop goes on without it.
+ *
+ * There is no floating point, no 64-bit division and 32 KB of stack, so
+ * big arrays have to be static or from ox->alloc().
  */
 #ifndef ORVIX_SDK_H
 #define ORVIX_SDK_H
@@ -27,7 +30,7 @@ typedef unsigned char  ox_u8;
 typedef unsigned short ox_u16;
 typedef unsigned int   ox_u32;
 
-#define OX_API 1
+#define OX_API 2
 
 /* Keys. Everything else is ASCII; Ctrl-A to Ctrl-Z are 1 to 26. */
 #define OX_UP     0x100
@@ -98,19 +101,24 @@ struct ox_api {
 		      int sh);
 	ox_u32 (*color)(int which);
 
-	/* files: names up to 31 letters, no folders */
+	/* its own files, in Apps/<title>: names up to 31 letters, no
+	 * folders, 2 MB altogether */
 	int  (*read)(const char *name, void *buf, int size);	/* or -1 */
 	int  (*write)(const char *name, const void *buf, int n); /* or -1 */
 	int  (*remove)(const char *name);
 
 	/* the rest */
-	void *(*alloc)(int n);		/* zeroed; given back at the end */
+	void *(*alloc)(int n);		/* zeroed; `memory` in package.txt */
 	void (*free)(void *p);
 	ox_u32 (*ms)(void);		/* since the machine started */
 	void (*clock)(struct ox_time *t);
 	ox_u32 (*random)(void);
 	void (*beep)(int hz, int ms);
 	void (*log)(const char *s);	/* the serial port */
+	/* A word in the corner of the screen, under your title. One in ten
+	 * seconds at most. */
+	void (*notice)(const char *s);
+	/* %d %u %x %c %s %%, with a width, 0 and - */
 	int  (*format)(char *out, int size, const char *fmt, ...);
 };
 

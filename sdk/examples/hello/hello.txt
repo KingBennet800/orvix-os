@@ -1,3 +1,0 @@
-This file came with the hello package.
-
-Remove the package and it goes too, unless you have changed it.

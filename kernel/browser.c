@@ -11,7 +11,6 @@
 #include "gui.h"
 #include "net.h"
 #include "html.h"
-#include "opk.h"
 #include "picture.h"
 #include "pdf.h"
 #include "files.h"
@@ -635,16 +634,15 @@ static void pick_name(const struct http *h)
 static void page_download(const char *url)
 {
 	char b[64];
-	int opk = opk_looks(B->body.p, B->body_n), n;
+	int n;
 
 	n = put(0, "<title>Download</title><h2>");
 	n = esc(B->gen, sizeof(B->gen), n, fs_base(B->save_as));
 	n = put(n, "</h2><p>");
 	snprintf(b, sizeof(b), "%u bytes, ", B->body_n);
 	n = put(n, b);
-	n = put(n, opk ? "an Orvix package" : is_pdf(B->body.p, B->body_n) ?
-		   "a PDF" : B->h.type[0] ? B->h.type :
-		   "of no stated type");
+	n = put(n, is_pdf(B->body.p, B->body_n) ? "a PDF" :
+		   B->h.type[0] ? B->h.type : "of no stated type");
 	n = put(n, ". ");
 	if (B->h.cut) {
 		n = put(n, "<p><b>It is not complete.</b> Either the "
@@ -655,9 +653,6 @@ static void page_download(const char *url)
 	} else {
 		n = put(n, "It is in memory, and nothing has been kept yet."
 			   "<p>");
-		if (opk)
-			n = put(n, "<a href='orvix:install'>Look inside and "
-				   "install</a><p>");
 		if (is_pdf(B->body.p, B->body_n))
 			n = put(n, "<a href='orvix:preview'>Open in Preview"
 				   "</a><p>");
@@ -1039,8 +1034,6 @@ static void own_link(const char *what)
 		file_save_as(BW, B->save_as, NULL, save_to);
 	} else if (!strcmp(what, "orvix:preview")) {
 		app_preview_bytes(B->save_as, B->body.p, B->body_n);
-	} else if (!strcmp(what, "orvix:install")) {
-		app_install(B->body.p, B->body_n, B->url);
 	}
 }
 

@@ -113,6 +113,7 @@ endif
 # kept back until it is installed for real. See kernel/limited.c.
 ifeq ($(LIMITED),1)
 CFLAGS += -DLIMITED
+DEMO_OBJ := $(BUILD)/storedata.o
 endif
 
 # TEXTMODE=1 skips VESA entirely and boots the 80x25 text shell instead of
@@ -134,7 +135,8 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/glass.c kernel/vga.c kernel/serial.c
         kernel/splash.c kernel/romfont.c \
         kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
         kernel/roots.c kernel/tls.c kernel/http.c \
-        kernel/html.c kernel/browser.c kernel/opk.c kernel/update.c \
+        kernel/html.c kernel/browser.c kernel/opk.c kernel/proc.c kernel/store.c \
+        kernel/storewin.c kernel/storelist.c kernel/update.c \
         kernel/inflate.c kernel/picture.c kernel/pngout.c \
         kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
         kernel/search.c kernel/tasks.c kernel/clock.c \
@@ -164,9 +166,9 @@ EFI_APP := $(BUILD)/BOOTX64.EFI
 ESP     := $(BUILD)/esp.img
 
 KOBJ := $(patsubst kernel/%.c,$(BUILD)/%.o,$(KSRC)) \
-        $(patsubst kernel/%.S,$(BUILD)/%.o,$(KASM))
+        $(patsubst kernel/%.S,$(BUILD)/%.o,$(KASM)) $(DEMO_OBJ)
 
-.PHONY: all fresh test utm site update packages distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
+.PHONY: all fresh test utm site update store distclean verify-usb clean run run-tty run-floppy run-iso debug usb size kill
 .SUFFIXES:
 
 all: $(IMG) $(FLP) $(ISO)
@@ -193,11 +195,23 @@ $(BUILD)/%.o: kernel/%.c Makefile | $(BUILD)
 # one of its own added, so that it can be every kind of website.
 ROOTS ?= kernel/roots.c
 
+# And so is the list of the App Store's applications, for the same reason.
+STORELIST ?= kernel/storelist.c
+
+$(BUILD)/storelist.o: $(STORELIST) kernel/store.h Makefile | $(BUILD)
+	$(CC) $(OPT) $(CFLAGS) -c $< -o $@
+
 $(BUILD)/roots.o: $(ROOTS) kernel/net.h Makefile | $(BUILD)
 	$(CC) $(OPT) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: kernel/%.S Makefile | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@
+
+# The demo on the website has no network, so what the App Store would fetch
+# is built in: the same files, in the order storelist.c has them.
+$(BUILD)/storedata.o: kernel/storelist.c $(wildcard apps/built/*.opk) Makefile | $(BUILD)
+	python3 tools/mkpkg.py --built-in > $(BUILD)/storedata.S
+	$(CC) $(ASFLAGS) $(BUILD)/storedata.S -o $@
 
 # ---- kernel -----------------------------------------------------------
 $(BUILD)/doom:
@@ -469,8 +483,11 @@ site:
 # What a running Orvix fetches to update itself: see tools/mkupdate.py.
 update: all
 	@python3 tools/mkupdate.py $(BUILD) $(BUILD)/update
+	@mkdir -p $(BUILD)/update/apps
+	@cp apps/built/*.opk $(BUILD)/update/apps/
 
 test: all
+	python3 tools/mkpkg.py --check
 	python3 tools/crypto-test.py
 	python3 tools/page-test.py
 	python3 tools/picture-test.py
@@ -483,11 +500,10 @@ test: all
 	python3 tools/boot-matrix.py
 	python3 tools/net-test.py
 
-# The example packages, ready to install: build/packages/*.opk
-packages:
-	@mkdir -p $(BUILD)/packages
-	python3 tools/mkpkg.py sdk/examples/hello -o $(BUILD)/packages/hello.opk
-	python3 tools/mkpkg.py sdk/examples/life -o $(BUILD)/packages/life.opk
+# The App Store's applications. What is in apps/built is what is published,
+# so this only makes what is missing there: see tools/mkpkg.py.
+store:
+	python3 tools/mkpkg.py
 
 # The image is the one thing in build/ that `make` cannot make again.
 clean:

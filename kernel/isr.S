@@ -86,10 +86,19 @@ irq\num:
 	IRQ 14, 46
 	IRQ 15, 47
 
+	/* int 0x80: a store application wants something. */
+	.globl sys_entry
+sys_entry:
+	cli
+	pushl	$0
+	pushl	$0x80
+	jmp	irq_common
+
 	.globl isr_common
 	.type isr_common, @function
 isr_common:
 	pusha
+	cld
 	movw	%ds, %ax
 	pushl	%eax
 	movw	$0x10, %ax
@@ -117,6 +126,7 @@ isr_common:
 	.type irq_common, @function
 irq_common:
 	pusha
+	cld
 	movw	%ds, %ax
 	pushl	%eax
 	movw	$0x10, %ax

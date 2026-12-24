@@ -1,0 +1,7 @@
+name     = focus
+version  = 1.0
+title    = Focus
+category = apps
+summary  = Work a while, then rest a while
+about    = Twenty five minutes of work, then five of rest, and a longer rest after every fourth. Plus and minus change how long each is, and it remembers. It beeps and says so when the time is up, and counts what you have done today.
+program  = focus.c

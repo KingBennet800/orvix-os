@@ -1,6 +1,7 @@
 /* Orvix OS - kernel bring-up */
 #include "include/orvix.h"
 #include "net.h"
+#include "store.h"
 #include "update.h"
 #include "sound.h"
 
@@ -287,6 +288,7 @@ void kmain(u32 magic, u32 info)
 	note("settings loaded");
 
 	pkg_init();
+	store_init();
 	{
 		static char pl[64];
 

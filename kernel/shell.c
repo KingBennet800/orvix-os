@@ -6,7 +6,8 @@
 #include "include/orvix.h"
 #include "gui.h"
 #include "net.h"
-#include "opk.h"
+#include "store.h"
+#include "proc.h"
 #include "update.h"
 #include "dec.h"
 
@@ -1067,71 +1068,44 @@ static void cmd_fetch(int argc, char **argv)
 	kfree(h);
 }
 
-/* Install a package from a file or an address. One with a program in it
- * is only described, until it is asked for a second time with "yes". */
-static void pkg_from(const char *what, int yes)
+/* One from the store. It comes in the background, and a command has nothing
+ * to do but wait for it. */
+static void store_wait(int i)
 {
-	struct http *h = NULL;
-	struct opk *o = kmalloc(sizeof(*o));
-	u8 *d = NULL;
-	u32 n = 0;
 	const char *bad;
-	char why[128];
+
+	if (store_state(i) == APP_HERE) {
+		kprintf("pkg: %s: already installed\n", store_apps[i].name);
+		return;
+	}
+	store_get(i);
+	do {
+		net_poll();
+		store_poll();
+		if (gave_up())
+			return;
+		hlt();
+	} while (store_state(i) == APP_GETTING);
+	bad = store_trouble(i);
+	if (bad)
+		kprintf("pkg: %s\n", bad);
+	else
+		kprintf("installed %s\n", store_apps[i].name);
+}
+
+static void store_list(int have)
+{
 	int i;
 
-	if (!o)
-		return;
-	if (strstr_ci(what, "://")) {
-		d = fetch(what, &h);
-		if (!d)
-			goto out;
-		n = h->len;
-		if (h->status != 200 || h->cut) {
-			kprintf("pkg: the site answered %d%s\n", h->status,
-				h->cut ? ", and not all of it came" : "");
-			goto out;
-		}
-	} else {
-		struct fs_file *f = fs_find(at(what));
+	for (i = 0; i < store_count; i++) {
+		int on = store_state(i) == APP_HERE ||
+			 store_state(i) == APP_OLD;
 
-		if (!f) {
-			kprintf("pkg: no file called %s\n", what);
-			goto out;
-		}
-		d = kmalloc(f->size);
-		if (!d)
-			goto out;
-		n = f->size;
-		memcpy(d, f->data, n);
+		if (on || !have)
+			kprintf("%s %-14s %-8s %-9s %s\n", on ? "*" : " ",
+				store_apps[i].name, store_apps[i].version,
+				store_apps[i].category, store_apps[i].summary);
 	}
-	bad = opk_read(d, n, o);
-	if (bad) {
-		kprintf("pkg: %s\n", bad);
-		goto out;
-	}
-	kprintf("  %s %s: %s\n", o->name, o->version, o->summary);
-	for (i = 0; i < o->nfiles; i++)
-		kprintf("  file     %s, %u bytes\n", o->files[i].name,
-			o->files[i].n);
-	kprintf("  sha-256  ");
-	for (i = 0; i < 32; i++)
-		kprintf("%02x", o->sha[i]);
-	kprintf("\n");
-	if (o->prog && !yes) {
-		kprintf("  It contains a program. Programs have full control of "
-			"this computer,\n  and nobody has checked this one. If "
-			"you trust where it came from:\n    pkg install %s "
-			"yes\n", what);
-		goto out;
-	}
-	if (pkg_add(d, n, why, sizeof(why)) == PKG_OK)
-		kprintf("installed %s\n", o->name);
-	else
-		kprintf("pkg: %s\n", why);
-out:
-	kfree(o);
-	kfree(d);
-	kfree(h);
 }
 
 static void cmd_pkg(int argc, char **argv)
@@ -1153,8 +1127,10 @@ static void cmd_pkg(int argc, char **argv)
 				pkg_name(i), pkg_version(i),
 				pkg_category(i), pkg_summary(i));
 		}
-		kprintf("\n  * = installed   (%d of %d, %u KB)\n",
-			pkg_installed_count(), n, pkg_installed_bytes() / 1024);
+		kprintf("\n  From the App Store:\n");
+		store_list(0);
+		kprintf("\n  * = installed   (%d of %d)\n",
+			pkg_installed_count() + store_have(), n + store_count);
 		return;
 	}
 
@@ -1163,6 +1139,7 @@ static void cmd_pkg(int argc, char **argv)
 			if (pkg_is_installed(i))
 				kprintf("  %-14s %-8s %s\n", pkg_name(i),
 					pkg_version(i), pkg_summary(i));
+		store_list(1);
 		return;
 	}
 
@@ -1192,6 +1169,21 @@ static void cmd_pkg(int argc, char **argv)
 
 		if (argc < 3) {
 			kprintf("usage: pkg info <name>\n");
+			return;
+		}
+		i = store_find(argv[2]);
+		if (i >= 0) {
+			const struct store_app *a = &store_apps[i];
+
+			kprintf("  %s %s, from the App Store, %u bytes\n  %s\n"
+				"  sha-256    ", a->title, a->version, a->bytes,
+				a->about);
+			for (k = 0; k < 32; k++)
+				kprintf("%02x", a->sha[k]);
+			kprintf("\n  state      %s\n", store_state(i) ==
+				APP_HERE ? "installed" : store_state(i) ==
+				APP_OLD ? "has to be fetched again" :
+				"not installed");
 			return;
 		}
 		i = pkg_find(argv[2]);
@@ -1231,11 +1223,16 @@ static void cmd_pkg(int argc, char **argv)
 		int r;
 
 		if (argc < 3) {
-			kprintf("usage: pkg install <name, file.opk or url>\n");
+			kprintf("usage: pkg install <name>\n");
 			return;
 		}
-		if (strstr_ci(argv[2], "://") || strstr_ci(argv[2], ".opk")) {
-			pkg_from(argv[2], argc > 3 && !strcmp(argv[3], "yes"));
+		if (strchr(argv[2], '/') || strstr_ci(argv[2], ".opk")) {
+			kprintf("pkg: only what is built in or in the App "
+				"Store can be installed\n");
+			return;
+		}
+		if (store_find(argv[2]) >= 0) {
+			store_wait(store_find(argv[2]));
 			return;
 		}
 		r = pkg_install(argv[2], kprintf);
@@ -1252,6 +1249,13 @@ static void cmd_pkg(int argc, char **argv)
 
 		if (argc < 3) {
 			kprintf("usage: pkg remove <name>\n");
+			return;
+		}
+		i = store_find(argv[2]);
+		if (i >= 0 && (store_state(i) == APP_HERE ||
+			       store_state(i) == APP_OLD)) {
+			store_remove(i);
+			kprintf("removed %s\n", store_apps[i].name);
 			return;
 		}
 		r = pkg_remove(argv[2], &blocker);
@@ -1984,7 +1988,7 @@ static const struct cmd cmds[] = {
 	{ "net",     "the network card, and our address",    cmd_net     },
 	{ "open",    "open a file or folder in a window",     cmd_open    },
 	{ "ping",    "see if a machine answers",             cmd_ping    },
-	{ "pkg",     "package manager: list/install/remove",  cmd_pkg     },
+	{ "pkg",     "applications: list/install/remove"  ,  cmd_pkg     },
 	{ "pwd",     "which folder this is",                  cmd_pwd     },
 	{ "reboot",  "save, then restart the machine",        cmd_reboot  },
 	{ "redraw",  "force a full repaint of the screen",    cmd_redraw  },

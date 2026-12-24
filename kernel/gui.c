@@ -20,7 +20,8 @@
 #include "glass.h"
 #include "picture.h"
 #include "net.h"
-#include "opk.h"
+#include "proc.h"
+#include "store.h"
 #include "update.h"
 #include "files.h"
 #include "sound.h"
@@ -981,7 +982,7 @@ int apps_available(int a)
 
 const char *apps_title(int a)
 {
-	return a >= APP_COUNT ? pkg_app_title(a) :
+	return store_by_app(a) >= 0 ? store_apps[store_by_app(a)].title :
 	       a > APP_NONE ? app_names[a] : "";
 }
 
@@ -1000,7 +1001,7 @@ void apps_launch(int a)
 	case APP_DOOM:    app_doom();        break;
 	default:
 		if (a >= APP_COUNT)
-			pkg_run_app(a);
+			store_open(store_by_app(a));
 		break;
 	}
 }
@@ -1023,7 +1024,7 @@ struct launcher {
 static void lx_term(void)  { app_terminal(); }
 static void lx_files(void) { app_files(); }
 static void lx_tasks(void) { app_tasks(); }
-static void lx_pkg(void)   { app_packages(); }
+static void lx_pkg(void)   { app_store(); }
 static void lx_calc(void)  { app_calc(); }
 static void lx_note(void)  { app_notepad(NULL); }
 static void lx_puzz(void)  { app_puzzle(); }
@@ -1065,7 +1066,7 @@ static struct launcher rail[RAIL_MAX] = {
 	{ "Snake",      "Snake",               APP_SNAKE,   lx_snake, 11, 1, 0, 0 },
 	{ "Doom",       "Doom",                APP_DOOM,    lx_doom,  17, 1, 0, 0 },
 	/* the machine itself */
-	{ "Packages",   "Package Manager",     APP_NONE,    lx_pkg,    2, 2, 0, 0 },
+	{ "App Store",  "App Store",           APP_NONE,    lx_pkg,    2, 2, 0, 0 },
 	{ "Monitor",    "Monitor",             APP_MONITOR, lx_mon,    8, 2, 0, 0 },
 	{ "Disks",      "Disks",               APP_NONE,    lx_disks, 13, 2, 0, 0 },
 	{ "Sectors",    "Disk Sectors",        APP_NONE,    lx_sect,  14, 2, 0, 0 },
@@ -1081,7 +1082,7 @@ static void rail_count(void)
 		nrail++;
 }
 
-/* Programs from packages join the end of their group and leave again. */
+/* Applications from the store join the end of their group and leave again. */
 void rail_add(int app, const char *name, int group)
 {
 	int i, at;
@@ -1584,10 +1585,10 @@ static void clock_words(const struct rtc_time *t, char *hm, char *day, int n)
 static void tile_picture(int i, int cx, int cy, int s, int dim)
 {
 	u32 hue = hue_of(&rail[i]);
-	int own = rail[i].app >= APP_COUNT;
+	int own = store_by_app(rail[i].app);
 
 	s &= ~1;
-	if (!own && icon_draw(rail[i].mark, cx, cy, s,
+	if (icon_draw(own >= 0 ? ICONS + own : rail[i].mark, cx, cy, s,
 			      dim ? ICON_DIM :
 			      cfg(S_THEME) == 3 ? ICON_GREY : ICON_PLAIN))
 		return;
@@ -1595,9 +1596,7 @@ static void tile_picture(int i, int cx, int cy, int s, int dim)
 		hue = rgb_mix(hue, 0x9a9aa4, 75, 100);
 	fb_round_gradient(cx - s / 2, cy - s / 2, s, s, s * 13 / 44,
 			  rgb_mix(hue, 0xffffff, 16, 100), hue);
-	if (own)
-		pkg_app_icon(rail[i].app, cx, cy, C_WHITE);
-	else
+	if (own < 0)
 		rail_mark(rail[i].mark, cx, cy, C_WHITE);
 }
 
@@ -2129,7 +2128,7 @@ struct sheet_item {
 	void (*fn)(void);
 };
 
-static void sh_pkg(void)   { sheet_open = 0; app_packages(); }
+static void sh_pkg(void)   { sheet_open = 0; app_store(); }
 static void sh_updates(void) { sheet_open = 0; app_updates(); }
 static void sh_about(void) { sheet_open = 0; app_about(); }
 static void sh_set(void)   { sheet_open = 0; app_settings(); }
@@ -2176,6 +2175,7 @@ static int ready_to_go(void)
 			return 0;
 		}
 	}
+	proc_finish();
 	if (vol_waits())
 		update_settle();
 	/* Once is a warning. Twice is an instruction. */
@@ -2228,7 +2228,7 @@ static void sh_search(void) { sheet_open = 0; app_search(); }
 static const struct sheet_item sheet[] = {
 	{ "Search",       "applications, files, sums: Alt-F", sh_search },
 	{ "Settings",     "appearance, layout, behaviour", sh_set   },
-	{ "Packages",     "install and remove software", sh_pkg     },
+	{ "App Store",    "more applications, made for Orvix", sh_pkg },
 	{ "Updates",      NULL,				 sh_updates },
 	{ "About Orvix",  "version and hardware",        sh_about   },
 	{ "Tidy up",      "restore and cascade every window", sh_tidy },
@@ -3365,7 +3365,7 @@ void gui_pump(void)
 		draw_y = mouse_y();
 		cursor_show(draw_x, draw_y);
 		fb_flush_rect(cursor_sx, cursor_sy, CUR_W, CUR_H);
-	} else {
+	} else if (!proc_busy()) {
 		hlt();
 	}
 }
@@ -3419,6 +3419,7 @@ void gui_run(void)
 		net_poll();
 		http_tidy();
 		update_poll();
+		store_poll();
 
 		while ((key = kbd_poll()) != 0) {
 			struct window *w = win_front();
@@ -3501,6 +3502,8 @@ void gui_run(void)
 			last_caps = kbd_caps();
 			damage_mark();
 		}
+
+		proc_poll();
 
 		/* Files came, went or grew: any window may be showing them. */
 		if (last_fs != vol_changes()) {

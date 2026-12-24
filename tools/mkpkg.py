@@ -1,27 +1,34 @@
 #!/usr/bin/env python3
-"""Make an Orvix package (.opk) from a folder with a package.txt in it.
+"""Build an application for the App Store, or all of them.
 
-  tools/mkpkg.py sdk/examples/life            writes life-1.0.opk
-  tools/mkpkg.py sdk/examples/life -o OUT     somewhere else
-  tools/mkpkg.py --show life-1.0.opk          what is in one
+  tools/mkpkg.py                    whatever in apps/ is not built yet
+  tools/mkpkg.py --check            is everything as it should be?
+  tools/mkpkg.py FOLDER -o OUT      just that one, to try something
 
-package.txt has one `key = value` on a line:
+Every folder in apps/ is an application: its C files, an icon.svg and a
+package.txt, which has one `key = value` on a line:
 
   name       a-z 0-9 and -, up to 20 letters
-  version    up to 12
-  title      what the rail calls it (default: the name)
+  version    numbers and dots. A new one for every change that is published
+  title      what the dock calls it, up to 20
+  category   apps, games or system: where on the dock it goes
   summary    one line
-  category   apps, games, docs, system ...
-  needs      names of other packages, with commas
-  file       a file to install; `file = a.txt as b.txt` renames it. Repeat.
+  about      a few sentences, for its page in the store
   program    C files, compiled and linked together against sdk/orvix.h
-  icon       a stroke: line x0 y0 x1 y1 thick | ring x y r thick |
-             circle x y r | box x y w h r thick | fill x y w h. Repeat.
+  memory     what it can ox->alloc(), in KB (default 256)
 
-The file is "OPK1", its size, the SHA-256 of everything after that, and
-then sections: four letters, a length, the contents, padded to 4 bytes.
-The hash is there to catch damage. It is not a signature: anyone can make
-a package that says anything.
+What comes out is apps/built/NAME-VERSION.opk and kernel/storelist.c. The
+second is the point: it has the SHA-256 of every one of the first, it is
+compiled into Orvix, and Orvix installs and runs nothing that is not on it.
+So there is no way to add an application but to put it here and release
+Orvix, and a file that was changed on the way, or on GitHub, or on the
+disk, is not one that Orvix knows.
+
+What has been published is never built again: another compiler would make
+another file, and those who have the old Orvix still want the old one.
+
+The file is "OPK2", eight numbers, the places that need the address added,
+and the image: see kernel/opk.c.
 """
 import argparse
 import hashlib
@@ -32,48 +39,48 @@ import subprocess
 import sys
 import tempfile
 
-SDK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                   "sdk")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SDK = os.path.join(ROOT, "sdk")
+PLACE = ("https://raw.githubusercontent.com/KingBennet800/orvix-os/updates/"
+         "apps/")
 CFLAGS = """-m32 -std=gnu11 -Os -ffreestanding -fno-builtin -fno-pie -fno-pic
  -fno-stack-protector -fno-strict-aliasing -fno-asynchronous-unwind-tables
  -fno-unwind-tables -fno-tree-loop-distribute-patterns -mgeneral-regs-only
  -ffunction-sections -Wall -Wextra""".split()
-API = 1
-STROKES = {"line": 5, "ring": 4, "circle": 3, "box": 6, "fill": 4}
-KINDS = list(STROKES)
+API = 2
+LIMITS = {"name": 20, "version": 12, "title": 20, "category": 12,
+          "summary": 60, "about": 400, "program": 200, "memory": 6}
+NEEDED = ("name", "version", "title", "category", "summary", "about",
+          "program")
 
 
 def die(msg):
     sys.exit("mkpkg: " + msg)
 
 
-def read_manifest(path):
-    one, many = {}, {"file": [], "icon": []}
+def manifest(folder):
+    path, one = os.path.join(folder, "package.txt"), {}
     with open(path, encoding="ascii") as f:
         for n, line in enumerate(f, 1):
-            line = line.split("#")[0].strip()
-            if not line:
+            line = line.strip()
+            if not line or line.startswith("#"):
                 continue
             key, eq, value = (x.strip() for x in line.partition("="))
-            if not eq:
-                die(f"{path}:{n}: expected key = value")
-            if key in many:
-                many[key].append(value)
-            elif key in ("name", "version", "title", "summary", "category",
-                         "needs", "program"):
-                one[key] = value
-            else:
-                die(f"{path}:{n}: what is '{key}'?")
-    for k in ("name", "version", "summary", "category"):
+            if not eq or key not in LIMITS:
+                die(f"{path}:{n}: what is '{line}'?")
+            if len(value) > LIMITS[key]:
+                die(f"{path}:{n}: longer than {LIMITS[key]}")
+            one[key] = value
+    for k in NEEDED:
         if not one.get(k):
             die(f"{path}: it needs a {k}")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,19}", one["name"]):
-        die("a name is up to 20 of a-z 0-9 and -")
-    for k, n in (("version", 12), ("title", 20), ("summary", 96),
-                 ("category", 12)):
-        if len(one.get(k, "")) > n:
-            die(f"the {k} is longer than {n}")
-    return one, many
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", one["name"]) or \
+            not re.fullmatch(r"[0-9.]+", one["version"]) or \
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]*", one["title"]):
+        die(f"{path}: that will not do as a name, version or title")
+    if one["category"] not in ("apps", "games", "system"):
+        die(f"{path}: a category is apps, games or system")
+    return one
 
 
 def sections(elf):
@@ -91,22 +98,23 @@ def sections(elf):
     return out
 
 
-def build_program(folder, sources, keep=None):
+def build(folder, one):
+    sources = [os.path.join(folder, s) for s in one["program"].split()] + \
+        [os.path.join(SDK, s) for s in ("run.c", "lib.c")]
     with tempfile.TemporaryDirectory() as tmp:
         objs = []
-        for s in sources + [os.path.join(SDK, "lib.c")]:
+        for s in sources:
             o = os.path.join(tmp, f"{len(objs)}.o")
-            r = subprocess.run(["gcc", *CFLAGS, "-I", SDK, "-c",
-                                os.path.join(folder, s), "-o", o])
-            if r.returncode:
+            if subprocess.run(["gcc", *CFLAGS, "-I", SDK, "-c", s, "-o",
+                               o]).returncode:
                 sys.exit(1)
             objs.append(o)
         out = os.path.join(tmp, "app")
-        r = subprocess.run(["ld", "-m", "elf_i386", "-T",
-                            os.path.join(SDK, "app.ld"), "--emit-relocs",
-                            "--no-warn-rwx-segments", "--gc-sections",
-                            "-o", out, *objs])
-        if r.returncode:
+        if subprocess.run(["ld", "-m", "elf_i386", "-T",
+                           os.path.join(SDK, "app.ld"), "--emit-relocs",
+                           "--no-warn-rwx-segments", "--gc-sections",
+                           "-z", "noexecstack", "-o", out,
+                           *objs]).returncode:
             sys.exit(1)
         with open(out, "rb") as f:
             elf = f.read()
@@ -136,95 +144,113 @@ def build_program(folder, sources, keep=None):
                     where.append(at)
                 elif kind not in (0, 1, 2, 4):
                     die(f"the linker left a relocation of type {kind}")
-    if total > 2 << 20:
-        die("the program is bigger than 2 MB in memory")
+    if total > 1 << 20:
+        die("it is bigger than 1 MB in memory")
     where.sort()
-    return struct.pack("<5I", API, size, total - size, entry, len(where)) + \
+    head = (API, size, total - size, entry, named["code_end"],
+            named["const_end"], int(one.get("memory", "256")) * 1024,
+            len(where))
+    return b"OPK2" + struct.pack("<8I", *head) + \
         struct.pack(f"<{len(where)}I", *where) + bytes(image)
 
 
-def stroke(text):
-    word, *rest = text.split()
-    if word not in STROKES or len(rest) != STROKES[word]:
-        die(f"icon: '{text}' is not a stroke")
-    v = [int(x) for x in rest]
-    if any(abs(x) > 40 for x in v):
-        die(f"icon: '{text}' is too big")
-    return struct.pack("<8b", KINDS.index(word), *(v + [0] * (7 - len(v))))
+def text(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def pack(folder):
-    one, many = read_manifest(os.path.join(folder, "package.txt"))
-    parts = [(b"NAME", one["name"].encode()), (b"VERS",
-             one["version"].encode()), (b"SUMM", one["summary"].encode()),
-             (b"CATG", one["category"].encode()),
-             (b"TITL", one.get("title", one["name"]).encode())]
-    needs = [n.strip() for n in one.get("needs", "").split(",") if n.strip()]
-    if len(needs) > 4:
-        die("no more than 4 other packages")
-    if len(many["file"]) > 8:
-        die("no more than 8 files")
-    if len(many["icon"]) > 16:
-        die("no more than 16 strokes in an icon")
-    for n in needs:
-        parts.append((b"DEPS", n.encode()))
-    if many["icon"]:
-        parts.append((b"ICON", b"".join(stroke(s) for s in many["icon"])))
-    for spec in many["file"]:
-        src, _, name = spec.partition(" as ")
-        name = (name or os.path.basename(src)).strip()
-        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,30}", name):
-            die(f"'{name}' will not do as a file name")
-        with open(os.path.join(folder, src.strip()), "rb") as f:
-            parts.append((b"FILE", name.encode() + b"\0" + f.read()))
-    if one.get("program"):
-        parts.append((b"PROG", build_program(folder, one["program"].split())))
-    body = b"".join(t + struct.pack("<I", len(b)) + b + b"\0" * (-len(b) % 4)
-                    for t, b in parts)
-    return one, b"OPK1" + struct.pack("<I", 40 + len(body)) + \
-        hashlib.sha256(body).digest() + body
+def listing(apps, place):
+    """kernel/storelist.c"""
+    out = ["/* Made by tools/mkpkg.py from apps/: every application that "
+           "Orvix will\n * run, and what its file has to be. */\n"
+           '#include "store.h"\n\n'
+           "const char store_place[] =\n\t" + text(place) + ";\n\n"
+           'const struct store_app store_apps[] = {\n']
+    for folder, one, data in apps:
+        with open(os.path.join(folder, "icon.svg"), encoding="ascii") as f:
+            svg = re.sub(r">\s+<", "><", " ".join(f.read().split()))
+        sha = hashlib.sha256(data).digest()
+        out.append("{ %s, %s, %s,\n  %s,\n  %s,\n" % tuple(
+            text(one[k]) for k in ("name", "version", "title", "category",
+                                   "summary")))
+        about, parts = one["about"], []
+        while about:
+            parts.append("  " + text(about[:66]))
+            about = about[66:]
+        out.append("\n".join(parts) + f",\n  {len(data)}, {{\n")
+        for i in range(0, 32, 8):
+            out.append("    " + " ".join(f"0x{b:02x}," for b in
+                                         sha[i:i + 8]) + "\n")
+        out.append("  },\n")
+        while svg:
+            out.append("  " + text(svg[:66]) + "\n")
+            svg = svg[66:]
+        out.append("},\n")
+    out.append("};\nconst int store_count = sizeof(store_apps) / "
+               "sizeof(store_apps[0]);\n")
+    return "".join(out)
 
 
-def show(path):
-    with open(path, "rb") as f:
-        d = f.read()
-    if d[:4] != b"OPK1" or struct.unpack_from("<I", d, 4)[0] != len(d):
-        die("that is not a whole package")
-    good = hashlib.sha256(d[40:]).digest() == d[8:40]
-    print(f"sha-256   {d[8:40].hex()} {'ok' if good else 'DAMAGED'}")
-    i = 40
-    while i < len(d):
-        t, n = d[i:i + 4].decode(), struct.unpack_from("<I", d, i + 4)[0]
-        b = d[i + 8:i + 8 + n]
-        if t == "PROG":
-            api, size, bss, _, nrel = struct.unpack_from("<5I", b)
-            text = f"API {api}, {size} bytes, {bss} zeroed, {nrel} fix-ups"
-        elif t == "FILE":
-            name, _, data = b.partition(b"\0")
-            text = f"{name.decode()}, {len(data)} bytes"
-        elif t == "ICON":
-            text = f"{n // 8} strokes"
-        else:
-            text = b.decode()
-        print(f"{t}      {text}")
-        i += 8 + n + -n % 4
+def every(where):
+    for n in sorted(os.listdir(where)):
+        folder = os.path.join(where, n)
+        if os.path.exists(os.path.join(folder, "package.txt")):
+            one = manifest(folder)
+            if one["name"] != n:
+                die(f"{folder} calls itself {one['name']}")
+            yield folder, one, os.path.join(
+                where, "built", f"{n}-{one['version']}.opk")
 
 
 def main():
-    p = argparse.ArgumentParser(description="Make an Orvix package.",
+    p = argparse.ArgumentParser(description="Build the store's applications.",
                                 epilog="The top of this file has the rest.")
-    p.add_argument("folder")
+    p.add_argument("folder", nargs="?")
     p.add_argument("-o", metavar="OUT")
-    p.add_argument("--show", action="store_true")
+    p.add_argument("--check", action="store_true")
+    p.add_argument("--built-in", action="store_true",
+                   help="for the demo: print the files as assembly")
+    # The tests have a store of their own, with rogues in it.
+    p.add_argument("--apps", default=os.path.join(ROOT, "apps"))
+    p.add_argument("--list", default=os.path.join(ROOT, "kernel",
+                                                  "storelist.c"))
+    p.add_argument("--place", default=PLACE)
     a = p.parse_args()
-    if a.show:
-        show(a.folder)
+    if a.folder:
+        data = build(a.folder, manifest(a.folder))
+        with open(a.o or die("where to? -o"), "wb") as f:
+            f.write(data)
         return
-    one, data = pack(a.folder)
-    out = a.o or f"{one['name']}-{one['version']}.opk"
-    with open(out, "wb") as f:
-        f.write(data)
-    print(f"{out}: {len(data)} bytes")
+    if a.built_in:
+        files = [out for _, _, out in every(a.apps)]
+        print('.section .rodata\n.globl store_built_in\n.align 4\n'
+              'store_built_in:')
+        print("".join(f".long f{i}\n" for i in range(len(files))))
+        print("".join(f'f{i}: .incbin "{f}"\n'
+                      for i, f in enumerate(files)))
+        return
+    os.makedirs(os.path.join(a.apps, "built"), exist_ok=True)
+    apps = []
+    for folder, one, out in every(a.apps):
+        if not os.path.exists(out):
+            if a.check:
+                die(f"{out} is missing")
+            with open(out, "wb") as f:
+                f.write(build(folder, one))
+            print(f"{os.path.relpath(out, ROOT)}: "
+                  f"{os.path.getsize(out)} bytes")
+        elif a.check:
+            build(folder, one)          # that it still can be
+        with open(out, "rb") as f:
+            apps.append((folder, one, f.read()))
+    new = listing(apps, a.place)
+    old = open(a.list).read() if os.path.exists(a.list) else ""
+    if a.check:
+        if new != old:
+            die("kernel/storelist.c is not what tools/mkpkg.py would make")
+        print(f"{len(apps)} applications, all as listed")
+    elif new != old:
+        with open(a.list, "w") as f:
+            f.write(new)
 
 
 if __name__ == "__main__":

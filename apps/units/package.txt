@@ -1,0 +1,7 @@
+name     = units
+version  = 1.0
+title    = Units
+category = apps
+summary  = Inches to pixels, and the like
+about    = Type a number and see it in every unit at once. Click a unit, or press Up and Down, to say which one it is in, and Tab for the next kind: length, weight, data, type and heat. Type is what the web uses: 96 pixels to the inch, and 16 to the rem.
+program  = units.c

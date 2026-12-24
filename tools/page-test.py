@@ -29,7 +29,8 @@ HARNESS = r"""
 #include "gui.h"
 #include "net.h"
 #include "html.h"
-#include "opk.h"
+#include "store.h"
+#include "proc.h"
 
 /* The C library, declared by hand: its headers and the kernel's clash. */
 int printf(const char *, ...);
@@ -69,6 +70,24 @@ void fb_round_rect_aa(int x, int y, int w, int h, int r, u32 c, u8 a) {}
 void fb_round_frame_aa(int x, int y, int w, int h, int r, u32 c, u8 a, int t) {}
 void fb_circle(int x, int y, int r, u32 c, u8 a) {}
 void fb_line(int a, int b, int c, int d, int t, u32 k, u8 l) {}
+
+/* What it is given has to be good for all that proc.c does with it. */
+const char *proc_start(const struct prog *g, int id)
+{
+	u8 *m = malloc(g->size + g->bss);
+	u32 i, at, v;
+	memcpy(m, g->image, g->size);
+	for (i = 0; i < g->nrel; i++) {
+		memcpy(&at, g->rel + i * 4, 4);
+		memcpy(&v, m + at, 4);
+		v += (u32)m;
+		memcpy(m + at, &v, 4);
+	}
+	sum += m[g->entry] + m[g->code - 1] + m[g->fixed - 1];
+	free(m);
+	return NULL;
+}
+static const struct store_app app = { "x", "1", "X", "apps" };
 
 static u8 *in;
 static u32 in_n;
@@ -192,14 +211,13 @@ static u32 rnd(void) { seed = seed * 1103515245 + 12345; return seed >> 8; }
 int main(int argc, char **argv)
 {
 	int rounds, r;
-	static struct opk o;
 
 	load();
 	if (argv[1][0] == 'p') {
 		state = argc > 3 && argv[3][0] == 's' ? atoi(argv[3] + 1) : PIC_READY;
 		page(in, in_n, 4 << 20, atoi(argv[2]), argc > 3 && argv[3][0] == 'p', 1);
 	} else if (argv[1][0] == 'o') {
-		const char *bad = opk_read(in, in_n, &o);
+		const char *bad = opk_run(in, in_n, &app, 1);
 		printf("%s\n", bad ? bad : "ok");
 	} else if (argv[1][0] == 'u') {
 		static struct url u;
@@ -233,12 +251,15 @@ int main(int argc, char **argv)
 			u8 *x = malloc(n);		/* again exactly */
 			memcpy(x, m, n);
 			if (argv[1][0] == 'g') {
-				if (n > 40) {	/* a right hash, or it stops there */
-					x[0] = 'O'; x[1] = 'P'; x[2] = 'K'; x[3] = '1';
-					memcpy(x + 4, &n, 4);
-					sha_of(32, x + 40, n - 40, x + 8);
+				if (n > 36 && r % 4) {	/* nearly right */
+					u32 h[8], k;
+					memcpy(h, in + 4, 32);
+					k = rnd() % 12;
+					if (k < 8) h[k] = rnd() % 3 ? h[k] + rnd() % 9 * 4096 - 16384 : rnd();
+					if (r % 3) h[1] = n - 36 - h[7] * 4;
+					memcpy(x, "OPK2", 4); memcpy(x + 4, h, 32);
 				}
-				opk_read(x, n, &o);
+				opk_run(x, n, &app, 1);
 			} else {
 				state = -1;
 				page(x, n, r % 3 ? 1 << 20 : 4096 + rnd() % 60000,
@@ -436,22 +457,17 @@ def urls(run):
         check(rc == 0 and out == want, f"{base} + {ref!r}", out + err)
 
 
-def packages(run, tmp):
+def packages(run):
     made = []
-    for d in sorted(glob.glob(ROOT + "/sdk/examples/*/")):
-        out = os.path.join(tmp, os.path.basename(d[:-1]) + ".opk")
-        r = subprocess.run([sys.executable, ROOT + "/tools/mkpkg.py", d, "-o",
-                            out], capture_output=True, text=True)
-        check(r.returncode == 0 and not r.stderr, "builds " +
-              os.path.basename(out), r.stdout + r.stderr)
-        with open(out, "rb") as f:
-            made.append(f.read())
+    for f in sorted(glob.glob(ROOT + "/apps/built/*.opk")):
+        with open(f, "rb") as h:
+            made.append(h.read())
         rc, o, e = run(made[-1], "o")
-        check(rc == 0 and o == "ok\n", "and reads back", o + e)
+        check(rc == 0 and o == "ok\n", "reads " + os.path.basename(f), o + e)
     d = made[0]
-    for what, bad in (("one bit wrong", d[:300] + bytes([d[300] ^ 1]) +
-                       d[301:]), ("cut short", d[:-4]), ("empty", b""),
-                      ("too long", d + b"\0" * 4)):
+    for what, bad in (("cut short", d[:-4]), ("empty", b""),
+                      ("too long", d + b"\0" * 4),
+                      ("of the first kind", b"OPK1" + d[4:])):
         rc, o, e = run(bad, "o")
         check(rc == 0 and o != "ok\n", "refuses one that is " + what, o + e)
     return made
@@ -466,7 +482,7 @@ def fuzz(run, made):
                              zip(jobs, seeds)))
     for (kind, _, n), seed, (rc, o, e) in zip(jobs, seeds, done):
         check(rc == 0 and o.endswith("ok\n"), "%d damaged %s, seed %d" %
-              (n, "pages" if kind == "f" else "packages", seed), o + e)
+              (n, "pages" if kind == "f" else "applications", seed), o + e)
     for what, page in (
             ("very deep", b"<div>" * 100000), ("tables in tables",
              b"<table><tr><td>" * 5000), ("one tag", b"<a " + b"x=y " * 99999),
@@ -502,7 +518,7 @@ def main():
         layout(run)
         pictures(run)
         urls(run)
-        fuzz(run, packages(run, tmp))
+        fuzz(run, packages(run))
     print("DONE" if not fails else f"{RED}{fails} FAILED{OFF}")
     return 1 if fails else 0
 
