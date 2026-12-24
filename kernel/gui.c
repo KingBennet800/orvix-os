@@ -227,6 +227,7 @@ static int sheet_hot = -1;
 
 enum { DRAG_NONE, DRAG_MOVE, DRAG_SIZE };
 static int drag_mode;
+static struct window *held;		/* pressed inside, and not let go yet */
 static struct window *bare_win;	/* being dragged, without its shadow */
 static struct window *drag_win;
 static int drag_dx, drag_dy;
@@ -2338,8 +2339,10 @@ static void handle_press(int mx, int my)
 			return;
 		}
 
-		if (w->click)
+		if (w->click) {
+			held = w;
 			w->click(w, mx - w->x, my - w->y, 1, dbl);
+		}
 	}
 }
 
@@ -2381,9 +2384,13 @@ static void handle_release(int mx, int my)
 	}
 	drag_mode = DRAG_NONE;
 	drag_win = NULL;
-	if (w && !w->minimised && w->click && my >= w->y &&
-	    ui_hit(mx, my, w->x, w->y, w->w, w->h))
+	/* A window that follows the pointer hears that it was let go
+	 * wherever that was; the others only of a click on themselves. */
+	if (w && !w->minimised && w->click &&
+	    ((w == held && w->motion) ||
+	     (my >= w->y && ui_hit(mx, my, w->x, w->y, w->w, w->h))))
 		w->click(w, mx - w->x, my - w->y, 0, 0);
+	held = NULL;
 }
 
 static void handle_motion(int mx, int my)
@@ -2393,8 +2400,12 @@ static void handle_motion(int mx, int my)
 	if (drag_mode == DRAG_NONE || !drag_win) {
 		struct window *w = win_front();
 
-		if (w && w->hover)
+		if (w && w == held) {
+			if (w->motion)
+				w->motion(w, mx - w->x, my - w->y);
+		} else if (w && w->hover) {
 			w->hover(w, mx - w->x, my - w->y);
+		}
 		return;
 	}
 
@@ -2448,10 +2459,6 @@ static void handle_motion(int mx, int my)
 
 	win_clamp(drag_win);
 	gui_damage_win(drag_win);		/* and where it is */
-
-	if (drag_win->motion)
-		drag_win->motion(drag_win, mx - drag_win->x,
-				 my - drag_win->y);
 }
 
 /* ------------------------------------------------------------------ *

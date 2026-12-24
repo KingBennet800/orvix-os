@@ -109,7 +109,7 @@ struct window {
 	int  scroll_max;
 	void (*draw)(struct window *);
 	void (*click)(struct window *w, int x, int y, int down, int dbl);
-	void (*motion)(struct window *w, int x, int y);
+	void (*motion)(struct window *w, int x, int y);	/* button held */
 	void (*wheel)(struct window *w, int notches);
 	void (*hover)(struct window *w, int x, int y);	/* no button down */
 	void (*key)(struct window *w, int key);

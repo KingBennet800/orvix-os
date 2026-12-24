@@ -1645,7 +1645,7 @@ static void pt_stroke(struct paint *p, int x0, int y0, int x1, int y1)
 	int dy = y1 > y0 ? y1 - y0 : y0 - y1;
 	int sx = x0 < x1 ? 1 : -1;
 	int sy = y0 < y1 ? 1 : -1;
-	int err = dx - dy;
+	int err = dx - dy, e2;
 	int on = (p->tool == 0);
 
 	for (;;) {
@@ -1658,8 +1658,11 @@ static void pt_stroke(struct paint *p, int x0, int y0, int x1, int y1)
 
 		if (x0 == x1 && y0 == y1)
 			return;
-		if (err * 2 > -dy) { err -= dy; x0 += sx; }
-		if (err * 2 <  dx) { err += dx; y0 += sy; }
+		/* Both from the same error: taken again in between, some
+		 * lines step past their end and never stop. */
+		e2 = err * 2;
+		if (e2 > -dy) { err -= dy; x0 += sx; }
+		if (e2 <  dx) { err += dx; y0 += sy; }
 	}
 }
 

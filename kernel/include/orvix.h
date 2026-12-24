@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "1.5.0"
+#define ORVIX_VERSION "1.5.1"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Several times faster in UTM, and it keeps itself up to date"
+#define ORVIX_NEWS "Paint draws again, and the mouse wheel goes the right way"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff

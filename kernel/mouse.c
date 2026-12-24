@@ -138,7 +138,7 @@ static void on_packet(void)
 
 		if (z & 0x08)
 			z |= (s8)0xf0;
-		wheel += z;
+		wheel -= z;		/* here down is plus; on USB, up is */
 	}
 	mq_push((s16)pos_x, (s16)pos_y, buttons);
 	moved++;
