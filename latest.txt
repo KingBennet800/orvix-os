@@ -1,6 +1,6 @@
 orvix-update 1
-version 2.2.0
-file orvix-2.2.0.bin
-size 639488
-sha256 2b648e9622ef52adb183fb70dc5ac98f45099b941d13dfc7295bd437102fe589
-notes Six more wallpapers, new windows, the time at the left of the dock and quick settings at the right
+version 2.3.0
+file orvix-2.3.0.bin
+size 641024
+sha256 efefa0d7f31cb0e17c858644eb3dcb43cb1dadffeaf11a8a130b6ed968182049
+notes Web pages open at what they are about, not at their menu, and Orvix knows one more kind of network card
