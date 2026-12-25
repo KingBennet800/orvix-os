@@ -320,6 +320,12 @@ void http_stop(struct http *h)
 static void begin(struct http *h)
 {
 	h->step = H_WAIT_NET;
+#ifdef LIMITED
+	/* The page around the demo gets it, over a connection of its own, and
+	 * hands it in here. So there is nothing to keep secret on the way, and
+	 * nothing that Orvix could check either. */
+	h->plain = 1;
+#endif
 	h->status = 0;
 	h->secure = 0;
 	h->len = h->headlen = h->headall = 0;
@@ -636,7 +642,7 @@ static int finish(struct http *h)
 		begin(h);
 		return h->state;
 	}
-	h->secure = h->u.https;
+	h->secure = h->u.https && !h->plain;
 	if (got_all(h))
 		park(h);
 	if (h->zipped && h->len && !unzip(h))
@@ -710,6 +716,11 @@ static int read_some(struct http *h)
 	return 0;
 }
 
+static u16 port_of(const struct http *h)
+{
+	return h->plain && h->u.https && h->u.port == 443 ? 80 : h->u.port;
+}
+
 int http_poll(struct http *h)
 {
 	int r;
@@ -760,12 +771,12 @@ int http_poll(struct http *h)
 			return fail(h, "A page from the internet wants "
 				       "something from your own network.");
 		}
-		h->tcp = tcp_open(h->ip, h->u.port);
+		h->tcp = tcp_open(h->ip, port_of(h));
 		if (h->tcp < 0) {		/* use one that is only kept */
 			for (r = 0; r < 3; r++)
 				if (line[r].used)
 					drop_line(&line[r]);
-			h->tcp = tcp_open(h->ip, h->u.port);
+			h->tcp = tcp_open(h->ip, port_of(h));
 		}
 		if (h->tcp < 0)
 			return fail(h, "Too many connections are open.");
@@ -776,7 +787,7 @@ int http_poll(struct http *h)
 			return fail(h, tcp_error(h->tcp));
 		if (tcp_state(h->tcp) != TCP_OPEN)
 			break;
-		if (h->u.https) {
+		if (h->u.https && !h->plain) {
 			h->tls = tls_open(h->tcp, h->u.host);
 			if (!h->tls)
 				return fail(h, "Out of memory.");

@@ -456,7 +456,11 @@ void quick_draw(void)
 		  sel == Q_MORE ? BTN_PRIMARY : BTN_NORMAL);
 	if (net_state() == NET_UP) {
 		ip_text(net_ip(), ip, sizeof(ip));
+#ifdef LIMITED
+		strcpy(b, "Through this web page");
+#else
 		snprintf(b, sizeof(b), "%s, by cable", ip);
+#endif
 	} else {
 		strzcpy(b, net_state_text(), sizeof(b));
 		if (b[0] >= 'a' && b[0] <= 'z')

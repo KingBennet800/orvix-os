@@ -77,15 +77,15 @@ static const u8 my_mac[6] = { 2, 0, 0, 0, 0, 1 }, its_mac[6] = { 2, 0, 0, 0, 0, 
 #define US   0x0a00020fu
 #define GW   0x0a000202u
 #define FARM 0xcb007107u
-int e1000_init(void) { return 1; }
-const u8 *e1000_mac(void) { return my_mac; }
-int e1000_link(void) { return 1; }
-const char *e1000_status(void) { return ""; }
+int nic_init(void) { return 1; }
+const u8 *nic_mac(void) { return my_mac; }
+int nic_link(void) { return 1; }
+const char *nic_status(void) { return ""; }
 
 static int asked;			/* where the router is */
 static u8 said[64][1600];
 static u32 said_n[64], n_said;
-int e1000_send(const void *f, u32 n)
+int nic_send(const void *f, u32 n)
 {
 	const u8 *p = f;
 	if (n > 1514) abort();
@@ -96,7 +96,7 @@ int e1000_send(const void *f, u32 n)
 }
 static u8 q[8][1600];
 static u32 qn[8], nq;
-int e1000_poll(void (*fn)(const u8 *, u32))
+int nic_poll(void (*fn)(const u8 *, u32))
 {
 	u32 i;
 	for (i = 0; i < nq; i++) {

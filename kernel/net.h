@@ -92,6 +92,17 @@ int         e1000_send(const void *frame, u32 n);
 int         e1000_poll(void (*fn)(const u8 *frame, u32 n));
 
 /* ------------------------------------------------------------------ *
+ * ne2k.c - NE2000 Ethernet, and the same questions of whichever card
+ * there is
+ * ------------------------------------------------------------------ */
+int         nic_init(void);
+int         nic_link(void);
+const u8   *nic_mac(void);
+const char *nic_status(void);
+int         nic_send(const void *frame, u32 n);
+int         nic_poll(void (*fn)(const u8 *frame, u32 n));
+
+/* ------------------------------------------------------------------ *
  * net.c - Ethernet, ARP, IPv4, ICMP, UDP, DHCP, DNS and TCP
  *
  * There is one thread, so nothing here waits. net_poll() moves
@@ -173,6 +184,7 @@ struct http {
 	struct url u;
 	int   status;
 	int   secure;			/* the last hop was verified TLS */
+	int   plain;			/* somebody else sees to that */
 	int   cut;			/* some is missing: 1 for never came,
 					 * 2 for did not fit */
 	char  type[64];			/* text/html */

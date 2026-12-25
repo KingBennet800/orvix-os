@@ -337,7 +337,7 @@ void kmain(u32 magic, u32 info)
 		static char nl[112];
 
 		net_init();
-		snprintf(nl, sizeof(nl), "network: %s", e1000_status());
+		snprintf(nl, sizeof(nl), "network: %s", nic_status());
 		note(nl);
 		sound_init();
 		snprintf(nl, sizeof(nl), "sound: %s", sound_card());

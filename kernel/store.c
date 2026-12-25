@@ -26,7 +26,8 @@ static u8  *data;
 static u32  began;
 
 #ifdef LIMITED
-/* The demo has no network. What it would fetch is in here instead. */
+/* What it would fetch is in the demo as well, for a school or an office that
+ * keeps GitHub out. */
 extern const u8 *const store_built_in[];
 #endif
 
@@ -165,9 +166,9 @@ static void begin(int i)
 	began = timer_ms();
 	gui_invalidate();
 #ifdef LIMITED
-	/* A moment, so that it can be seen to happen. */
-	return;
-#else
+	if (net_state() != NET_UP)
+		return;		/* a moment, so that it can be seen */
+#endif
 	{
 		char url[URL_MAX];
 
@@ -181,19 +182,24 @@ static void begin(int i)
 			 store_place, store_apps[i].name, store_apps[i].version);
 		http_start(h, url, NULL, data, store_apps[i].bytes + 1);
 	}
-#endif
 }
 
 static void fetching(void)
 {
-#ifdef LIMITED
-	if (timer_ms() - began >= 350)
-		keep(getting, store_built_in[getting],
-		     store_apps[getting].bytes);
-#else
 	static char why[112];
 	static int shown;
-	int r = http_poll(h), pc = store_percent(getting);
+	int r, pc;
+
+#ifdef LIMITED
+	if (!h) {
+		if (timer_ms() - began >= 350)
+			keep(getting, store_built_in[getting],
+			     store_apps[getting].bytes);
+		return;
+	}
+#endif
+	r = http_poll(h);
+	pc = store_percent(getting);
 
 	if (r == HTTP_BUSY) {
 		if (pc != shown) {
@@ -202,6 +208,14 @@ static void fetching(void)
 		}
 		return;
 	}
+#ifdef LIMITED
+	if (r == HTTP_FAILED || h->status != 200)
+		keep(getting, store_built_in[getting],
+		     store_apps[getting].bytes);
+	else			/* the page has seen to the connection */
+		keep(getting, data, h->len);
+	return;
+#endif
 	if (r == HTTP_FAILED) {
 		strzcpy(why, h->error, sizeof(why));
 		finished(why);
@@ -215,7 +229,6 @@ static void fetching(void)
 	} else {
 		keep(getting, data, h->len);
 	}
-#endif
 }
 
 void store_get(int i)

@@ -290,8 +290,7 @@ static void sw_draw(struct window *w)
 	fb_text_f(w->x + PAD, w->y + 18, "App Store", FONT_TITLE, C_TEXT);
 	ui_text_fit(w->x + PAD, w->y + 50, w->w - PAD * 2 - 180, s->said[0] ?
 		    s->said : s->tab ? "Part of Orvix. Choose which of them "
-		    "you want." : limited() ? "Built in here: this demo has no "
-		    "internet to get them from." :
+		    "you want." :
 		    "Made for Orvix, and checked before they run.", FONT_UI,
 		    C_TEXT_2);
 	fb_round_rect_aa(w->x + tab_box(w, 0).x, w->y + 24, 168, 28,

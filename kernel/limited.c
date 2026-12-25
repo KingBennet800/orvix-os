@@ -14,10 +14,10 @@
 static int full;
 
 static const char *const kept[] = {
-	"Browser", "Notepad", "Sheet", "Tones", "Snake", "Doom",
+	"Notepad", "Sheet", "Tones", "Snake", "Doom",
 	"Updates", "Monitor", "Disks", "Sectors",
 	/* and the commands that would do the same from the terminal */
-	"pkg", "update", "fetch", "doom", "sector", "disk", "format", NULL
+	"pkg", "update", "ping", "doom", "sector", "disk", "format", NULL
 };
 
 int limited(void) { return !full; }

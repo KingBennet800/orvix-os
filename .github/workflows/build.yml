@@ -20,7 +20,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             build-essential dosfstools mtools xorriso qemu-system-x86 ovmf \
-            gcc-multilib python3-cryptography python3-pil
+            gcc-multilib python3-cryptography python3-pil \
+            php-cli php-curl
 
       - name: Build
         run: make
@@ -30,6 +31,7 @@ jobs:
           python3 tools/mkpkg.py --check
           python3 tools/crypto-test.py
           python3 tools/wire-test.py
+          python3 tools/relay-test.py
           python3 tools/page-test.py
           python3 tools/picture-test.py
           python3 tools/preview-test.py
