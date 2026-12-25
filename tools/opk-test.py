@@ -116,7 +116,7 @@ WRONG = {
     "a beginning": lambda d: d[:35],
     "nothing after the numbers": lambda d: d[:36],
     "cut short": lambda d: d[:len(d) * 2 // 3],
-    "the last byte gone": lambda d: d[:-5],
+    "the last byte gone": lambda d: d[:-1],
     "another kind of file": lambda d: b"\x7fELF" + d[4:],
     "called an old one": lambda d: b"OPK2" + d[4:],
     "from a later Orvix": number(API, 99),

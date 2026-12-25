@@ -1,0 +1,8 @@
+name     = shield
+version  = 1.0
+title    = Shield
+category = games
+shelf    = Arcade
+summary  = Six towns, and something falling on them
+about    = Something falls on your six towns. Click where you want a shield to open: it takes a moment to get there and grows for a second, and whatever flies into it is gone. Every wave you have a number of shots; what is left over is worth points, and so are the towns.
+program  = shield.c

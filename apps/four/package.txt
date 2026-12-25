@@ -1,0 +1,8 @@
+name     = four
+version  = 1.0
+title    = Four
+category = games
+shelf    = Cards and board
+summary  = Four in a row, dropped in from the top
+about    = Drop a disc into one of the seven columns. The first to have four beside each other, across, down or aslant, has won. Click a column or press 1 to 7. Orvix looks seven moves ahead, so watch the middle. N begins again.
+program  = four.c

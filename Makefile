@@ -443,6 +443,7 @@ test: all
 	python3 tools/dec-test.py
 	python3 tools/volume-test.py
 	python3 tools/app-test.py
+	python3 tools/store-test.py
 	python3 tools/sound-test.py
 	python3 tools/boot-matrix.py
 	python3 tools/net-test.py

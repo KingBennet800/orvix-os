@@ -1,0 +1,8 @@
+name     = knight
+version  = 1.0
+title    = Knight
+category = games
+shelf    = Puzzles
+summary  = One horse, every square, and only once
+about    = The knight's tour. Move as a knight does in chess and stand on every square exactly once. The small numbers say how many ways lead on from there, and the old advice is to go where there are fewest. S changes the board, U takes a move back.
+program  = knight.c

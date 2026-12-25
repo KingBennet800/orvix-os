@@ -1,0 +1,8 @@
+name     = fleet
+version  = 1.0
+title    = Fleet
+category = games
+shelf    = Cards and board
+summary  = Find their ships before they find yours
+about    = Five ships are hidden on the sea at the top, and yours are below. Click a square to fire: a splash is a miss, a flame is a hit, and a hit goes again. Orvix fires back and hunts around what it hits. M moves your ships before the first shot.
+program  = fleet.c

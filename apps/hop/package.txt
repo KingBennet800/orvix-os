@@ -1,0 +1,8 @@
+name     = hop
+version  = 1.0
+title    = Hop
+category = games
+shelf    = Arcade
+summary  = Across the road, and then the river
+about    = A frog wants home. First there is a road with cars, then a river, where only the logs and turtles carry you, and they do not wait. Fill all five places at the top and it begins again, faster. Arrow keys hop.
+program  = hop.c

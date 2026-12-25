@@ -1,0 +1,8 @@
+name     = factors
+version  = 1.0
+title    = Factors
+category = apps
+shelf    = Learn
+summary  = What a number is made of
+about    = Type a number up to four billion, and see the primes it is made of, as a tree, and as a pattern of dots. Up and Down go to the next number. It also tells how many divisors there are, what they add up to, and which prime comes next.
+program  = factors.c

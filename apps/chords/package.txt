@@ -1,0 +1,8 @@
+name     = chords
+version  = 1.0
+title    = Chords
+category = apps
+shelf    = Music
+summary  = Which notes go together, and how it sounds
+about    = Pick a root and a kind of chord, and see it on the piano and on the guitar, and hear it. Below are the chords that belong to the same key: click some, one after the other, and you have a song. Space plays it again, S as a broken chord.
+program  = chords.c

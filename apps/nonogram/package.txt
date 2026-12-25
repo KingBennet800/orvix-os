@@ -1,0 +1,8 @@
+name     = nonogram
+version  = 1.0
+title    = Nonogram
+category = games
+shelf    = Puzzles
+summary  = Paint by numbers, until it is a picture
+about    = The numbers say how many squares in a row are painted, in that order, with a gap between. Click paints a square, a second click marks it as empty, a third clears it; drag to do several. Twelve pictures to find, and after them as many patterns as you like.
+program  = nonogram.c

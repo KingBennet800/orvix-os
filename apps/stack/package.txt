@@ -1,0 +1,8 @@
+name     = stack
+version  = 1.0
+title    = Stack
+category = games
+shelf    = Arcade
+summary  = One block on another, and mind the edge
+about    = A block slides to and fro, and Space or a click drops it on the tower. What hangs over the edge is cut off, so the next one is smaller. Drop it exactly, and it stays as wide; do that three times in a row, and it grows again.
+program  = stack.c

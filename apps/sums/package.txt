@@ -1,0 +1,8 @@
+name     = sums
+version  = 1.0
+title    = Sums
+category = games
+shelf    = Learn
+summary  = Sixty seconds of mental arithmetic
+about    = How many can you do in a minute? Type the answer; as soon as it is right, the next one is there. Choose what to practice: plus, minus, times, divided, or a bit of everything, and how hard. A mistake costs nothing but time.
+program  = sums.c

@@ -1,0 +1,8 @@
+name     = capitals
+version  = 1.0
+title    = Capitals
+category = games
+shelf    = Learn
+summary  = Which city runs which country?
+about    = A hundred and twenty countries. Pick the capital out of four, or the country that goes with a capital. The ones you get wrong come again. Choose a part of the world, or all of it.
+program  = capitals.c

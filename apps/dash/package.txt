@@ -1,0 +1,8 @@
+name     = dash
+version  = 1.0
+title    = Dash
+category = games
+shelf    = Arcade
+summary  = Run, jump, and keep going
+about    = Someone runs through the desert, and does not stop. Space or Up jumps, longer if you hold it; Down makes them small, for the birds. It gets faster and faster, and every hundred steps the day turns into night or back.
+program  = dash.c

@@ -1,0 +1,8 @@
+name     = chase
+version  = 1.0
+title    = Chase
+category = games
+shelf    = Arcade
+summary  = Eat the dots, mind the four
+about    = Eat all the dots in the maze while four of them come after you, each in a way of its own: one follows, one goes where you will be, one likes the corners and one just wanders. A large dot turns that around for some seconds. Arrow keys.
+program  = chase.c

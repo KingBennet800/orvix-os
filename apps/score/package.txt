@@ -1,0 +1,8 @@
+name     = score
+version  = 1.0
+title    = Score
+category = apps
+shelf    = Every day
+summary  = Keeps count, so you do not argue
+about    = For two to six players or teams. Click a side for a point, or type a number first to give more at once. Click a name to change it. Undo takes the last ones back, and the small line below each number shows how it went.
+program  = score.c

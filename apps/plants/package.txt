@@ -1,0 +1,9 @@
+name     = plants
+version  = 1.0
+title    = Plants
+category = apps
+shelf    = Toys
+summary  = Ferns and trees that grow from a word
+about    = A plant begins as one letter. Every letter is replaced by a few others, again and again, and what comes out is read as a drawing: go on, turn left, turn right, branch off. Eight kinds of plants, and each one is a little different. N plants another.
+program  = plants.c
+memory   = 512

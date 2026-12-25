@@ -1,0 +1,8 @@
+name     = reversi
+version  = 1.0
+title    = Reversi
+category = games
+shelf    = Cards and board
+summary  = Turn the board your color
+about    = You are black. Put a disc where it closes in a line of white ones, and they all turn black. The dots show where that is. Whoever has more when the board is full has won, and the corners are worth most of all. N begins again.
+program  = reversi.c

@@ -1,0 +1,8 @@
+name     = flap
+version  = 1.0
+title    = Flap
+category = games
+shelf    = Arcade
+summary  = One key, and a lot of pillars
+about    = Space, a click, or any key flaps the wings, and the bird goes up a little; otherwise it falls. Fly through the gaps. Each one is a point, and hitting anything is the end of it. It is much harder than it sounds.
+program  = flap.c

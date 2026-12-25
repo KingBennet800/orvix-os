@@ -1,0 +1,8 @@
+name     = invaders
+version  = 1.0
+title    = Invaders
+category = games
+shelf    = Arcade
+summary  = They come down in rows, and faster
+about    = Fifty of them march to and fro and come down a row each time. Move with Left and Right, fire with Space; one shot at a time. The walls protect you until they are shot away. The fewer are left, the faster they are, and none may reach the ground.
+program  = invaders.c

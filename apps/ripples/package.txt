@@ -1,0 +1,9 @@
+name     = ripples
+version  = 1.0
+title    = Ripples
+category = apps
+shelf    = Toys
+summary  = Put a finger in the water
+about    = A pond that lies still until you touch it. Click for a drop, drag for a wake; the waves run through each other and come back from the edges. R lets it rain, W puts a wall with two gaps in it, and you see what light does as well.
+program  = ripples.c
+memory   = 1400

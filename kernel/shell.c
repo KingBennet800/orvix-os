@@ -1839,18 +1839,36 @@ static void cmd_set(int argc, char **argv)
 }
 
 /* ------------------------------------------------------------------ *
- * Doom: it is in the App Store. This gets it, if need be, and opens it.
+ * What is in the App Store, by its name: this opens it. Doom is a command of
+ * its own, so that it is in the list, and it is fetched if need be.
  * ------------------------------------------------------------------ */
+static int app_from_store(const char *name, int fetch)
+{
+	int i = store_find(name);
+
+	if (i < 0)
+		return 0;
+	if (store_state(i) == APP_HERE || fetch) {
+		if (store_state(i) != APP_HERE)
+			kprintf("Getting %s from the App Store. It opens by "
+				"itself.\n", store_apps[i].title);
+		store_run(i);
+	} else {
+#ifdef LIMITED
+		kprintf("%s is in the App Store. It is free, like all of "
+			"them.\n", store_apps[i].title);
+#else
+		kprintf("%s is in the App Store. 'pkg install %s' gets it.\n",
+			store_apps[i].title, store_apps[i].name);
+#endif
+	}
+	return 1;
+}
+
 static void cmd_doom(int argc, char **argv)
 {
-	int i = store_find("doom");
-
 	(void)argc; (void)argv;
-	if (i < 0)
-		return;
-	if (store_state(i) != APP_HERE)
-		kprintf("Getting Doom from the App Store. It opens by itself.\n");
-	store_run(i);
+	app_from_store("doom", 1);
 }
 
 /* ------------------------------------------------------------------ *
@@ -2276,6 +2294,8 @@ void shell_execute(char *line)
 	if (strcmp(argv[0], "version") == 0)  { cmd_ver(argc, argv);   return; }
 	if (strcmp(argv[0], "shutdown") == 0) { cmd_halt(argc, argv);  return; }
 
+	if (argc == 1 && app_from_store(argv[0], 0))
+		return;
 	kprintf("%s: command not found (try 'help')\n", argv[0]);
 }
 

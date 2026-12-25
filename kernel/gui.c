@@ -1100,7 +1100,7 @@ static void lx_prev(void)  { app_preview(NULL); }
 /* `match` is the title of the panel the launcher owns. The label and the
  * panel title are not always the same word, and matching on the label
  * silently opened a second copy every time. */
-#define RAIL_MAX 32
+#define RAIL_MAX (20 + STORE_MAX)
 static struct launcher rail[RAIL_MAX] = {
 	/* what you work in */
 	{ "Terminal",   "Terminal",            APP_NONE,    lx_term,   0, 0, 0, 0 },
@@ -1151,6 +1151,7 @@ void rail_add(int app, const char *name, int group)
 	rail[at].name = name;
 	rail[at].app = app;
 	rail[at].group = group;
+	rail_hot = -1;			/* they are not where they were */
 	gui_invalidate();
 }
 
@@ -1165,6 +1166,7 @@ void rail_drop(int app)
 			memset(&rail[--nrail], 0, sizeof(rail[0]));
 			break;
 		}
+	rail_hot = -1;
 	gui_invalidate();
 }
 
@@ -1193,6 +1195,7 @@ static int rail_short;
 #define DOCK_USUAL "Terminal,Files,Browser,Notepad,Calendar,Preview,Paint," \
 		   "App Store,Settings"
 static char dock_names[400] = DOCK_USUAL;
+static int dock_n;			/* how many are on it now */
 
 static char *dock_find(const char *name)
 {
@@ -1221,7 +1224,13 @@ void dock_keep(int i, int on)
 	char *p = dock_find(name);
 	int l = (int)strlen(name), n = (int)strlen(dock_names);
 
-	if (on && !p && n + l + 2 < (int)sizeof(dock_names)) {
+	if (on && !p && (n + l + 2 >= (int)sizeof(dock_names) ||
+			 (dock_n + 1) * 26 > fb_width() - 420)) {
+		gui_notice("The dock is full", "Take something off it first.",
+			   0);
+		return;
+	}
+	if (on && !p) {
 		if (n)
 			dock_names[n++] = ',';
 		strcpy(dock_names + n, name);
@@ -1256,6 +1265,8 @@ static struct window *rail_window(int i);
 static int rail_shown(int i)
 {
 	if (NEW_LOOK)
+		return rail_visible(i) && (dock_keeps(i) || rail_window(i));
+	if (rail[i].app >= APP_COUNT && store_have() > 10)	/* no room */
 		return rail_visible(i) && (dock_keeps(i) || rail_window(i));
 	return rail_visible(i) &&
 	       !(rail_short && (rail[i].open == lx_pkg ||
@@ -1369,7 +1380,7 @@ void gui_refit(void)
 
 static int dock_x, dock_w;
 static u8  dock_order[RAIL_MAX];	/* left to right */
-static int dock_n, dock_kept;
+static int dock_kept;
 
 static void dock_layout(void)
 {

@@ -1,0 +1,8 @@
+name     = rules
+version  = 1.0
+title    = Rules
+category = apps
+shelf    = Toys
+summary  = One line, eight answers, 256 worlds
+about    = A row of squares, and the next row follows from it: each square looks at itself and its two neighbors, and a rule of eight answers says what it becomes. There are 256 such rules. Try 30, 90, 110 or 150. Click an answer above to change it.
+program  = rules.c

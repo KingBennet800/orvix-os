@@ -1,0 +1,8 @@
+name     = gradients
+version  = 1.0
+title    = Gradients
+category = apps
+shelf    = Design
+summary  = Blend colors, and take the CSS with you
+about    = Two to five colors, linear or round, at any angle. Drag the stops along the bar, change a color with the three sliders, and the line of CSS for it is always below. Save writes it into Files. N makes one up, and there is a row of good ones to begin with.
+program  = gradients.c

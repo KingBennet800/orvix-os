@@ -69,7 +69,8 @@ class Orvix:
         if files:
             with open(self.path(".img"), "r+b") as f:
                 disk = bytearray(f.read())
-                orvixvol.write_v1(disk, files)
+                (orvixvol.write_v1 if len(files) < 60 else
+                 orvixvol.write_v3)(disk, files)
                 f.seek(0)
                 f.write(disk)
         self.p = subprocess.Popen(

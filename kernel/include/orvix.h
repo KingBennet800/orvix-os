@@ -13,10 +13,11 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "2.4.0"
+#define ORVIX_VERSION "2.5.0"
 #define ORVIX_CODENAME "Flint"
-/* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Web pages open at what they are about, not at their menu, and Orvix knows one more kind of network card"
+/* What the Updates window of the version before says about this one: 95
+ * letters at most. */
+#define ORVIX_NEWS "127 new applications in the App Store, which now has shelves and a search"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff

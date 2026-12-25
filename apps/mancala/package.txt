@@ -1,0 +1,8 @@
+name     = mancala
+version  = 1.0
+title    = Mancala
+category = games
+shelf    = Cards and board
+summary  = Sow the seeds, one in each hollow
+about    = Click one of your six hollows, the lower row, and its seeds go one by one around the board. End in your store on the right and you go again; end in an empty hollow of yours and you take what is opposite. When a side is empty it is over: most seeds wins.
+program  = mancala.c

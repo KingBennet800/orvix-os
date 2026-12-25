@@ -1,0 +1,8 @@
+name     = cipher
+version  = 1.0
+title    = Cipher
+category = apps
+shelf    = Learn
+summary  = Secret writing, and how it is broken
+about    = Four old ciphers: Caesar, who moved the alphabet; the mirror; a keyword, which was not broken for three hundred years; and the fence. Type a message and see it change. Break tries a Caesar message by how often each letter comes, as people did in the ninth century.
+program  = cipher.c

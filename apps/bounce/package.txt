@@ -1,0 +1,8 @@
+name     = bounce
+version  = 1.0
+title    = Bounce
+category = games
+shelf    = Arcade
+summary  = Up, up, from one step to the next
+about    = It jumps by itself, and you only steer, with Left and Right or by moving the mouse with the button down. Blue steps move, brown ones break after one jump, and a yellow one throws you far up. Out at one side is in at the other. How high?
+program  = bounce.c

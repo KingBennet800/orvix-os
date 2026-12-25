@@ -1,0 +1,8 @@
+name     = qr
+version  = 1.0
+title    = QR
+category = apps
+shelf    = Work
+summary  = Turn words or a link into a square
+about    = Type a link, a phone number or a few words, and point a phone at it. It is worked out here, on this machine, and nothing leaves it. Save writes it as a picture into Files. Up to 106 letters, and it can still be read if part of it is covered.
+program  = qr.c

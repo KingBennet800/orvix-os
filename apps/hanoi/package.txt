@@ -1,0 +1,8 @@
+name     = hanoi
+version  = 1.0
+title    = Towers
+category = games
+shelf    = Puzzles
+summary  = Move the tower, one disk at a time
+about    = The towers of Hanoi. Move the whole tower to the right, one disk at a time, and never put a larger one on a smaller. Click a peg to pick up and another to put down, or press 1, 2 and 3. S adds a disk. P plays it for you, to see how it goes.
+program  = hanoi.c

@@ -1,0 +1,8 @@
+name     = queens
+version  = 1.0
+title    = Queens
+category = games
+shelf    = Puzzles
+summary  = Eight of them, and no two may meet
+about    = Put a queen in every row so that none can take another: not across, not down, not aslant. The shaded squares are taken, and queens in each other's way turn red. For eight there are 92 answers. S changes the size, from 4 to 10, and H finds the next one.
+program  = queens.c

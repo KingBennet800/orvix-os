@@ -1,0 +1,8 @@
+name     = tape
+version  = 1.0
+title    = Tape
+category = apps
+shelf    = Learn
+summary  = A computer with eight instructions
+about    = The smallest useful computer: a tape of numbers, and a head that can go left and right, add one, take one away, print, and go around in a loop. Watch it at work, step by step or fast. Four programs are there, and you can write your own.
+program  = tape.c

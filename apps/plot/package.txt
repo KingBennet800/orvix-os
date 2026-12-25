@@ -1,0 +1,8 @@
+name     = plot
+version  = 1.0
+title    = Plot
+category = apps
+shelf    = Learn
+summary  = Draw the curve of a formula
+about    = Type a formula with x in it, like sin(x)*x/3 or x^2-4, and its curve is there. Three of them at once, in three colors. Drag the picture to move it and turn the wheel to come closer; the point under the mouse is written below. It knows sin cos tan sqrt abs exp ln, pi and e.
+program  = plot.c

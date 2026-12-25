@@ -1,0 +1,8 @@
+name     = higher
+version  = 1.0
+title    = Higher
+category = games
+shelf    = Cards and board
+summary  = Is the next one higher or lower?
+about    = A card lies there, and the next one is higher or lower: say which. Up or Down, or click. The same is never wrong, and aces are low. Below is how often each is still in the deck, so counting helps. How long can you go on?
+program  = higher.c

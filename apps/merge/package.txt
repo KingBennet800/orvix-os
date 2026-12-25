@@ -2,6 +2,7 @@ name     = merge
 version  = 1.0
 title    = Merge
 category = games
+shelf    = Puzzles
 summary  = Slide the tiles until one says 2048
 about    = The arrow keys, or a flick with the mouse, slide every tile as far as it goes. Two that are the same become one of twice as much. After each move there is one tile more, so make room. The game is kept, and goes on where you left it.
 program  = merge.c

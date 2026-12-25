@@ -1,0 +1,8 @@
+name     = twentyone
+version  = 1.0
+title    = Twenty-One
+category = games
+shelf    = Cards and board
+summary  = As near to 21 as you dare
+about    = Get closer to 21 than Orvix without going over. H takes a card, S stays, D doubles the bet for one card more. An ace is 1 or 11, faces are 10, and Orvix draws to 17. You begin with 500 chips that are worth nothing at all, and get new ones when they are gone.
+program  = twentyone.c

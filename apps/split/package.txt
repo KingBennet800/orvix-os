@@ -1,0 +1,8 @@
+name     = split
+version  = 1.0
+title    = Split
+category = apps
+shelf    = Work
+summary  = One bill, many people, and a tip
+about    = Type what the bill says, choose the tip and how many you are, and it tells what everybody pays. Round it up to a whole one if nobody has coins, and see what that makes of the tip. Shares lets some of you pay for two.
+program  = split.c

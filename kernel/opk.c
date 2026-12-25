@@ -48,6 +48,25 @@ static int out(void *ctx, const u8 *p, u32 n)
 	return 1;
 }
 
+/* zlib ends with a sum of what was packed: Adler-32, the high byte first. */
+static int adds_up(const u8 *p, u32 n, const u8 *end)
+{
+	u32 a = 1, b = 0, k;
+
+	while (n) {
+		k = n < 5000 ? n : 5000;	/* before b can overflow */
+		n -= k;
+		while (k--) {
+			a += *p++;
+			b += a;
+		}
+		a %= 65521;
+		b %= 65521;
+	}
+	return end[0] == b >> 8 && end[1] == (b & 255) && end[2] == a >> 8 &&
+	       end[3] == (a & 255);
+}
+
 /* What was packed, in *big, which is *bytes of memory. */
 static const char *look_over(const u8 *d, u32 n, struct prog *p, u8 **big,
 			     u32 *bytes)
@@ -77,7 +96,8 @@ static const char *look_over(const u8 *d, u32 n, struct prog *p, u8 **big,
 		*big = r.out = big_alloc(*bytes);
 		if (!*big)
 			return "There is not enough memory.";
-		if (!inflate(&io, 1) || r.left)
+		if (!inflate(&io, 1) || r.left || n < HEAD + 4 ||
+		    !adds_up(*big, *bytes, d + n - 4))
 			return broken;
 		p->rel = *big;
 	} else if (HEAD + p->nrel * 4 + h[H_SIZE] != n) {

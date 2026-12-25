@@ -1,0 +1,8 @@
+name     = clusters
+version  = 1.0
+title    = Clusters
+category = games
+shelf    = Puzzles
+summary  = Pop groups, the larger the better
+about    = Click a group of two or more of one color and it goes; what was above falls, and empty columns close up. A group of ten is worth far more than five pairs, so save them up. Clearing the board earns 500. U takes one back.
+program  = clusters.c

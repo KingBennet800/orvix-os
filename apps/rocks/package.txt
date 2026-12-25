@@ -1,0 +1,8 @@
+name     = rocks
+version  = 1.0
+title    = Rocks
+category = games
+shelf    = Arcade
+summary  = A small ship among large stones
+about    = Turn with Left and Right, Up for the engine, Space to fire. There is no brake in space, only turning around. A large stone breaks into two, and those into two again. What leaves on one side comes back on the other. Shift, when it is hopeless, puts you somewhere else.
+program  = rocks.c

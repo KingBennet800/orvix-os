@@ -1,0 +1,8 @@
+name     = lorem
+version  = 1.0
+title    = Lorem
+category = apps
+shelf    = Design
+summary  = Words for where the words will go
+about    = Text to fill a layout with: as many paragraphs, sentences or words as you need, in old Latin, in plain English about nothing at all, or in the voice of an office. It counts the words, shows how it looks at the width you choose, and Save puts it into Files.
+program  = lorem.c

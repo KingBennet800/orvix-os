@@ -1,0 +1,8 @@
+name     = guess
+version  = 1.0
+title    = Five Letters
+category = games
+shelf    = Puzzles
+summary  = Six guesses for one word
+about    = Orvix thinks of a word with five letters. Type one and press Enter: green letters are right, yellow ones are in the word but elsewhere, and gray ones are not in it. You have six guesses. It counts how many words you find in a row.
+program  = guess.c

@@ -1,0 +1,8 @@
+name     = elements
+version  = 1.0
+title    = Elements
+category = apps
+shelf    = Learn
+summary  = All 118 of them, on one table
+about    = The periodic table. Point at an element and read its name, number, weight, what kind it is and who its neighbors are. Type to find one by its name or sign. Quiz asks for a sign and lets you find it on the table.
+program  = elements.c

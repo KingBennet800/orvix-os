@@ -1,0 +1,8 @@
+name     = typist
+version  = 1.0
+title    = Typist
+category = apps
+shelf    = Learn
+summary  = How fast do you type?
+about    = Words come, you type them, and after half a minute, a minute or two it says how many you typed a minute and how many of the letters were right. It also remembers which letters go wrong most often, and gives you more words with those in them.
+program  = typist.c

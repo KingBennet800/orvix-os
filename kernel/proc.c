@@ -795,6 +795,9 @@ static void step(struct proc *p)
 	}
 	if (!p->dead && p->running && p->w && !p->stuck && p->ran > STUCK_MS) {
 		p->stuck = 1;
+		serial_puts("[orvix] not answering: ");
+		serial_puts(p->name);
+		serial_putc('\n');
 		gui_invalidate();
 	}
 	if (p->dead) {

@@ -1,0 +1,8 @@
+name     = codebreaker
+version  = 1.0
+title    = Codebreaker
+category = games
+shelf    = Puzzles
+summary  = Four colors, ten guesses
+about    = Orvix has chosen four colors in some order, maybe one of them twice. Guess, and a black dot tells you that a color is right and where it should be; a white one that it is there, but somewhere else. 1 to 6 put a color in, Enter asks.
+program  = codebreaker.c

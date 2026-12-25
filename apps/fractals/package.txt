@@ -1,0 +1,9 @@
+name     = fractals
+version  = 1.0
+title    = Fractals
+category = apps
+shelf    = Toys
+summary  = Look into the edge of a number set
+about    = The Mandelbrot set, and the Julia sets that belong to its points. Click to go closer to a place, Backspace to go back out, the arrow keys to move. J shows the Julia set of the point in the middle, C changes the colors. It gets sharper while you watch.
+program  = fractals.c
+memory   = 1024

@@ -1,0 +1,8 @@
+name     = echo
+version  = 1.0
+title    = Echo
+category = games
+shelf    = Arcade
+summary  = Four colors, and a tune that grows
+about    = Orvix plays a note, and you play it back. Then it plays that and one more, and so on, a little faster each time. Click the colors, or use 1, 2, 3 and 4. How long a tune can you keep in your head?
+program  = echo.c

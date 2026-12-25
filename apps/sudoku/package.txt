@@ -1,0 +1,8 @@
+name     = sudoku
+version  = 1.0
+title    = Sudoku
+category = games
+shelf    = Puzzles
+summary  = A new one every time, at three strengths
+about    = Every row, every column and every box of nine has each digit once. Click a square and type, or use the arrows. P makes small notes instead, H fills one in for you, and what cannot be right turns red. Each one is made on the spot and has just one answer.
+program  = sudoku.c

@@ -1,0 +1,8 @@
+name     = pyramid
+version  = 1.0
+title    = Pyramid
+category = games
+shelf    = Cards and board
+summary  = Take cards away in pairs of thirteen
+about    = Two cards that make thirteen go away: a queen and an ace, a jack and a two, and so on. A king goes by himself. Only cards that nothing lies on can be taken. D turns the next card, and you go through the stock three times. Clear the pyramid.
+program  = pyramid.c

@@ -1,0 +1,8 @@
+name     = turtle
+version  = 1.0
+title    = Turtle
+category = apps
+shelf    = Create
+summary  = Write a few words, and it draws
+about    = A turtle with a pen. fd 50 goes forward, rt 90 turns right, lt turns left, pu and pd lift the pen and put it down, color 200 dips it into a color, and repeat 6 [fd 60 rt 60] does it six times. to star [...] teaches it a word. Four examples to begin with.
+program  = turtle.c

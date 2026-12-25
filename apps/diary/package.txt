@@ -1,0 +1,8 @@
+name     = diary
+version  = 1.0
+title    = Diary
+category = apps
+shelf    = Every day
+summary  = A page for every day, behind a word
+about    = One page for each day. Turn the pages with Up and Down, and see in the calendar which days you wrote on. Lock it with a word, and the pages are written to the disk scrambled with it. If you forget the word, nobody can bring them back.
+program  = diary.c

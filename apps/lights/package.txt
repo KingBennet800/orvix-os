@@ -1,0 +1,8 @@
+name     = lights
+version  = 1.0
+title    = Lights Out
+category = games
+shelf    = Puzzles
+summary  = Press one, and its neighbors change too
+about    = Turn all of the lights out. Pressing one changes it and the four beside it. The first levels take a few presses and the later ones more, and the number of presses it can be done in is written above. H shows one that has to be pressed.
+program  = lights.c

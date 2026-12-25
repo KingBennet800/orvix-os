@@ -1,0 +1,8 @@
+name     = pendulum
+version  = 1.0
+title    = Pendulum
+category = apps
+shelf    = Toys
+summary  = Two of them, and nobody can say where
+about    = A pendulum that hangs from another one. It follows simple rules, and still nobody can say where it will be in a minute: M hangs up five of them that begin almost the same, and see how long that lasts. Drag the lower one to begin somewhere else.
+program  = pendulum.c

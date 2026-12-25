@@ -1,0 +1,8 @@
+name     = minigolf
+version  = 1.0
+title    = Mini Golf
+category = games
+shelf    = Arcade
+summary  = Nine holes, and walls to play over
+about    = Drag back from the ball and let go: the further, the harder, and the line shows the way it will take. Walls bounce it, sand slows it, and water costs a stroke and brings it back. Nine holes, and the fewest strokes win. R plays the round again.
+program  = minigolf.c

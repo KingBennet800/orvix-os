@@ -1,0 +1,9 @@
+name     = lander
+version  = 1.0
+title    = Lander
+category = games
+shelf    = Arcade
+summary  = Down gently, with what fuel there is
+about    = Set the ship down on one of the flat places. Left and Right tilt it, Up burns, and the moon pulls all the time. Slowly, and upright: the numbers turn green when it is good enough. Narrow places are worth more, and the fuel has to last for all of them.
+memory   = 2048
+program  = lander.c

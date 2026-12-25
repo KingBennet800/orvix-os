@@ -1,0 +1,8 @@
+name     = mood
+version  = 1.0
+title    = Mood
+category = apps
+shelf    = Every day
+summary  = One color a day, and a word about it
+about    = How was today? Pick one of five faces and write a few words if you like. The year is there as a field of colored squares, and you can click any day to read what you wrote. Nobody else sees it: it stays on this machine.
+program  = mood.c

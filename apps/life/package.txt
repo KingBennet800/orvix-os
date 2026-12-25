@@ -2,6 +2,7 @@ name     = life
 version  = 2.0
 title    = Life
 category = games
+shelf    = Toys
 summary  = Cells that live, die and move
 about    = Conway's Game of Life. Every cell looks at its eight neighbours: with two or three it lives on, with three an empty place comes alive, and otherwise it is empty. Draw with the mouse, then press Run. Space runs and pauses, S goes one step, R scatters cells at random and C clears the board.
 program  = life.c

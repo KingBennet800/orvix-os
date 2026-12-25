@@ -1,0 +1,8 @@
+name     = drums
+version  = 1.0
+title    = Drums
+category = apps
+shelf    = Music
+summary  = A set of pads to hit
+about    = Nine pads: kick, snare, hats, toms, a clap, a cowbell and a crash. Hit them with the mouse or with the number keys, which lie the same way as the pads. B lets a drummer play along with you, in four styles, and you can play over it.
+program  = drums.c

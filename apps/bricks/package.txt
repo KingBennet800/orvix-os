@@ -1,0 +1,8 @@
+name     = bricks
+version  = 1.0
+title    = Bricks
+category = games
+shelf    = Arcade
+summary  = A bat, a ball, and a wall to take down
+about    = Keep the ball up with the bat and take the wall down brick by brick. Move with the arrow keys or the mouse button held down; where the ball meets the bat decides where it goes. Some bricks drop something: wider, slower, or two more balls. Space lets it go.
+program  = bricks.c

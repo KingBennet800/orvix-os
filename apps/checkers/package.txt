@@ -1,0 +1,8 @@
+name     = checkers
+version  = 1.0
+title    = Checkers
+category = games
+shelf    = Cards and board
+summary  = Jump over them all
+about    = You are red and move up. Click a piece and then where it goes. If you can jump you have to, and go on jumping with the same piece for as long as you can. A piece that gets across is crowned and goes both ways. N begins again.
+program  = checkers.c

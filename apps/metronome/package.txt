@@ -1,0 +1,8 @@
+name     = metronome
+version  = 1.0
+title    = Metronome
+category = apps
+shelf    = Music
+summary  = It keeps time, so that you can
+about    = From 30 to 240 beats a minute, in bars of one to nine, with a stronger first beat. Click the pendulum or press Space to start it, the wheel or the arrow keys change the speed, and T, pressed in time a few times, finds it out from you.
+program  = metronome.c

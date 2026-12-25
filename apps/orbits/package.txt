@@ -1,0 +1,8 @@
+name     = orbits
+version  = 1.0
+title    = Orbits
+category = apps
+shelf    = Toys
+summary  = Throw planets at a sun
+about    = Press the button, drag, and let go: a planet flies off that way, and the sun does the rest. Some go round for ever, some fall in, some are never seen again. They pull each other too. 2 gives you a second sun, and then it is much harder to stay.
+program  = orbits.c

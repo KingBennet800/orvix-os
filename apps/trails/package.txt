@@ -1,0 +1,8 @@
+name     = trails
+version  = 1.0
+title    = Trails
+category = games
+shelf    = Arcade
+summary  = Leave a wall behind, and do not hit one
+about    = Two riders, and each leaves a wall where it has been. Whoever runs into a wall has lost the round. Arrow keys turn; cut Orvix off before it does that to you. T is for two: W A S D for the one, the arrow keys for the other. Five rounds win.
+program  = trails.c

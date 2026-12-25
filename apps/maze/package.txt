@@ -1,0 +1,8 @@
+name     = maze
+version  = 1.0
+title    = Maze
+category = games
+shelf    = Puzzles
+summary  = A way through, and it is never the same
+about    = Find the way from the top left to the bottom right. Walk with the arrow keys or drag the dot; it goes on by itself until there is a choice. Each maze is larger than the one before. H shows the way for a moment.
+program  = maze.c

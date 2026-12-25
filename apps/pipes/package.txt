@@ -1,0 +1,8 @@
+name     = pipes
+version  = 1.0
+title    = Pipes
+category = games
+shelf    = Puzzles
+summary  = Turn them until the water gets everywhere
+about    = Every piece is part of one net, and somebody has turned them all. Click a piece to turn it, until the water from the middle reaches every end and nothing runs out. S makes the net larger, N makes another.
+program  = pipes.c

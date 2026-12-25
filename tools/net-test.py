@@ -988,6 +988,7 @@ name = {name}
 version = {version}
 title = {name.title()}
 category = games
+shelf = Arcade
 summary = A test
 about = A test of the App Store
 program = main.c""")):

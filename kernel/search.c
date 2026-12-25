@@ -10,6 +10,7 @@
 #include "files.h"
 #include "find.h"
 #include "start.h"
+#include "store.h"
 
 #define SE_TOP   62
 
@@ -114,6 +115,15 @@ void se_find(struct search *s)
 				strcpy(h->note, "Not here yet: Enter installs "
 				       "it");
 		}
+	for (c = i = 0; i < store_count && c < 6; i++)
+		if (store_state(i) == APP_ABSENT &&
+		    strstr_ci(store_apps[i].title, t)) {
+			h = se_add(s, SE_STORE, i, store_apps[i].title);
+			if (h)
+				strcpy(h->note, "In the App Store: Enter gets "
+				       "it");
+			c++;
+		}
 	for (i = 0; i < fs_count(); i++) {
 		struct fs_file *f = fs_at(i);
 
@@ -181,6 +191,9 @@ void se_draw_row(const struct hit *h, int x, int y, int w, int sel)
 
 		icon_draw(f ? file_mark(f) : I_FOLDER, x + 16, cy, 26,
 			  ICON_PLAIN);
+	} else if (h->kind == SE_STORE) {
+		icon_draw(ICONS + h->id, x + 16, cy, 28,
+			  cfg(S_THEME) == 3 ? ICON_GREY : ICON_PLAIN);
 	} else if (h->kind == SE_PKG) {
 		rail_picture(-2, x + 16, cy, 28);
 	} else if (h->kind == SE_SETTING) {
@@ -241,6 +254,10 @@ void se_open(const struct hit *h, const char *words)
 			apps_launch(pkg_app(h->id));
 		else
 			app_alert("Search", h->name, pkg_strerror(i));
+		break;
+	case SE_STORE:
+		if (!kept_app("App Store"))
+			store_run(h->id);
 		break;
 	case SE_FILE:
 		/* By name: the list may have moved since it was made. */

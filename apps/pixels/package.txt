@@ -1,0 +1,8 @@
+name     = pixels
+version  = 1.0
+title    = Pixels
+category = apps
+shelf    = Create
+summary  = Small pictures, one square at a time
+about    = For icons and sprites: 16 by 16 or 32 by 32, with sixteen colors, a pen, a bucket, an eraser and a mirror that draws the other half for you. The preview shows it at its real size. Your picture is kept, and Export writes it as a BMP into Files, Apps, Pixels.
+program  = pixels.c

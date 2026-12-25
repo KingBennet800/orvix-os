@@ -1,0 +1,8 @@
+name     = crates
+version  = 1.0
+title    = Crates
+category = games
+shelf    = Puzzles
+summary  = Push every crate to its place
+about    = Push the crates onto the marks. You can push one, never two, and never pull, so mind the corners. Arrow keys walk, U takes a step back, R begins the room again. There is no last room: each is made from its number, and each can be done.
+program  = crates.c

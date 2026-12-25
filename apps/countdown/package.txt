@@ -1,0 +1,8 @@
+name     = countdown
+version  = 1.0
+title    = Countdown
+category = apps
+shelf    = Every day
+summary  = How long until the things you wait for
+about    = The days, hours and seconds until New Year, a birthday or a trip. Put in as many as eight. Type a name, choose the day with the arrows, and Add. Those that come every year start again by themselves; the others say how long ago it was.
+program  = countdown.c
