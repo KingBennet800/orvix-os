@@ -16,7 +16,7 @@ typedef u32                size_t;
 #define ORVIX_VERSION "2.5.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Web pages open at what they are about, not at their menu, and Orvix knows one more kind of network card"
+#define ORVIX_NEWS "127 new applications in the App Store, on shelves you can search, and a Start menu with room for them"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
