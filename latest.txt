@@ -1,6 +1,6 @@
 orvix-update 1
-version 2.4.0
-file orvix-2.4.0.bin
-size 642048
-sha256 34435ae246fa697bed32d4ffaa15eb8f71cdf0b031ada65947d9684c2724d74c
-notes Web pages open at what they are about, not at their menu, and Orvix knows one more kind of network card
+version 2.5.0
+file orvix-2.5.0.bin
+size 676864
+sha256 70f5463631cab7987a0cabd19abac4690a36993b470c03164e207ce10db1f60c
+notes 127 new applications in the App Store, which now has shelves and a search
