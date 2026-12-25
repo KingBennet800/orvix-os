@@ -70,6 +70,15 @@ atlases of Cantarell and JetBrains Mono rendered at build time by
 a line whatever else is open. One that is open has a dot under it, and the one
 you are using a line.
 
+**The time** is at the left of it, with the date where there is room. It opens
+the Calendar.
+
+**The network and the sound** are at the right, and caps lock or an update when
+there is one. They open the quick settings: the network, updates, dark, liquid
+glass and the volume. Alt-Q does the same. The fan is the sign for a network,
+though Orvix only knows networks by cable. There is no battery there, because
+Orvix cannot read one yet.
+
 **The Start menu** opens with the Orvix mark at the left of the dock, the
 Windows or Command key, or Alt-Space. The mark is three strokes, and the menu
 is those three, unfolded:
@@ -89,7 +98,8 @@ through that.
 
 **Windows** drag by the title bar and resize from any edge or corner. Drag
 one against the top or a side of the screen and it snaps there. The three
-controls minimise, maximise and close.
+controls minimise, maximise and close. The window in front has a little of its
+application's color along the top.
 
 | Keys | |
 |---|---|
@@ -97,6 +107,7 @@ controls minimise, maximise and close.
 | Alt-1 … Alt-9 | the first nine on the dock |
 | Alt-Space, or the Windows key | the Start menu |
 | Alt-F | the same, to find something |
+| Alt-Q | the quick settings |
 | Alt-P, or PrtSc | a picture of the window in front, as a PNG in Files |
 | Alt-M, Alt-H, Alt-W | maximise, hide, close |
 | Alt-←, Alt-→, Alt-↑, Alt-↓ | left half, right half, fill, put back |
@@ -201,12 +212,15 @@ is made. `set` does the same from the shell.
 
 ![Ink, Slate, Mono and Paper](docs/themes.jpg)
 
-The wallpaper is not a picture file. `kernel/wall.c` works it out from seven
-curves when the desktop starts, at the display's own size, as one byte of
-brightness a pixel. Colour comes from a 256-entry table on the way to the
-screen, so it follows the theme and the accent for the cost of a new table.
-Set it to Plain for a gradient, which also saves that memory if it is set
-when Orvix starts.
+![The wallpapers](docs/wallpapers.jpg)
+
+There are seven wallpapers: Folds, Peaks, Contours, Aurora, Orbit, Bloom and
+Strokes. None of them is a picture file. `kernel/wallart.c` works them out, at
+the display's own size, as one byte of brightness a pixel. Color comes from a
+256-entry table on the way to the screen, so each follows the theme and the
+accent for the cost of a new table. The small ones to choose from in Settings
+are made by the same code. Set it to Plain for a gradient, which also saves
+that memory if it is set when Orvix starts.
 
 In every theme, text on a window or a filled button has a contrast ratio of
 at least 4.5:1, the WCAG AA line. An accent is several colours for that
@@ -239,7 +253,7 @@ both.
 **Settings → Appearance → Liquid glass**, or `set look.glass on`. The dock and
 the buttons become clear glass: what is behind them comes through as it is in
 the middle, is bent at the rim, and splits into colors where it bends the
-most. The clock and the marks on the dock turn white or black, whichever can
+most. The time and the marks on the dock and beside it turn white or black, whichever can
 be read on what is under them.
 
 It is [liquid-glass-webgpu](https://github.com/arya3d/liquid-glass-webgpu) by
@@ -393,8 +407,9 @@ nobody has audited it, so do not type a password you care about into it.
 Twenty seconds after it starts, and every six hours, Orvix looks for a newer
 version of itself. If there is one it is fetched, checked, and written to the
 part of the disk that is not in use, and it starts the next time the machine
-does. A dot on the dock says so. Your files are elsewhere on the disk and are
-not touched. Settings, System, Updates turns this off or makes it ask first.
+does. An arrow at the right of the dock says so. Your files are elsewhere on
+the disk and are not touched. Settings, System, Updates turns this off or makes
+it ask first.
 
 ```
 update                fetch and install the latest now
@@ -1048,7 +1063,9 @@ kernel/console.c   routes kprintf to whichever console is live
 kernel/glass.c     liquid glass, for the dock and the buttons
 kernel/gui.c       window manager, dock, app registry; the rail and menu of the old look
 kernel/start.c     the Start menu
-kernel/wall.c      the wallpaper
+kernel/pills.c     the time, the network and the quick settings
+kernel/wall.c      the wallpaper, in its colors
+kernel/wallart.c   the wallpapers themselves
 kernel/settings.c  every setting, the themes, settings.conf
 kernel/apps.c      terminal, about, viewer, calculator, alerts
 kernel/files.c     Files, and the window every application opens and saves with

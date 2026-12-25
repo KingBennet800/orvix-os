@@ -56,7 +56,7 @@ WAD_LBA     := 104448
 # of it all the same. So most of it is built to be small, and only what does
 # the heavy lifting -- pixels, memory, ciphers, and in Doom the renderer --
 # to be fast.
-FAST      := fb glass fbcon wall gui mem string crypto picture inflate vec
+FAST      := fb glass fbcon wall wallart gui mem string crypto picture inflate vec
 FAST_DOOM := r_bsp r_data r_draw r_main r_plane r_segs r_things v_video \
              i_video m_fixed tables doomgeneric_orvix orvix_libc
 OPT       := -Os
@@ -122,7 +122,7 @@ ifeq ($(TEXTMODE),1)
 ASFLAGS += -DNO_VBE
 endif
 
-KSRC := kernel/kmain.c kernel/wall.c kernel/glass.c kernel/vga.c kernel/serial.c kernel/printf.c \
+KSRC := kernel/kmain.c kernel/wall.c kernel/wallart.c kernel/glass.c kernel/vga.c kernel/serial.c kernel/printf.c \
         kernel/string.c kernel/gdt.c kernel/idt.c kernel/timer.c \
         kernel/keyboard.c kernel/mem.c kernel/guard.c kernel/cpu.c kernel/rtc.c \
         kernel/ramfs.c kernel/shell.c kernel/divmod64.c \
@@ -139,7 +139,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/glass.c kernel/vga.c kernel/serial.c
         kernel/storewin.c kernel/storelist.c kernel/update.c \
         kernel/inflate.c kernel/picture.c kernel/pngout.c \
         kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
-        kernel/search.c kernel/start.c kernel/tasks.c kernel/clock.c \
+        kernel/search.c kernel/start.c kernel/pills.c kernel/tasks.c kernel/clock.c \
         kernel/limited.c kernel/co.c kernel/preview.c kernel/vec.c \
         kernel/files.c kernel/icon.c kernel/icons.c \
         kernel/glyph.c kernel/glyphs.c kernel/svg.c kernel/picmore.c \

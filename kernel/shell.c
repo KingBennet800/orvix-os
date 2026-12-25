@@ -1904,6 +1904,7 @@ static void cmd_keys(int argc, char **argv)
 		{ "Alt-1..9",     "the first nine on the dock" },
 		{ "Alt-Space",    "the Start menu; the Windows key does it too" },
 		{ "Alt-F",        "the same, to find something: just type" },
+		{ "Alt-Q",        "quick settings: network, dark, glass, volume" },
 		{ "Alt-P",        "a picture of the window in front (or PrtSc)" },
 		{ "Alt-M",        "maximise the front window, or put it back" },
 		{ "Alt-H",        "hide the front window" },
