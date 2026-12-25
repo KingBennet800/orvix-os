@@ -398,7 +398,7 @@ static int load(struct pdf *p, struct arena *mem, const struct ob *d,
 	}
 	if (last == F_DCT) {		/* it may not be the size it says */
 		parts = pic_comps(b.p, b.n, &w, &h);
-		if (!parts)
+		if (parts != 1 && parts != 3 && parts != 4)
 			goto out;
 	}
 	out->sw = w;

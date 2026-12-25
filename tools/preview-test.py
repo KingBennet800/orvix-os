@@ -696,12 +696,19 @@ def endless(run):
         'height="9"><use href="#a"/></pattern><clipPath id="c"><use '
         'href="#a"/></clipPath><g id="a" mask="url(#m)" clip-path="url(#c)">'
         '<path d="M0 0L90 90L180 0" fill="url(#p)"/><use href="#a"/></g>')
+    jpg = io.BytesIO()			# it says it has 255 colours in it
+    Image.new("RGB", (64, 64)).save(jpg, "JPEG")
+    inky = bytearray(jpg.getvalue())
+    inky[inky.index(b"\xff\xc0") + 9] = 255
     deep = svg('<g opacity=".9">' * 5000 + '<rect width="9" height="9"/>')
     for what, data in (("a form that draws itself", again),
                        ("pages that hold themselves", loop),
                        ("brackets and nothing else", one("[" * 9000 + "<<" *
                                                          9000 + "q " * 9000)),
                        ("a drawing that uses itself", both),
+                       ("a JPEG with 255 inks",
+                        picture("DCTDecode", bytes(inky), w=64, h=64,
+                                space="")),
                        ("five thousand groups deep", deep)):
         d = run.draw(data)
         check(d.rc >= 0, what, d.err)
