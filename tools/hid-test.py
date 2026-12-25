@@ -29,6 +29,8 @@ void uhci_poll(void) {}
 void kbd_inject(int k) { if (show) printf("key %d\n", k); }
 void kbd_raw_inject(u8 c) { (void)c; }
 int kbd_caps(void) { return 0; }
+void kbd_logo(int down) { if (show) printf("logo %d\n", down); }
+void kbd_logo_off(void) { if (show) printf("other\n"); }
 void mouse_place(int x, int y, u8 b, int w)
 {
 	if (x < 0 || x > 65535 || y < 0 || y > 65535) printf("OUT %d %d\n", x, y);
@@ -62,6 +64,16 @@ int main(void)
 {
 	show = 1;
 	CALLS
+	show = 2;
+	printf("keys\n");		/* the Windows key, by itself; with E */
+	for (int i = 0; i < 5; i++) {
+		static const u8 keys[5][8] = {
+			{ 8 }, { 0 }, { 8 }, { 8, 0, 8 }, { 0 } };
+		u8 *b = dup(keys[i], 8);
+		usbhid_report(5, 1, b, 8);
+		free(b);
+	}
+	printf("done\n");
 	show = 0;
 	for (int t = 0; t < 400000; t++) {
 		int k = rnd() % N, n = lens[k];
@@ -158,6 +170,10 @@ def main():
     for i, (name, _, _, want) in enumerate(CASES):
         have = got[i] if i < len(got) else ["nothing"]
         check(name, have == want, f"{have}, not {want}")
+    said = r.stdout.partition("keys\n")[2].partition("done\n")[0].split("\n")
+    want = ["logo 1", "logo 0", "logo 1", "key 101", "other", "logo 0"]
+    check("the Windows key, by itself and with another", said[:-1] == want,
+          f"{said}, not {want}")
     check("400,000 damaged ones", r.returncode == 0 and "OUT" not in r.stdout
           and r.stdout.endswith("end\n"), (r.stderr or r.stdout)[-1500:])
     print("DONE" if not fails else f"{RED}FAILURES: {fails}{OFF}")
