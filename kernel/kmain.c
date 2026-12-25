@@ -172,12 +172,6 @@ void kmain(u32 magic, u32 info)
 	guard_init();
 	note("CPU identified");
 
-	/* Before anything can execute a floating point instruction, which
-	 * in practice means before Doom. Nothing in the kernel's own code
-	 * uses the FPU -- it is built -mgeneral-regs-only -- so this is
-	 * entirely for the engine's benefit. */
-	note(cpu_fpu_init() ? "x87 FPU ready" : "no x87 FPU on this CPU");
-
 	mem_init(g_boot);
 	note("physical memory manager and kernel heap");
 
@@ -296,17 +290,6 @@ void kmain(u32 magic, u32 info)
 			 "package manager: %d of %d packages installed",
 			 pkg_installed_count(), pkg_count());
 		note(pl);
-	}
-
-	/* Where the Doom data is, if it is anywhere. Cheap: it reads one
-	 * sector and checks a header. */
-	wad_init(g_boot);
-	if (wad_present()) {
-		static char wl[96];
-
-		snprintf(wl, sizeof(wl), "game data: %s, %u KiB from %s",
-			 wad_name(), wad_size() / 1024, wad_source());
-		note(wl);
 	}
 
 	sti();

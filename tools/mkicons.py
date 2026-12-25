@@ -24,7 +24,7 @@ from mkfont import find				# noqa: E402
 HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # In the order of `mark` in the table of applications in kernel/gui.c.
 ORDER = """terminal files packages calculator notepad puzzle clock paint
-monitor sheet calendar snake tones disks sectors about settings doom browser
+monitor sheet calendar snake tones disks sectors about settings browser
 tasks preview""".split()
 # And what is in Files, in the order of the enum in kernel/icon.h.
 ORDER += """folder folder-documents folder-pictures folder-downloads home trash

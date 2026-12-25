@@ -2,12 +2,11 @@
 # Orvix OS - build the shareable disc image.
 #
 #     make iso
-#     ./tools/mkiso.sh [-o OUT] [-w WAD] [--no-wad]
+#     ./tools/mkiso.sh [-o OUT]
 #
 # One file that boots on anything: BIOS or UEFI firmware, Intel or AMD,
 # burned to a disc or written straight to a USB stick with dd. It
-# carries the game data, and it picks the monitor's own resolution
-# rather than assuming one.
+# picks the monitor's own resolution rather than assuming one.
 #
 # ---- how one image manages all of that -------------------------------
 #
@@ -57,13 +56,10 @@
 set -eu
 
 OUT=build/orvix.iso
-WAD=${WAD:-doom/DOOM1.WAD}
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-o|--out)    OUT=$2; shift 2 ;;
-	-w|--wad)    WAD=$2; shift 2 ;;
-	--no-wad)    WAD=""; shift ;;
 	-h|--help)   sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	-*) echo "mkiso: unknown option $1" >&2; exit 2 ;;
 	*)  OUT=$1; shift ;;		# the Makefile passes it this way
@@ -102,9 +98,6 @@ mkdir -p "$STAGE/EFI/BOOT" "$STAGE/boot"
 # ---- the EFI system partition ----------------------------------------
 # Sized to what actually goes in it, rounded up, with room to spare.
 NEED=$(( $(stat -c%s "$EFI") + $(stat -c%s "$KERNEL") + 65536 ))
-if [ -n "$WAD" ] && [ -f "$WAD" ]; then
-	NEED=$(( NEED + $(stat -c%s "$WAD") ))
-fi
 ESP_MIB=$(( NEED / 1048576 + 3 ))
 [ "$ESP_MIB" -lt 8 ] && ESP_MIB=8
 
@@ -158,22 +151,12 @@ cat > "$BUILD/display.cfg" <<'CFG'
 CFG
 mcopy -i "$ESP" "$BUILD/display.cfg" ::/EFI/BOOT/display.cfg
 
-if [ -n "$WAD" ] && [ -f "$WAD" ]; then
-	mcopy -i "$ESP" "$WAD" ::/EFI/BOOT/DOOM1.WAD
-	echo "  game data:  $(basename "$WAD"), $(( $(stat -c%s "$WAD") / 1024 )) KiB"
-else
-	echo "  game data:  none (Doom will say so when opened)"
-fi
-
 # ---- what goes on the disc itself ------------------------------------
 cp "$FLP" "$STAGE/boot/orvix.flp"
 cp "$ESP" "$STAGE/boot/efi.img"
 cp "$EFI" "$STAGE/EFI/BOOT/BOOTX64.EFI"
 cp "$KERNEL" "$STAGE/EFI/BOOT/kernel.bin"
 cp "$BUILD/display.cfg" "$STAGE/EFI/BOOT/display.cfg"
-if [ -n "$WAD" ] && [ -f "$WAD" ]; then
-	cp "$WAD" "$STAGE/EFI/BOOT/DOOM1.WAD"
-fi
 
 cat > "$STAGE/README.TXT" <<'README'
 Orvix OS
@@ -246,7 +229,7 @@ The dock along the bottom is the launcher. Open a Terminal and type
     fb       what screen mode it picked, and why
     usb      what it found on the USB bus
     about    what the machine is running on
-    doom     yes, really
+    doom     yes, really; it is fetched the first time
 
 Windows snap: drag one to the top or a side, or use Alt with the arrow
 keys. Alt-drag moves a window from anywhere inside it, and any edge or

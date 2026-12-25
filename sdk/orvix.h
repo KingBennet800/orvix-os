@@ -21,7 +21,8 @@
  * else notices; if it hangs, the desktop goes on without it.
  *
  * There is no floating point, no 64-bit division and 32 KB of stack, so
- * big arrays have to be static or from ox->alloc().
+ * big arrays have to be static or from ox->alloc(). An application can be
+ * 8 MB, and so can what it allocates.
  */
 #ifndef ORVIX_SDK_H
 #define ORVIX_SDK_H
@@ -30,7 +31,7 @@ typedef unsigned char  ox_u8;
 typedef unsigned short ox_u16;
 typedef unsigned int   ox_u32;
 
-#define OX_API 2
+#define OX_API 3
 
 /* Keys. Everything else is ASCII; Ctrl-A to Ctrl-Z are 1 to 26. */
 #define OX_UP     0x100
@@ -42,6 +43,12 @@ typedef unsigned int   ox_u32;
 #define OX_DELETE 0x106
 #define OX_PGUP   0x107
 #define OX_PGDN   0x108
+/* These only come to press(). */
+#define OX_INSERT 0x109
+#define OX_SHIFT  0x110
+#define OX_CTRL   0x111
+#define OX_ALT    0x112
+#define OX_F(n)   (0x120 + (n))		/* 1 to 12 */
 
 enum { OX_FONT, OX_FONT_BOLD, OX_FONT_TITLE, OX_FONT_MONO,
        OX_FONT_DIGITS };		/* big, and only 0-9 : . - */
@@ -70,6 +77,11 @@ struct ox_app {
 	void (*wheel)(int notches);	/* up is positive */
 	void (*tick)(void);
 	void (*closed)(void);
+	/* Every key as it goes down and as it comes up, for a game. What is
+	 * printed on the key, so a small letter also with Shift held. An
+	 * application with this one does not get key(). Key 0: everything
+	 * was let go of, because another window is in front now. */
+	void (*press)(int key, int down);
 };
 
 struct ox_api {
@@ -120,7 +132,20 @@ struct ox_api {
 	void (*notice)(const char *s);
 	/* %d %u %x %c %s %%, with a width, 0 and - */
 	int  (*format)(char *out, int size, const char *fmt, ...);
+
+	/* since API 3 */
+	/* Inside draw(): sw x sh pixels that are numbers of one of 256
+	 * colors, stretched to w x h exactly. A quarter of the work of
+	 * image(). */
+	void (*screen)(int x, int y, int w, int h, const ox_u8 *px,
+		       const ox_u32 *colors, int sw, int sh);
+	/* Sound of one's own: 16 bits, left and right in turn. It is played
+	 * after what was handed over before; the answer is how many frames
+	 * are waiting now, or -1 when there is nothing to play it on. What
+	 * goes beyond OX_SOUND_MAX waiting is dropped. */
+	int  (*sound)(const short *pcm, int frames, int rate);
 };
+#define OX_SOUND_MAX 8191
 
 void ox_main(const struct ox_api *ox);
 

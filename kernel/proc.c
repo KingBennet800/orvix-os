@@ -24,6 +24,7 @@
 #include "gui.h"
 #include "net.h"
 #include "proc.h"
+#include "sound.h"
 #include "../sdk/orvix.h"
 #include "../sdk/call.h"
 
@@ -34,7 +35,7 @@
 #define SLICE    2			/* timer ticks */
 #define STUCK_MS 4000u			/* at one thing, of its own time */
 #define LAST_MS  1500u			/* to put things away when closed */
-#define NEVENTS  32
+#define NEVENTS  64
 #define DISK_MAX (2u << 20)
 
 struct event { int what, a, b, c; };
@@ -58,6 +59,7 @@ struct proc {
 	struct event q[NEVENTS];
 	int  qn;
 	int  want_draw, want_tick, want_closed;
+	int  games_keys, sounded;
 
 	struct window *w;
 	u32 *list;			/* what to paint */
@@ -119,12 +121,20 @@ static const char *its_text(u32 at, u32 most)
 /* ------------------------------------------------------------------ *
  * In and out
  * ------------------------------------------------------------------ */
+static void hush(struct proc *p)
+{
+	if (p->sounded)
+		sound_stream(NULL, 0, 0);
+	p->sounded = 0;
+}
+
 static void bury(struct proc *p)
 {
 	if (mapped == p) {
 		paging_set((u32)p->mem, p->top, PG_KERNEL);
 		mapped = NULL;
 	}
+	hush(p);
 	if (p->mem)
 		pfree_contig(p->mem, p->frames);
 	if (p->kstack)
@@ -232,7 +242,8 @@ void proc_fault(struct regs *r, const char *what)
 /* ------------------------------------------------------------------ *
  * What it drew
  * ------------------------------------------------------------------ */
-static const u8 op_words[OP_COUNT] = { 5, 7, 7, 6, 4, 5, 7, 7 };
+static const u16 op_words[OP_COUNT] = { 5, 7, 7, 6, 4, 5, 7, 7,
+				       6 + 256 };
 
 static u32 clamped(u32 v, int lo, int hi)
 {
@@ -279,6 +290,10 @@ static int list_good(u32 *l, u32 n)
 		    (v[4] < 1 || v[5] < 1 || v[4] > 1024 || v[5] > 1024 ||
 		     k != 6 + v[4] * v[5]))
 			return 0;
+		if (op == OP_SCREEN &&
+		    (v[4] < 1 || v[5] < 1 || v[4] > 1024 || v[5] > 1024 ||
+		     k != 6 + 256 + (v[4] * v[5] + 3) / 4))
+			return 0;
 	}
 	return 1;
 }
@@ -323,6 +338,10 @@ static void paint(const struct proc *p, int ox, int oy)
 			if (a && b)
 				fb_blit_fit(x, y, a, b, v + 6, (int)v[4],
 					    (int)v[5], C_WIN);
+			break;
+		case OP_SCREEN:
+			fb_blit_screen(x, y, a, b, (const u8 *)(v + 6 + 256),
+				       v + 6, (int)v[4], (int)v[5]);
 			break;
 		}
 		l += 1 + (*l >> 8);
@@ -376,7 +395,16 @@ static void on_draw(struct window *w)
 		p->want_draw = 1;
 }
 
-static void on_key(struct window *w, int k) { happen(w, EV_KEY, k, 0, 0); }
+static void on_key(struct window *w, int k)
+{
+	if (w->data && !((struct proc *)w->data)->games_keys)
+		happen(w, EV_KEY, k, 0, 0);
+}
+static void on_press(struct window *w, int k, int down)
+{
+	if (w->data)
+		happen(w, EV_PRESS, k, down, 0);
+}
 static void on_wheel(struct window *w, int n) { happen(w, EV_WHEEL, n, 0, 0); }
 static void on_motion(struct window *w, int x, int y)
 {
@@ -400,6 +428,7 @@ static void on_closed(struct window *w)
 	if (!p)
 		return;
 	p->w = NULL;
+	hush(p);
 	p->qn = p->want_tick = p->want_draw = 0;
 	p->closing = p->want_closed = 1;
 	p->born = 0;			/* counts what is left to it */
@@ -427,6 +456,7 @@ static int sys_open(const u32 *a)
 	w->min_h = (int)clamped(a[4], WIN_MIN_H, 2000);
 	w->draw = on_draw;
 	w->key = on_key;
+	w->press = p->games_keys ? on_press : NULL;
 	w->click = on_click;
 	w->motion = on_motion;
 	w->wheel = on_wheel;
@@ -549,7 +579,7 @@ void proc_syscall(struct regs *r)
 		[SYS_TEXT_W] = 2, [SYS_TEXT_H] = 1, [SYS_COLOR] = 1,
 		[SYS_READ] = 3, [SYS_WRITE] = 3, [SYS_REMOVE] = 1,
 		[SYS_CLOCK] = 1, [SYS_BEEP] = 2, [SYS_LOG] = 1,
-		[SYS_NOTICE] = 1,
+		[SYS_NOTICE] = 1, [SYS_SOUND] = 3,
 	};
 	struct proc *p = now;
 	struct window *w = p->w;
@@ -622,6 +652,20 @@ void proc_syscall(struct regs *r)
 			p->noted = timer_ms() | 1;
 			gui_notice(p->title, s, 0);
 		}
+		break;
+	case SYS_KEYS:
+		p->games_keys = 1;
+		if (w)
+			w->press = on_press;
+		break;
+	case SYS_SOUND:
+		if (a[1] > STREAM || a[2] < 4000 || a[2] > 48000 ||
+		    !its_to_read(a[0], a[1] * 4) || !p->w)
+			v = -1;
+		else
+			v = sound_stream((const s16 *)a[0], a[1], a[2]);
+		if (v >= 0)
+			p->sounded = 1;
 		break;
 	case SYS_LOG:
 		s = its_text(a[0], 240);

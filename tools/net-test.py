@@ -891,6 +891,12 @@ static void quiet(void) {
     ASK(SYS_TEXT_W, (ox_u32)"x", 0x7fffffff); ASK(SYS_COLOR, 0x80000000);
     bad |= ASK(SYS_SHOW, kernel, 64) > 0;
     ASK(SYS_SHOW, (ox_u32)spare, 0xfffffffc);
+    bad |= ASK(SYS_SOUND, kernel, 100, 22050) >= 0;
+    bad |= ASK(SYS_SOUND, (ox_u32)quiet, 100, 22050) >= 0;
+    bad |= ASK(SYS_SOUND, (ox_u32)spare, 0x40000001, 22050) >= 0;
+    bad |= ASK(SYS_SOUND, (ox_u32)spare, 0xffffffff, 22050) >= 0;
+    bad |= ASK(SYS_SOUND, (ox_u32)spare, 100, 0) >= 0;
+    bad |= ASK(SYS_SOUND, (ox_u32)spare, 100, 0xffffffff) >= 0;
     say("pointers", bad);
     for (i = 0; i < 6 && ox->write((char[]){ 'f', (char)('0' + i), 0 }, big,
                                    sizeof(big)) > 0; i++) ;
@@ -912,6 +918,20 @@ static void junk(void) {
                            0x80000000; }
             n += len + 1; }
         ASK(SYS_SHOW, (ox_u32)l, (ox_u32)n * 4);
+    }
+    for (k = 0; k < 400; k++) {
+        /* Pictures: as many pixels as they say, or not quite, anywhere. */
+        static ox_u32 pic[8192]; int small = k & 1, w, h, words;
+        w = (int)(ox->random() % 90) + 1; h = (int)(ox->random() % 80) + 1;
+        words = 6 + (small ? 256 + (w * h + 3) / 4 : w * h);
+        if (ox->random() % 4 == 0) words += (int)(ox->random() % 3) - 1;
+        pic[0] = (ox_u32)(small ? OP_SCREEN : OP_IMAGE) | (ox_u32)words << 8;
+        for (i = 1; i < 5; i++) { ox_u32 r = ox->random();
+            pic[i] = r & 1 ? r >> 22 : r & 2 ? 0u - (r >> 22) :
+                     r & 4 ? r : 0x7fffffff; }
+        pic[5] = (ox_u32)w; pic[6] = (ox_u32)h;
+        if (ox->random() % 16 == 0) pic[5 + (k >> 1 & 1)] = ox->random();
+        ASK(SYS_SHOW, (ox_u32)pic, (ox_u32)(words + 1) * 4);
     }
     say("drew nonsense", 0);
 }
@@ -980,10 +1000,24 @@ program = main.c""")):
     app("other", ROGUE.replace("Rogue", "Other"))
     for n in ("bent", "short", "gone", "swapped", "slow"):
         app(n, SELF_TEST.replace("good %d", n + " %d"))
-    subprocess.run([sys.executable, ROOT + "/tools/mkpkg.py", "--apps", apps,
-                    "--list", WORK + "/storelist.c", "--place",
-                    f"https://a.test:{PORT['ec']}/apps/"], check=True,
-                   stdout=subprocess.DEVNULL)
+    for n in TORN:
+        app(n, SELF_TEST)
+
+    def build():
+        subprocess.run([sys.executable, ROOT + "/tools/mkpkg.py", "--apps",
+                        apps, "--list", WORK + "/storelist.c", "--place",
+                        f"https://a.test:{PORT['ec']}/apps/"], check=True,
+                       stdout=subprocess.DEVNULL)
+    build()
+    # These are on the list as they are, so it is the loader that has to
+    # see what is wrong with them.
+    for n, spoil in TORN.items():
+        f = f"{apps}/built/{n}-1.0.opk"
+        with open(f, "rb") as h:
+            d = bytearray(h.read())
+        with open(f, "wb") as h:
+            h.write(spoil(d))
+    build()
     for f in os.listdir(apps + "/built"):
         with open(os.path.join(apps, "built", f), "rb") as h:
             FILES["apps/" + f] = h.read()
@@ -993,6 +1027,17 @@ program = main.c""")):
     FILES["apps/short-1.0.opk"] = FILES["apps/short-1.0.opk"][:-1]
     FILES["apps/swapped-1.0.opk"] = FILES["apps/self-1.0.opk"]
     del FILES["apps/gone-1.0.opk"]
+
+
+# On the list as they are, and broken all the same. Many more of them, and
+# without the machine, are in opk-test.py.
+TORN = {
+    "cut": lambda d: d[:len(d) * 2 // 3],
+    "huge": lambda d: d[:8] + b"\x00\xf0\xff\xff" + d[12:],
+    # Every place to correct is outside the image.
+    "astray": lambda d: d[:36] + zlib.compress(
+        b"\xf0\xff\xff\xff" + zlib.decompress(d[36:])[4:]),
+}
 
 
 def launch(m, name, seconds=4, want=""):
@@ -1030,6 +1075,24 @@ def group_store():
     have = m.cmd("pkg installed")
     ok &= report("self" in have and "bent" not in have and "short" not in
                  have, "store", "only the good one is installed", have)
+    return ok & report(m.close(), "store", "still running")
+
+
+def group_store_torn():
+    """Files that are what the list says, and are broken all the same."""
+    m = Machine("store-torn")
+    ok = True
+    for n in TORN:
+        t = m.cmd("pkg install " + n)
+        got = "installed" in t
+        t = launch(m, n, 1.5, "good")
+        m.key("ret")                    # what it says about it
+        time.sleep(.3)
+        ok &= report(got and "good" not in t and "PANIC" not in t.upper(),
+                     "store", f"torn: {n} does not run", t)
+    m.cmd("pkg install self")
+    t = launch(m, "self", 6, "Self: closed")
+    ok &= report("Self: good 11" in t, "store", "torn: a good one does", t)
     return ok & report(m.close(), "store", "still running")
 
 

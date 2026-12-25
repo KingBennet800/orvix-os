@@ -14,8 +14,10 @@ package.txt, which has one `key = value` on a line:
   category   apps, games or system: where on the dock it goes
   summary    one line
   about      a few sentences, for its page in the store
-  program    C files, compiled and linked together against sdk/orvix.h
-  memory     what it can ox->alloc(), in KB (default 256)
+  program    C files, compiled and linked together against sdk/orvix.h;
+             engine/*.c is all of them in a folder
+  memory     what it can ox->alloc(), in KB (default 256, 8192 at most)
+  flags      more for the compiler, if it needs any
 
 What comes out is apps/built/NAME-VERSION.opk and kernel/storelist.c. The
 second is the point: it has the SHA-256 of every one of the first, it is
@@ -27,10 +29,12 @@ disk, is not one that Orvix knows.
 What has been published is never built again: another compiler would make
 another file, and those who have the old Orvix still want the old one.
 
-The file is "OPK2", eight numbers, the places that need the address added,
-and the image: see kernel/opk.c.
+The file is "OPK3", eight numbers, and then, packed with zlib, the places
+that need the address added and the image: see kernel/opk.c.
 """
 import argparse
+import concurrent.futures
+import glob
 import hashlib
 import os
 import re
@@ -38,6 +42,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK = os.path.join(ROOT, "sdk")
@@ -47,9 +52,11 @@ CFLAGS = """-m32 -std=gnu11 -Os -ffreestanding -fno-builtin -fno-pie -fno-pic
  -fno-stack-protector -fno-strict-aliasing -fno-asynchronous-unwind-tables
  -fno-unwind-tables -fno-tree-loop-distribute-patterns -mgeneral-regs-only
  -ffunction-sections -Wall -Wextra""".split()
-API = 2
+API = 3
+MOST = 8 << 20
 LIMITS = {"name": 20, "version": 12, "title": 20, "category": 12,
-          "summary": 60, "about": 400, "program": 200, "memory": 6}
+          "summary": 60, "about": 400, "program": 200, "memory": 6,
+          "flags": 200}
 NEEDED = ("name", "version", "title", "category", "summary", "about",
           "program")
 
@@ -99,16 +106,25 @@ def sections(elf):
 
 
 def build(folder, one):
-    sources = [os.path.join(folder, s) for s in one["program"].split()] + \
-        [os.path.join(SDK, s) for s in ("run.c", "lib.c")]
+    sources = []
+    for s in one["program"].split():
+        found = sorted(glob.glob(os.path.join(folder, s)))
+        if not found:
+            die(f"{folder}: there is no {s}")
+        sources += found
+    sources += [os.path.join(SDK, s) for s in ("run.c", "lib.c")]
+    more = one.get("flags", "").split()
     with tempfile.TemporaryDirectory() as tmp:
-        objs = []
-        for s in sources:
-            o = os.path.join(tmp, f"{len(objs)}.o")
-            if subprocess.run(["gcc", *CFLAGS, "-I", SDK, "-c", s, "-o",
-                               o]).returncode:
+        objs = [os.path.join(tmp, f"{i}.o") for i in range(len(sources))]
+
+        def compile_one(s, o):
+            return subprocess.run(
+                ["gcc", *CFLAGS, *more, "-I", os.path.abspath(SDK), "-c",
+                 os.path.abspath(s), "-o", o], cwd=folder).returncode
+
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+            if any(pool.map(compile_one, sources, objs)):
                 sys.exit(1)
-            objs.append(o)
         out = os.path.join(tmp, "app")
         if subprocess.run(["ld", "-m", "elf_i386", "-T",
                            os.path.join(SDK, "app.ld"), "--emit-relocs",
@@ -144,14 +160,14 @@ def build(folder, one):
                     where.append(at)
                 elif kind not in (0, 1, 2, 4):
                     die(f"the linker left a relocation of type {kind}")
-    if total > 1 << 20:
-        die("it is bigger than 1 MB in memory")
+    if total > MOST or int(one.get("memory", "256")) << 10 > MOST:
+        die("it is bigger than 8 MB in memory")
     where.sort()
     head = (API, size, total - size, entry, named["code_end"],
             named["const_end"], int(one.get("memory", "256")) * 1024,
             len(where))
-    return b"OPK2" + struct.pack("<8I", *head) + \
-        struct.pack(f"<{len(where)}I", *where) + bytes(image)
+    return b"OPK3" + struct.pack("<8I", *head) + \
+        zlib.compress(struct.pack(f"<{len(where)}I", *where) + bytes(image), 9)
 
 
 def text(s):
@@ -221,12 +237,15 @@ def main():
             f.write(data)
         return
     if a.built_in:
+        # A big one would not fit in the kernel. Those are always fetched.
         files = [out for _, _, out in every(a.apps)]
+        small = [os.path.getsize(f) < 100000 for f in files]
         print('.section .rodata\n.globl store_built_in\n.align 4\n'
               'store_built_in:')
-        print("".join(f".long f{i}\n" for i in range(len(files))))
+        print("".join(f".long f{i}\n" if s else ".long 0\n"
+                      for i, s in enumerate(small)))
         print("".join(f'f{i}: .incbin "{f}"\n'
-                      for i, f in enumerate(files)))
+                      for i, f in enumerate(files) if small[i]))
         return
     os.makedirs(os.path.join(a.apps, "built"), exist_ok=True)
     apps = []
@@ -234,8 +253,9 @@ def main():
         if not os.path.exists(out):
             if a.check:
                 die(f"{out} is missing")
+            data = build(folder, one)
             with open(out, "wb") as f:
-                f.write(build(folder, one))
+                f.write(data)
             print(f"{os.path.relpath(out, ROOT)}: "
                   f"{os.path.getsize(out)} bytes")
         elif a.check:

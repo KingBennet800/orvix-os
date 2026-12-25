@@ -28,6 +28,7 @@ const char *store_trouble(int i);	/* why it did not come, or NULL */
 void        store_get(int i);
 void        store_remove(int i);
 int         store_open(int i);
+void        store_run(int i);		/* get it if need be, and open it */
 int         store_find(const char *name);
 int         store_by_app(int id);	/* from an APP_* number, or -1 */
 int         store_have(void);		/* how many are installed */

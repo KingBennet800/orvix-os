@@ -175,6 +175,22 @@ static void api_image(int x, int y, int w, int h, const ox_u32 *px, int sw,
 	memcpy(p + 6, px, I(sw * sh) * 4);
 }
 
+static void api_screen(int x, int y, int w, int h, const ox_u8 *px,
+		       const ox_u32 *colors, int sw, int sh)
+{
+	const ox_u32 v[] = { I(x), I(y), I(w), I(h), I(sw), I(sh) };
+	ox_u32 *p;
+
+	if (sw <= 0 || sh <= 0 || sw > 1024 || sh > 1024)
+		return;
+	p = op(OP_SCREEN, 6 + 256 + (I(sw * sh) + 3) / 4);
+	if (!p)
+		return;
+	memcpy(p, v, sizeof(v));
+	memcpy(p + 6, colors, 256 * 4);
+	memcpy(p + 6 + 256, px, I(sw * sh));
+}
+
 static void draw(void)
 {
 	list_n = 0;
@@ -191,8 +207,12 @@ static void draw(void)
 static int api_open(const struct ox_app *a)
 {
 	app = *a;
-	return ASK(SYS_OPEN, P(a->title), I(a->w), I(a->h), I(a->min_w),
-		   I(a->min_h), I(a->tick_ms));
+	if (!ASK(SYS_OPEN, P(a->title), I(a->w), I(a->h), I(a->min_w),
+		 I(a->min_h), I(a->tick_ms)))
+		return 0;
+	if (a->press)
+		ask(SYS_KEYS, 0);
+	return 1;
 }
 
 static void api_size(int *w, int *h)
@@ -228,6 +248,11 @@ static void   api_beep(int hz, int ms)      { ASK(SYS_BEEP, I(hz), I(ms)); }
 static void   api_log(const char *s)        { ASK(SYS_LOG, P(s)); }
 
 static void   api_notice(const char *s)     { ASK(SYS_NOTICE, P(s)); }
+
+static int api_sound(const short *pcm, int frames, int rate)
+{
+	return ASK(SYS_SOUND, P(pcm), I(frames), I(rate));
+}
 
 static int api_format(char *out, int size, const char *fmt, ...)
 {
@@ -322,7 +347,7 @@ static const struct ox_api api = {
 	.free = api_free, .ms = api_ms, .clock = api_clock,
 	.random = api_random, .beep = api_beep, .log = api_log,
 	.notice = api_notice,
-	.format = api_format,
+	.format = api_format, .screen = api_screen, .sound = api_sound,
 };
 
 /* Where the kernel comes in, every time. */
@@ -344,6 +369,7 @@ void ox_event(int what, int a, int b, int c)
 	case EV_WHEEL:  if (app.wheel) app.wheel(a); break;
 	case EV_TICK:   if (app.tick) app.tick(); break;
 	case EV_CLOSED: if (app.closed) app.closed(); break;
+	case EV_PRESS:  if (app.press) app.press(a, b); break;
 	}
 	for (;;)
 		ask(SYS_DONE, 0);

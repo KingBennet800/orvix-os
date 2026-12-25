@@ -240,12 +240,6 @@ static const struct pkg repo[] = {
 	  { { NULL, NULL } },
 	  APP_TONES, 0 },
 
-	{ "doom", "1.9",
-	  "Doom, on the id Software engine, with the shareware episode",
-	  "games", { NULL },
-	  { { NULL, NULL } },
-	  APP_DOOM, 0 },
-
 	{ "soundnotes", "1.0.0",
 	  "Notes on driving the PC speaker from the PIT",
 	  "docs", { NULL },

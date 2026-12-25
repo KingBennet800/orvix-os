@@ -68,8 +68,8 @@ static int hid_special(u8 usage)
  *
  * The ASCII path above already hides which keyboard a keystroke came
  * from. The raw path has to do the same for the other consumer, so a
- * USB keyboard publishes the set-1 codes a PS/2 one would, and the Doom
- * port never learns there are two kinds. Modifiers are not in this
+ * USB keyboard publishes the set-1 codes a PS/2 one would, and a game
+ * never learns there are two kinds. Modifiers are not in this
  * table: they arrive in the report's first byte, not its key array. */
 static const u8 hid_set1[0x68] = {
 	[0x04] = 0x1e, [0x05] = 0x30, [0x06] = 0x2e, [0x07] = 0x20,

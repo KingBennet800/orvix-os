@@ -23,6 +23,11 @@ const char *sound_card(void);
 void sound_play(int what);
 void sound_note(u32 hz, u32 after_ms, u32 ms, int percent, int soft);
 void sound_tone(u32 hz);
+/* Sound as it is being made, 16 bits left and right: played after what was
+ * given before. How many frames are waiting then, or -1 for no card. NULL
+ * lets go of all of it. */
+#define STREAM 8192u
+int  sound_stream(const s16 *pcm, u32 frames, u32 rate);
 void sound_wave(struct sound_wave *w);
 int  is_wave(const u8 *d, u32 n);
 int  wave_read(const u8 *d, u32 n, struct sound_wave *w);

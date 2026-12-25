@@ -192,7 +192,7 @@ e820_done:
 	stosl
 	movzbl	boot_drive, %eax
 	stosl
-	xorl	%eax, %eax		/* fb_addr .. wad_size = 0, and
+	xorl	%eax, %eax		/* fb_addr .. unused = 0, and
 					 * zero is BOOT_BIOS */
 	movw	$9, %cx
 	rep	stosl

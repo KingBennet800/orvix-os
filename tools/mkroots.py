@@ -5,8 +5,8 @@
   tools/mkroots.py --add my-ca.crt > kernel/roots.c     one more, for testing
 
 They are the authorities Mozilla trusts, as packaged by Debian, less the
-ones that mostly sign for one country: the kernel has to fit in a megabyte
-with Doom in it, and one key can be half a kilobyte. A
+ones that mostly sign for one country: the kernel has to fit in a megabyte,
+and one key can be half a kilobyte. A
 site signed by one left out does not open, and says so.
 
 Only what checking a signature needs is kept: a hash of the name, and the

@@ -16,15 +16,7 @@ make          # build the disk, floppy and CD images
 make run      # boot it in QEMU
 ```
 
-To include Doom, fetch the two things that are not ours to carry first:
-
-```bash
-./tools/fetch-doom.sh   # doomgeneric, and where to get DOOM1.WAD
-make
-```
-
-Without them everything else still builds, and the Doom window says so
-when you open it.
+Doom is in the App Store, or type `doom` in the Terminal.
 
 `make run` opens a QEMU window and mirrors the console to your terminal over
 COM1. The desktop opens a Terminal; type `help` in it for the commands, or
@@ -110,6 +102,7 @@ application's color along the top.
 | Alt-Q | the quick settings |
 | Alt-P, or PrtSc | a picture of the window in front, as a PNG in Files |
 | Alt-M, Alt-H, Alt-W | maximise, hide, close |
+| Alt-Enter | full screen, and back: one window and nothing else |
 | Alt-←, Alt-→, Alt-↑, Alt-↓ | left half, right half, fill, put back |
 | Ctrl-C, Ctrl-X, Ctrl-V | copy, cut and paste, between applications too |
 | Ctrl-Z, Ctrl-Y | undo and redo, in Notepad and Paint |
@@ -145,7 +138,6 @@ application's color along the top.
 | Tones | A step sequencer |
 | Monitor | Memory, heap and files in use, and the heap over two minutes |
 | Puzzle, Snake | Two games |
-| Doom | If the build was given the engine and the game data |
 
 Those with a * are there from the start.
 
@@ -291,7 +283,7 @@ page. So the only way in is to put it in `apps/` and release a new Orvix.
 
 **And each is sealed off.** An application runs in ring 3, in memory of its
 own. It can draw in its window, be told about the keyboard and the mouse while
-that is in front, and keep up to 64 files and 2 MB in `Apps/<its name>/`. It
+that is in front, play sound, and keep up to 64 files and 2 MB in `Apps/<its name>/`. It
 cannot see your other files or any other application, and it cannot use the
 network. If it crashes, or tries something it may not, it is closed and
 nothing else notices. If it hangs, the desktop goes on without it.
@@ -308,13 +300,25 @@ pkg remove <name>     and take it away
 ```
 
 The Orvix on the web page gets them from GitHub too. It has a copy of each built
-in, for when that does not answer.
+in, for when that does not answer, except of Doom, which is two megabytes and
+waits on the web server instead.
+
+**Doom** is one of them: the first episode, with its sound and its music. The
+engine is the source that id Software gave away, by way of
+[doomgeneric](https://github.com/ozkl/doomgeneric), under the GPL 2, and so is
+everything in `apps/doom` that was written to make it run here; when it is
+linked into that, the same goes for what is in `sdk/`. `apps/doom/engine/CHANGES`
+says what was changed. The episode is the shareware one, whole and as it was;
+its terms are in `apps/doom/SHAREWARE.txt`, and it may not be sold. In Doom, F
+shoots as well as Ctrl, and Alt-Enter is full screen.
 
 ### Making an application for it
 
 An application is a folder in `apps/`: some C, an `icon.svg` and a
 `package.txt`. `sdk/orvix.h` is all that it can use, and `apps/units` is a
-small one to look at.
+small one to look at. For a game there is `press()`, which hears of every key
+going down and up, `ox->screen()`, for a picture in 256 colors as large as the
+window, and `ox->sound()`.
 
 ```bash
 make store                               # build what is new
@@ -843,7 +847,7 @@ crash     fault on purpose: crash [page|opcode]
 date      read the hardware clock
 df        how full the on-disk volume is
 disk      the ATA disk the volume lives on
-doom      run Doom; `doom info` just reports
+doom      play Doom, and get it from the App Store first if need be
 echo      print the arguments
 edit      open a file in Notepad, or a new one
 fb        the framebuffer and where it came from
@@ -936,7 +940,7 @@ UEFI
 | 67584 | The boot sector to go back to |
 | 67585–69631 | The second slot: a stage 2 and a kernel, laid out like 1–2047 |
 | 69632–104447 | The Orvix Volume |
-| 104448+ | Doom's game data, when there is any |
+| 104448+ | Nothing. Before 2.4, Doom's game data |
 
 `VOL_LBA` in the Makefile and `OV_BASE` in `kernel/vol.c` have to agree.
 
@@ -980,6 +984,7 @@ python3 tools/wire-test.py         # what an attacker could send: packets, TLS a
 python3 tools/relay-test.py        # that the demo's relay is not a way out for others
 python3 tools/hid-test.py          # USB tablets and mice that describe themselves
 python3 tools/dec-test.py          # the numbers in Calculator and Sheet
+python3 tools/opk-test.py          # broken application files
 python3 tools/app-test.py          # every application, used with a mouse and keys
 python3 tools/net-test.py          # network, browser, App Store and those who mean harm, in QEMU
 python3 tools/volume-test.py       # saving, and losing power while saving
@@ -1096,7 +1101,6 @@ kernel/clock.c     Clock, and the alarm and the timer behind it
 kernel/tasks.c     Tasks
 kernel/search.c    finding things, for the Start menu and the old look's Search
 kernel/dec.c       decimal numbers, for Calculator, Sheet and Search
-kernel/doomapp.c   the Doom window; wadsrc.c finds its data, doom/ is the port
 kernel/shell.c     line editor and builtins
 kernel/pkg.c       what is built in, switched on and off
 kernel/store.c     the App Store: fetching, checking, keeping; storelist.c is the list
@@ -1151,6 +1155,7 @@ tools/make-utm.py      packs the disk as a machine for UTM
 tools/mksite.sh        puts the web page together, with its own Orvix
 site/                  the web page
                        of the tests
+tools/opk-test.py      what Orvix does with application files that are broken
 tools/mkpkg.py         builds the applications in apps/ and the list; sdk/ is what they build against
 tools/mkicons.py       packs the icons in design/icons
 tools/mkroots.py       bakes the root certificates
