@@ -1,6 +1,6 @@
 orvix-update 1
-version 2.3.0
-file orvix-2.3.0.bin
-size 641024
-sha256 efefa0d7f31cb0e17c858644eb3dcb43cb1dadffeaf11a8a130b6ed968182049
+version 2.4.0
+file orvix-2.4.0.bin
+size 642048
+sha256 34435ae246fa697bed32d4ffaa15eb8f71cdf0b031ada65947d9684c2724d74c
 notes Web pages open at what they are about, not at their menu, and Orvix knows one more kind of network card
