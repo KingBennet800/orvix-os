@@ -23,7 +23,7 @@
 static const char doc_welcome[] =
 	"What Orvix comes with, and what can be added\n"
 	"\n"
-	"The applications on the dock and a few notes like this one are part\n"
+	"The applications in Start and a few notes like this one are part\n"
 	"of Orvix. The App Store has more, each made for Orvix.\n"
 	"\n"
 	"  pkg list              everything, installed ones marked\n"

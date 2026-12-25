@@ -8,25 +8,10 @@
 #include "dec.h"
 #include "icon.h"
 #include "files.h"
+#include "find.h"
+#include "start.h"
 
-#define SE_MAX   24
-#define SE_ROW   40
 #define SE_TOP   62
-#define SE_WORDS 48
-
-enum { SE_APP, SE_SUM, SE_PKG, SE_FILE, SE_SETTING, SE_WEB };
-
-struct hit {
-	int  kind, id;
-	char name[FS_NAME_MAX];		/* of a file, all of it */
-	char note[64];
-};
-
-struct search {
-	char text[SE_WORDS];
-	struct hit hit[SE_MAX];
-	int  n, sel, top;
-};
 
 static struct hit *se_add(struct search *s, int kind, int id,
 			  const char *name)
@@ -86,7 +71,7 @@ static void se_where(const struct fs_file *f, char *out, int room)
 		 up[0] ? fs_base(up) : "Home");
 }
 
-static void se_find(struct search *s)
+void se_find(struct search *s)
 {
 	const char *t = s->text;
 	struct hit *h;
@@ -106,9 +91,15 @@ static void se_find(struct search *s)
 		h = se_add(s, SE_SUM, 0, out);
 		strcpy(h->note, "Enter copies it");
 	}
-	for (i = 0; i < rail_entries(); i++)
-		if (rail_entry(i) && strstr_ci(rail_entry(i), t)) {
-			h = se_add(s, SE_APP, i, rail_entry(i));
+	/* Those that begin with it, and then those that have it in them. */
+	for (c = 1; c >= 0; c--)
+		for (i = 0; i < rail_entries(); i++) {
+			const char *name = rail_entry(i);
+			const char *in = name ? strstr_ci(name, t) : NULL;
+
+			if (!in || (in == name) != c)
+				continue;
+			h = se_add(s, SE_APP, i, name);
 			if (h && *t)
 				strcpy(h->note, "Application");
 		}
@@ -170,6 +161,43 @@ static int se_rows(struct window *w)
 	return n < 1 ? 1 : n;
 }
 
+/* One line of what was found, in a place w wide. */
+void se_draw_row(const struct hit *h, int x, int y, int w, int sel)
+{
+	u32 ink = sel ? C_WHITE : C_TEXT, dim = sel ? C_WHITE : C_TEXT_3;
+	int cy = y + SE_ROW / 2 - 2, nw;
+	const char *name;
+
+	if (sel)
+		fb_round_rect_aa(x, y, w, SE_ROW - 3, NEW_LOOK ? 12 : 8,
+				 C_FILL, 255);
+	x += 6;
+	if (h->kind == SE_APP)
+		rail_picture(h->id, x + 16, cy, 28);
+	else if (h->kind == SE_SUM)
+		fb_text_f(x + 11, y + 9, "=", FONT_UI_BOLD, dim);
+	else if (h->kind == SE_FILE) {
+		const struct fs_file *f = fs_find(h->name);
+
+		icon_draw(f ? file_mark(f) : I_FOLDER, x + 16, cy, 26,
+			  ICON_PLAIN);
+	} else if (h->kind == SE_PKG) {
+		rail_picture(-2, x + 16, cy, 28);
+	} else if (h->kind == SE_SETTING) {
+		rail_picture(-1, x + 16, cy, 28);
+	} else {
+		fb_round_frame_aa(x + 9, y + 11, 15, 15, 7, dim, 255, 1);
+		fb_hline(x + 10, y + 18, 13, dim);
+		fb_vline(x + 16, y + 12, 13, dim);
+	}
+	name = h->kind == SE_FILE ? fs_base(h->name) : h->name;
+	nw = fb_text_wf(name, FONT_UI_BOLD);
+	if (nw > w / 2)
+		nw = w / 2;
+	ui_text_fit(x + 38, y + 9, nw, name, FONT_UI_BOLD, ink);
+	ui_text_fit(x + 50 + nw, y + 9, w - 74 - nw, h->note, FONT_UI, dim);
+}
+
 static void search_draw(struct window *w)
 {
 	struct search *s = w->data;
@@ -187,46 +215,46 @@ static void search_draw(struct window *w)
 	fb_fill(x + 36 + (int)strlen(s->text) * cw, y + 9, 2, UI_LINE,
 		C_ACCENT);
 
-	for (i = 0; i < rows && s->top + i < s->n; i++) {
-		const struct hit *h = &s->hit[s->top + i];
-		int sel = s->top + i == s->sel, nw;
-		u32 ink = sel ? C_WHITE : C_TEXT;
-		u32 dim = sel ? C_WHITE : C_TEXT_3;
-		const char *name;
-
-		y = w->y + SE_TOP + i * SE_ROW;
-		if (sel)
-			fb_round_rect_aa(x - 6, y, w->w - 28, SE_ROW - 3, 8,
-					 C_FILL, 255);
-		if (h->kind == SE_APP)
-			rail_picture(h->id, x + 16, y + SE_ROW / 2 - 2, 28);
-		else if (h->kind == SE_SUM)
-			fb_text_f(x + 11, y + 9, "=", FONT_UI_BOLD, dim);
-		else if (h->kind == SE_FILE) {
-			const struct fs_file *f = fs_find(h->name);
-
-			icon_draw(f ? file_mark(f) : I_FOLDER, x + 16,
-				  y + SE_ROW / 2 - 2, 26, ICON_PLAIN);
-		} else if (h->kind == SE_PKG) {
-			rail_picture(-2, x + 16, y + SE_ROW / 2 - 2, 28);
-		} else if (h->kind == SE_SETTING) {
-			rail_picture(-1, x + 16, y + SE_ROW / 2 - 2, 28);
-		} else {
-			fb_round_frame_aa(x + 9, y + 11, 15, 15, 7, dim, 255,
-					  1);
-			fb_hline(x + 10, y + 18, 13, dim);
-			fb_vline(x + 16, y + 12, 13, dim);
-		}
-		name = h->kind == SE_FILE ? fs_base(h->name) : h->name;
-		nw = fb_text_wf(name, FONT_UI_BOLD);
-		if (nw > w->w / 2)
-			nw = w->w / 2;
-		ui_text_fit(x + 38, y + 9, nw, name, FONT_UI_BOLD, ink);
-		ui_text_fit(x + 50 + nw, y + 9, w->w - 28 - 74 - nw, h->note,
-			    FONT_UI, dim);
-	}
+	for (i = 0; i < rows && s->top + i < s->n; i++)
+		se_draw_row(&s->hit[s->top + i], x - 6,
+			    w->y + SE_TOP + i * SE_ROW, w->w - 28,
+			    s->top + i == s->sel);
 	ui_scrollbar(w->x + w->w - 14, w->y + SE_TOP, rows * SE_ROW, s->top,
 		     s->n, rows);
+}
+
+void se_open(const struct hit *h, const char *words)
+{
+	int i;
+
+	switch (h->kind) {
+	case SE_APP:
+		rail_reveal(h->id);
+		break;
+	case SE_SUM:
+		clip_set(h->name, (int)strlen(h->name));
+		gui_notice("Copied", h->name, 0);
+		break;
+	case SE_PKG:
+		i = pkg_install(pkg_name(h->id), NULL);
+		if (i == PKG_OK)
+			apps_launch(pkg_app(h->id));
+		else
+			app_alert("Search", h->name, pkg_strerror(i));
+		break;
+	case SE_FILE:
+		/* By name: the list may have moved since it was made. */
+		if (fs_exists(h->name))
+			app_open_file(h->name);
+		break;
+	case SE_SETTING:
+		app_setting(h->id);
+		break;
+	case SE_WEB:
+		app_browse(words);
+		break;
+	}
+	gui_invalidate();
 }
 
 static void se_go(struct window *w, int i)
@@ -241,34 +269,7 @@ static void se_go(struct window *w, int i)
 	strcpy(words, s->text);
 	/* First, so that what opens is not behind it. */
 	win_close(w);
-	switch (h.kind) {
-	case SE_APP:
-		rail_reveal(h.id);
-		break;
-	case SE_SUM:
-		clip_set(h.name, (int)strlen(h.name));
-		gui_notice("Copied", h.name, 0);
-		break;
-	case SE_PKG:
-		i = pkg_install(pkg_name(h.id), NULL);
-		if (i == PKG_OK)
-			apps_launch(pkg_app(h.id));
-		else
-			app_alert("Search", h.name, pkg_strerror(i));
-		break;
-	case SE_FILE:
-		/* By name: the list may have moved since it was made. */
-		if (fs_exists(h.name))
-			app_open_file(h.name);
-		break;
-	case SE_SETTING:
-		app_setting(h.id);
-		break;
-	case SE_WEB:
-		app_browse(words);
-		break;
-	}
-	gui_invalidate();
+	se_open(&h, words);
 }
 
 static void search_click(struct window *w, int x, int y, int down, int dbl)
@@ -287,38 +288,52 @@ static void search_click(struct window *w, int x, int y, int down, int dbl)
 	}
 }
 
-static void search_key(struct window *w, int key)
+/* A key that changes what is looked for. */
+int se_type(struct search *s, int key)
 {
-	struct search *s = w->data;
-	int l = (int)strlen(s->text), rows = se_rows(w);
+	int l = (int)strlen(s->text);
 
-	switch (key) {
-	case 27:       win_close(w); return;
-	case '\n':     se_go(w, s->sel); return;
-	case KEY_UP:   if (s->sel > 0) s->sel--; break;
-	case KEY_DOWN: if (s->sel < s->n - 1) s->sel++; break;
-	case 21:       s->text[0] = '\0'; se_find(s); break;
-	case 22:
+	if (key == 21)
+		s->text[0] = '\0';
+	else if (key == 22)
 		clip_line(s->text + l, SE_WORDS - 4 - l);
-		se_find(s);
-		break;
-	case '\b':
-		if (l)
-			s->text[l - 1] = '\0';
-		se_find(s);
-		break;
-	default:
-		if (key < ' ' || key > '~' || l >= SE_WORDS - 6)
-			return;
+	else if (key == '\b' && l)
+		s->text[l - 1] = '\0';
+	else if (key >= ' ' && key <= '~' && l < SE_WORDS - 6) {
 		s->text[l] = (char)key;
 		s->text[l + 1] = '\0';
-		se_find(s);
-		break;
-	}
+	} else
+		return 0;
+	se_find(s);
+	return 1;
+}
+
+/* Up or down the list, which is `rows` high. */
+void se_step(struct search *s, int by, int rows)
+{
+	int to = s->sel + by;
+
+	if (to >= 0 && to < s->n)
+		s->sel = to;
 	if (s->sel < s->top)
 		s->top = s->sel;
 	if (s->sel >= s->top + rows)
 		s->top = s->sel - rows + 1;
+}
+
+static void search_key(struct window *w, int key)
+{
+	struct search *s = w->data;
+
+	switch (key) {
+	case 27:       win_close(w); return;
+	case '\n':     se_go(w, s->sel); return;
+	case KEY_UP:   se_step(s, -1, se_rows(w)); break;
+	case KEY_DOWN: se_step(s, 1, se_rows(w)); break;
+	default:
+		if (!se_type(s, key))
+			return;
+	}
 	gui_damage_body(w);
 }
 
@@ -341,6 +356,10 @@ void app_search(void)
 	struct search *s;
 	int h = SE_TOP + SE_ROW * 8 + 8;
 
+	if (NEW_LOOK) {			/* it is part of that, there */
+		start_show();
+		return;
+	}
 	if (w) {
 		win_focus(w);
 		return;

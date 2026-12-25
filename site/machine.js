@@ -46,9 +46,9 @@
     emu = new window.V86({
       wasm_fn: function (env) { return WebAssembly.instantiate(code, env).then(function (m) { return m.instance.exports; }); }, memory_size: 64 << 20, vga_memory_size: (small ? 2 : 16) << 20,
       screen_container: $('vga'), bios: { url: 'machine/seabios.bin' }, vga_bios: { url: 'machine/vgabios.bin' },
-      hda: { buffer: disk.slice(0) }, disable_speaker: true, autostart: true
+      hda: { buffer: disk.slice(0) }, disable_speaker: false, autostart: true
     });
-    emu.add_listener('emulator-ready', function () { emu.keyboard_set_enabled(false); emu.mouse_set_enabled(false); });
+    emu.add_listener('emulator-ready', function () { emu.keyboard_set_enabled(false); emu.mouse_set_enabled(false); listen(); });
     emu.add_listener('serial0-output-byte', function (b) {
       if (b === 13) return;
       if (b !== 10) { line += String.fromCharCode(b); return; }
@@ -58,11 +58,34 @@
       if (kept) return M.onkept(kept[1]);
       if (/^\[orvix\] full version/.test(t)) return M.onfull();
       var size = /^\[orvix\] layout (\d+) (\d+)(?: (\d+) (\d+))?/.exec(t);
-      if (size) { W = +size[1]; H = +size[2]; if (size[3]) term = [+size[3], +size[4]]; homed = 0; return; }
+      if (size) { if (W !== +size[1] || H !== +size[2]) homed = 0; W = +size[1]; H = +size[2]; term = size[3] ? [+size[3], +size[4]] : null; return; }
       if (M.state !== 'live' && /^\[|^cpu|^memory|^display/.test(t)) say(t.replace(/\s+/g, ' '));
       if (/desktop ready/.test(t)) setTimeout(function () { state('live'); say('Running, with 64 MB of memory. Your browser gives it no network.'); M.visible(want); if (later) { later = false; enter(); } }, 500);
     });
   }
+
+  /* ---- sound. Orvix finds a Sound Blaster. A page may make no noise until
+   * somebody has clicked in it, and until then the card stands still, so the
+   * notes that Orvix starts with are heard at the first click. */
+  var tap_ = null, quiet = false, mute = $('mute');
+  try { quiet = localStorage.getItem('orvix-quiet') === '1'; } catch (e) {}
+  function sound() { return emu && emu.speaker_adapter && emu.speaker_adapter.audio_context; }
+  function volume() {
+    if (tap_) tap_.gain.value = quiet ? 0 : 1;
+    mute.textContent = quiet ? 'Sound off' : 'Sound on';
+    mute.setAttribute('aria-pressed', String(!quiet));
+  }
+  function listen() {
+    var a = sound(), out = a && emu.speaker_adapter.mixer && emu.speaker_adapter.mixer.node_merger;
+    mute.hidden = !out; if (!out) return;
+    tap_ = a.createGain(); out.disconnect(); out.connect(tap_); tap_.connect(a.destination); volume();
+  }
+  function wake() { var a = sound(); if (a && a.state !== 'running' && a.state !== 'closed' && emu.is_running()) a.resume().catch(function () {}); }
+  ['pointerdown', 'pointerup', 'click', 'keydown'].forEach(function (n) { document.addEventListener(n, wake, true); });
+  mute.addEventListener('click', function () {
+    quiet = !quiet; volume();
+    try { localStorage.setItem('orvix-quiet', quiet ? '1' : '0'); } catch (e) {}
+  });
 
   /* Only run while it can be seen. */
   M.visible = function (on) {
@@ -171,7 +194,8 @@
   M.type = function (text) {
     if (M.state !== 'live' || typing) return;
     typing = true; release();
-    point(term[0], term[1]); press(0, true); press(0, false);
+    if (term) { point(term[0], term[1]); press(0, true); press(0, false); }
+    else add({ w: 1200, f: function () { emu.keyboard_set_enabled(true); emu.keyboard_send_scancodes([0x38, 0x21, 0xa1, 0xb8]); setTimeout(function () { emu && emu.keyboard_send_text('terminal\n'); }, 400); } });
     add({ w: 250, f: function () { emu.keyboard_set_enabled(true); } });
     add({ f: function () {
       var i = 0; (function next() {

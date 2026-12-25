@@ -12,7 +12,7 @@
 <link rel="canonical" href="https://orvix.bennettholland.com/demo">
 <meta property="og:title" content="Try the Orvix demo">
 <meta property="og:description" content="An operating system for real PCs. This is a demo of it, in your browser.">
-<meta property="og:image" content="https://orvix.bennettholland.com/assets/share.jpg?4">
+<meta property="og:image" content="https://orvix.bennettholland.com/assets/share.jpg?5">
 <link rel="preload" href="machine/orvix.bin" as="fetch" crossorigin>
 <link rel="stylesheet" href="scrollcraft.css">
 <link rel="stylesheet" href="page.css">
@@ -45,11 +45,12 @@
     <div class="machine__say">
       <div class="use">
         <h1>Try Orvix.</h1>
-        <p><span class="mou">Drag a window. Open the Calendar.</span><span class="tch">Tap around. In full screen you can drag, too.</span> Or have a go at one of these:</p>
+        <p><span class="mou">Press the three lines on the dock. Drag a window.</span><span class="tch">Tap around. In full screen you can drag, too.</span> Or have a go at one of these:</p>
         <div class="tries">
           <button type="button" data-type="help">Type <code>help</code></button>
           <button type="button" data-type="set look.accent teal"><span class="mou">Turn it teal</span><span class="tch">Teal</span></button>
           <button type="button" data-type="set look.theme ink"><span class="mou">Dim the windows</span><span class="tch">Dark</span></button>
+          <button type="button" data-type="beep 660 400">Make it beep</button>
           <button type="button" data-type="set look.new off">The old look</button>
         </div>
         <p class="note" id="note" role="status">Some apps are locked in the demo. On a real computer they all open.</p>
@@ -74,6 +75,7 @@
         <output id="log">Waiting for the bytes</output>
         <span class="strip__do">
           <button type="button" id="kbd">Keyboard</button>
+          <button type="button" id="mute" aria-label="Sound" aria-pressed="true" hidden>Sound on</button>
           <button type="button" id="full">Full screen</button>
           <button type="button" id="again">Restart</button>
         </span>

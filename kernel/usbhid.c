@@ -209,6 +209,14 @@ static void hid_keyboard(int slot, const u8 *r, int len)
 
 	hid_raw(r, prev[idx], mods, prev_mods[idx]);
 
+	for (i = 2; i < 8; i++)
+		if (r[i] > 1)
+			kbd_logo_off();
+	if ((mods ^ prev_mods[idx]) & 0x88)
+		kbd_logo((mods & 0x88) != 0);
+	if (mods & 0x77)
+		kbd_logo_off();
+
 	for (i = 0; i < 6; i++)
 		prev[idx][i] = r[i + 2];
 	prev_mods[idx] = mods;

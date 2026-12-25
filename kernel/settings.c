@@ -394,6 +394,7 @@ void cfg_reset_all(void)
 
 	for (i = 0; i < S_COUNT; i++)
 		tbl[i].value = tbl[i].def;
+	dock_from(NULL);
 	apply(S_THEME);
 	apply(S_SCALE);
 	gui_refit();
@@ -404,20 +405,22 @@ void cfg_reset_all(void)
  * from there, a moment later, along with anything else that changed. */
 int cfg_write_file(void)
 {
-	char out[1600];
+	char out[2400];
 	char vbuf[16];
 	int i, n = 0;
 
 	n += snprintf(out + n, sizeof(out) - n,
 		      "# Orvix settings\n"
 		      "# read back at boot; edit by hand if you like\n\n");
-	for (i = 0; i < S_COUNT && n < (int)sizeof(out) - 80; i++) {
+	for (i = 0; i < S_COUNT && n < (int)sizeof(out) - 480; i++) {
 		if (!tbl[i].key)
 			continue;
 		n += snprintf(out + n, sizeof(out) - n, "%-22s %s\n",
 			      tbl[i].key, cfg_value_text(i, vbuf,
 							 sizeof(vbuf)));
 	}
+	n += snprintf(out + n, sizeof(out) - n, "%-22s %s\n", "dock.apps",
+		      dock_text());
 	return fs_write("settings.conf", out, (u32)n);
 }
 
@@ -486,7 +489,7 @@ static int cfg_read_file(void)
 	end = f->data + f->size;
 
 	while (p < end) {
-		char key[32], val[32];
+		char key[32], val[400];
 		int k = 0, v = 0, id, parsed;
 
 		while (p < end && (*p == ' ' || *p == '\t'))
@@ -517,6 +520,10 @@ static int cfg_read_file(void)
 
 		if (!k || !v)
 			continue;
+		if (!strcmp(key, "dock.apps")) {
+			dock_from(val);
+			continue;
+		}
 		id = cfg_find(key);
 		if (id < 0)
 			continue;
