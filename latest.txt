@@ -1,6 +1,6 @@
 orvix-update 1
-version 2.1.0
-file orvix-2.1.0.bin
-size 619520
-sha256 9f7ad2c893db16930baef00cfa73c2a31cd30a18f70cd86e8692f62c84ccd64e
-notes A Start menu that unfolds from the Orvix mark, and a dock with only what you keep on it
+version 2.2.0
+file orvix-2.2.0.bin
+size 639488
+sha256 2b648e9622ef52adb183fb70dc5ac98f45099b941d13dfc7295bd437102fe589
+notes Six more wallpapers, new windows, the time at the left of the dock and quick settings at the right
