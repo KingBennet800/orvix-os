@@ -133,7 +133,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/wallart.c kernel/glass.c kernel/vga.
         kernel/apps3.c kernel/apps4.c kernel/pci.c kernel/xhci.c \
         kernel/wadsrc.c kernel/doomapp.c kernel/usbhid.c kernel/ehci.c kernel/uhci.c \
         kernel/splash.c kernel/romfont.c \
-        kernel/e1000.c kernel/net.c kernel/crypto.c kernel/x509.c \
+        kernel/e1000.c kernel/ne2k.c kernel/net.c kernel/crypto.c kernel/x509.c \
         kernel/roots.c kernel/tls.c kernel/http.c \
         kernel/html.c kernel/browser.c kernel/opk.c kernel/proc.c kernel/store.c \
         kernel/storewin.c kernel/storelist.c kernel/update.c \

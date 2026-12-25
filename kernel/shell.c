@@ -920,7 +920,7 @@ static void cmd_net(int argc, char **argv)
 		kprintf("usage: net [renew]\n");
 		return;
 	}
-	kprintf("  card       %s\n", e1000_status());
+	kprintf("  card       %s\n", nic_status());
 	kprintf("  state      %s\n", net_state_text());
 	if (net_state() == NET_UP) {
 		ip_text(net_ip(), a, sizeof(a));

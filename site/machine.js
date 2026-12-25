@@ -41,14 +41,49 @@
     });
   };
 
+  /* ---- its internet. The PC has a network card, and v86 takes what Orvix sends
+   * to a site apart and asks for it here. A page may read what GitHub has, which
+   * is what the App Store wants. The rest goes through relay.php, which knows a
+   * few sites. Anything else gets a page that says so. */
+  var STORE = 'https://raw.githubusercontent.com/KingBennet800/orvix-os/updates/apps/';
+  function own(status, title, text) {
+    return { status: status, statusText: 'No', url: '', headers: { 'content-type': 'text/html; charset=utf-8' },
+      body: new Response('<title>' + title + '</title><h2>' + title + '</h2><p>' + text + '<h3>What does open</h3><ul>' +
+        '<li><a href="https://en.wikipedia.org/wiki/Main_Page">Wikipedia</a><li><a href="https://bennettholland.com/">bennettholland.com</a>' +
+        '<li><a href="https://example.com/">example.com</a></ul>').body };
+  }
+  var NO = {
+    site: ['Not in this demo', 'The demo only opens a few sites. <b>Install Orvix</b> and its browser opens any of them.'],
+    much: ['That is enough for now', 'The demo can only fetch so much, for everybody together. Try again in a minute, or <b>install Orvix</b>, which has no such limit.'],
+    long: ['Too big for this demo', 'Installed, Orvix takes files of any size it has room for.'],
+    slow: ['That took too long', 'The site did not answer in time. Try again?'],
+    down: ['The site did not answer', 'It may be down. Try again later?'],
+    send: ['Not in this demo', 'It can only read. Forms that send something, and signing in, need Orvix on a computer.']
+  };
+  function no(why) { var w = NO[why] || NO.down; return own(why === 'much' ? 429 : 403, w[0], w[1]); }
+  function online(url, how) {
+    var u = String(url).replace(/^http:/, 'https:'), ask = {};
+    if (how && how.method && !/^get$/i.test(how.method)) return Promise.resolve(no('send'));
+    if (u.indexOf(STORE) === 0) return fetch(u, { credentials: 'omit' });
+    ask = { credentials: 'omit', headers: { 'X-Orvix': '1' } };
+    if (how && how.headers && how.headers.get('accept')) ask.headers.Accept = how.headers.get('accept');
+    return fetch('relay.php?u=' + encodeURIComponent(u), ask).then(function (r) {
+      var h = r.headers, is = h.get('x-relay-status'), out = {};
+      if (!is) return no(h.get('x-relay-why'));
+      [['content-type', 'type'], ['location', 'location'], ['content-disposition', 'file']].forEach(function (k) { var v = h.get('x-relay-' + k[1]); if (v) out[k[0]] = v; });
+      return { status: +is, statusText: 'OK', url: u, headers: out, body: r.body, arrayBuffer: function () { return r.arrayBuffer(); } };
+    }, function () { return no('down'); });
+  }
+
   function boot() {
     state('booting'); homed = 0; line = ''; line_ = []; buttons = [false, false, false];
     emu = new window.V86({
       wasm_fn: function (env) { return WebAssembly.instantiate(code, env).then(function (m) { return m.instance.exports; }); }, memory_size: 64 << 20, vga_memory_size: (small ? 2 : 16) << 20,
       screen_container: $('vga'), bios: { url: 'machine/seabios.bin' }, vga_bios: { url: 'machine/vgabios.bin' },
-      hda: { buffer: disk.slice(0) }, disable_speaker: false, autostart: true
+      hda: { buffer: disk.slice(0) }, disable_speaker: false, autostart: true,
+      net_device: { type: 'ne2k', relay_url: 'fetch' }
     });
-    emu.add_listener('emulator-ready', function () { emu.keyboard_set_enabled(false); emu.mouse_set_enabled(false); listen(); });
+    emu.add_listener('emulator-ready', function () { if (emu.network_adapter) emu.network_adapter.fetch = online; emu.keyboard_set_enabled(false); emu.mouse_set_enabled(false); listen(); });
     emu.add_listener('serial0-output-byte', function (b) {
       if (b === 13) return;
       if (b !== 10) { line += String.fromCharCode(b); return; }
@@ -60,7 +95,7 @@
       var size = /^\[orvix\] layout (\d+) (\d+)(?: (\d+) (\d+))?/.exec(t);
       if (size) { if (W !== +size[1] || H !== +size[2]) homed = 0; W = +size[1]; H = +size[2]; term = size[3] ? [+size[3], +size[4]] : null; return; }
       if (M.state !== 'live' && /^\[|^cpu|^memory|^display/.test(t)) say(t.replace(/\s+/g, ' '));
-      if (/desktop ready/.test(t)) setTimeout(function () { state('live'); say('Running, with 64 MB of memory. Your browser gives it no network.'); M.visible(want); if (later) { later = false; enter(); } }, 500);
+      if (/desktop ready/.test(t)) setTimeout(function () { state('live'); say('Running, with 64 MB of memory. The internet it has is a small one.'); M.visible(want); if (later) { later = false; enter(); } }, 500);
     });
   }
 

@@ -294,6 +294,12 @@ void update_check(int now)
 
 	if (state != ST_IDLE || ready)
 		return;
+#ifdef LIMITED
+	(void)now;			/* what is there is not for a demo */
+	next_at = timer_ms() + NEXT_CHECK;
+	done("The demo is always the newest version");
+	return;
+#endif
 	next_at = timer_ms() + NEXT_CHECK;
 	by_hand = install = now;
 	no = on_trial ? "This version is still on trial: ask in a moment" :

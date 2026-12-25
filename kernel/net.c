@@ -63,6 +63,11 @@ static int ip_silly(u32 ip)
  * any other that is not reachable from the internet. */
 int ip_near(u32 ip)
 {
+#ifdef LIMITED
+	/* The network of the demo is one that its page makes up, and every
+	 * site is at the same address on it. There is nothing near. */
+	return ip_silly(ip);
+#endif
 	return ip_silly(ip) || ip >> 24 == 10 || ip >> 20 == 0xac1 ||
 	       ip >> 16 == 0xc0a8 || ip >> 16 == 0xa9fe ||
 	       ip >> 22 == (100u << 2 | 1) || ip >> 17 == 0xc612 >> 1 ||
@@ -85,9 +90,9 @@ static u8 pkt[1600];
 static void eth_send(u8 *frame, const u8 *to, u16 type, u32 n)
 {
 	memcpy(frame, to, 6);
-	memcpy(frame + 6, e1000_mac(), 6);
+	memcpy(frame + 6, nic_mac(), 6);
 	put16(frame + 12, type);
-	if (e1000_send(frame, n)) {
+	if (nic_send(frame, n)) {
 		n_tx++;
 		b_tx += n;
 	}
@@ -115,7 +120,7 @@ static void arp_send(int op, const u8 *to_mac, u32 to_ip)
 	a[4] = 6;
 	a[5] = 4;
 	put16(a + 6, (u32)op);
-	memcpy(a + 8, e1000_mac(), 6);
+	memcpy(a + 8, nic_mac(), 6);
 	put32(a + 14, my_ip);
 	memset(a + 18, 0, 6);
 	if (op == 2)
@@ -386,7 +391,7 @@ static void dhcp_send(void)
 	put16(b + 10, renew ? 0 : 0x8000);	/* answer to everyone */
 	if (renew)
 		put32(b + 12, my_ip);
-	memcpy(b + 28, e1000_mac(), 6);
+	memcpy(b + 28, nic_mac(), 6);
 	put32(b + 236, 0x63825363);
 	o = b + 240;
 	*o++ = 53; *o++ = 1;
@@ -421,7 +426,7 @@ static void dhcp_in(const u8 *b, u32 n)
 	int type = 0;
 
 	if (n < 241 || b[0] != 2 || get32(b + 4) != dh.xid ||
-	    get32(b + 236) != 0x63825363 || memcmp(b + 28, e1000_mac(), 6))
+	    get32(b + 236) != 0x63825363 || memcmp(b + 28, nic_mac(), 6))
 		return;
 	while (i < n && b[i] != 255) {
 		const u8 *v = b + i + 2;
@@ -1136,6 +1141,19 @@ static void tcp_in(u32 from, const u8 *h, u32 n)
 	tcp_push(t);
 }
 
+/* Says at once what has arrived. Some of them wait to hear that before they
+ * send any more. Not when it is only piling up, though: then it can wait for
+ * the timer, and for somebody to read it. */
+static void tcp_answer(void)
+{
+	int i;
+
+	for (i = 0; i < NTCP; i++)
+		if (tcbs[i].state != T_FREE && tcbs[i].state != T_DEAD &&
+		    tcbs[i].ack_due && tcbs[i].rx_n < RX_CAP / 2)
+			tcp_out(&tcbs[i], F_ACK, tcbs[i].nxt, 0, 0);
+}
+
 static void tcp_timer(void)
 {
 	int i;
@@ -1187,6 +1205,12 @@ static void tcp_timer(void)
 			t->nudges++;
 			t->ack_due = 1;
 		}
+#ifdef LIMITED
+		/* v86 does not look at how much room there is, and does not
+		 * send again what there was none for. It does wait for this. */
+		if (t->rx && RX_CAP - t->rx_n < 4096)
+			continue;
+#endif
 		if (t->ack_due)
 			tcp_out(t, F_ACK, t->nxt, 0, 0);
 	}
@@ -1256,10 +1280,12 @@ void net_poll(void)
 	static u32 last, link_at;
 	static int linked;
 	u32 now;
+	int i;
 
 	if (!present)
 		return;
-	e1000_poll(frame_in);
+	for (i = 0; i < 48 && nic_poll(frame_in); i++)
+		tcp_answer();
 	now = timer_ms();
 	if (now == last)
 		return;
@@ -1267,7 +1293,7 @@ void net_poll(void)
 
 	if (past(link_at)) {
 		link_at = now + 500;
-		if (e1000_link() != linked) {
+		if (nic_link() != linked) {
 			linked = !linked;
 			if (linked) {
 				dhcp_start();
@@ -1287,25 +1313,25 @@ void net_poll(void)
 
 void net_init(void)
 {
-	present = e1000_init();
+	present = nic_init();
 }
 
 void net_renew(void)
 {
-	if (present && e1000_link())
+	if (present && nic_link())
 		dhcp_start();
 }
 
 int net_state(void)
 {
-	return !present ? NET_NONE : !e1000_link() ? NET_NOLINK
+	return !present ? NET_NONE : !nic_link() ? NET_NOLINK
 	     : up ? NET_UP : NET_ASKING;
 }
 
 const char *net_state_text(void)
 {
 	switch (net_state()) {
-	case NET_NONE:   return e1000_status();
+	case NET_NONE:   return nic_status();
 	case NET_NOLINK: return "the cable is not plugged in";
 	case NET_ASKING: return "asking for an address";
 	default:         return "connected";

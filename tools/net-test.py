@@ -189,6 +189,11 @@ class Web(http.server.BaseHTTPRequestHandler):
         elif p in PICS:
             time.sleep(.2)              # so that they overlap
             self.reply(PICS[p], Content_Type="image/x")
+        elif p == "/menu":              # a long one, and a way past it
+            self.reply(b"<a href='#main'>Jump to content</a>"
+                       b"<img src=/red.png>" + b"<p>A menu" * 90 +
+                       b"<h1 id=main>About</h1><img src=/far.png>" +
+                       b"<p>Text" * 90, Content_Type="text/html")
         elif p == "/pics":
             self.reply(GALLERY, Content_Type="text/html")
         elif p == "/silent":
@@ -595,7 +600,7 @@ def fetches(m, group, rows, seconds=60):
 
 def group_cards():
     ok = True
-    for model in ("e1000", "e1000e"):
+    for model in ("e1000", "e1000e", "ne2k_pci"):
         m = Machine("card-" + model, model)
         t = m.cmd("net")
         ok &= report("10.0.2.15" in t, "cards", f"{model}: an address", t)
@@ -738,6 +743,11 @@ def group_pictures():
     ok &= report(seen("GET /ok?blue", at), "pictures", "one that is a link")
     time.sleep(1)
     on_screen("gone with the page", RED_PNG, BLUE_GIF, there=False)
+    m.key("ctrl-l")
+    m.type(f"http://a.test:{PORT['pics']}/menu\n")
+    on_screen("opens at what it is about", FAR_PNG)
+    m.key("home")
+    on_screen("with the menu above", RED_PNG)
     m.key("ctrl-l")
     m.type(f"http://a.test:{PORT['pics']}/red.png\n")
     on_screen("one on its own", RED_PNG)

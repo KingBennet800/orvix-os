@@ -15,14 +15,26 @@
 #include "pdf.h"
 #include "files.h"
 
-#define BAR_H   48
+#ifdef LIMITED
+#define NOTE_H  32			/* that this one is limited */
+#else
+#define NOTE_H  0
+#endif
+#define TOOLS_H 48
+#define BAR_H   (TOOLS_H + NOTE_H)
 #define FOOT_H  28
 #define PAD     22
 #define HIST    24
 #define BODY_MAX body_max()		/* a page or a file, unpacked */
 #define PICS    96			/* on one page */
 #define FETCHES 3			/* at one time */
+#ifdef LIMITED
+#define SEARCH  "https://en.wikipedia.org/w/index.php"
+#define SEARCH_Q "search"
+#else
 #define SEARCH  "https://html.duckduckgo.com/html/"
+#define SEARCH_Q "q"
+#endif
 
 enum { FROM_US, FROM_FILE, FROM_WEB };		/* whose page it is */
 enum { GO_NEW, GO_HIST };
@@ -175,6 +187,24 @@ static void to_fragment(const char *url)
 	lay_out();
 	y = doc_anchor(&B->doc, p + 1);
 	if (y >= 0)
+		B->scroll = y;
+	clamp_scroll();
+}
+
+/* Some sites put a long menu first, and a link in front of it for people who
+ * cannot see that it is one: "Jump to content". Here the menu is all there is
+ * to see, so that link is taken for you. The menu is above. */
+static void skip_menu(void)
+{
+	struct node *n = doc_foc(&B->doc, 1);
+	char to[80];
+	int y;
+
+	if (!n || n->field || !doc_attr(n, "href", to, sizeof(to)) ||
+	    to[0] != '#' || !to[1])
+		return;
+	y = doc_anchor(&B->doc, to + 1);
+	if (y > view_h())
 		B->scroll = y;
 	clamp_scroll();
 }
@@ -496,6 +526,8 @@ static void show(const char *src, u32 n, int plain, const char *charset,
 	if (B->how == GO_HIST) {
 		B->scroll = B->aim = B->hist[B->hat].scroll;
 		clamp_scroll();
+	} else if (from == FROM_WEB && !strchr(B->url, '#')) {
+		skip_menu();
 	} else {
 		to_fragment(B->url);
 	}
@@ -546,9 +578,31 @@ static void page_start(void)
 
 	n = put(n, "<title>Orvix Browser (Beta)</title>"
 		   "<h1>Orvix Browser <small>Beta</small></h1>"
-		   "<form action='" SEARCH "'><input name=q size=36 "
-		   "placeholder='Search the web'> <input type=submit "
-		   "value=Search></form><p><small>");
+		   "<form action='" SEARCH "'><input name=" SEARCH_Q
+		   " size=36 placeholder='Search "
+#ifdef LIMITED
+		   "Wikipedia"
+#else
+		   "the web"
+#endif
+		   "'> <input type=submit value=Search></form><p><small>");
+#ifdef LIMITED
+	(void)a;
+	n = put(n, net_state() == NET_UP ? "Connected, through the web page "
+		   "this demo is in" : "No network yet");
+	n = put(n, ".</small><h3>This demo is limited</h3><p>A few sites open "
+		"here, and no others: a web page cannot go anywhere it likes. "
+		"It cannot send forms or sign in either. <b>Install Orvix</b> "
+		"and its browser goes to any site by itself."
+		"<h3>What opens</h3><ul>"
+		"<li><a href='https://en.wikipedia.org/wiki/Main_Page'>"
+		"Wikipedia</a>, in any language"
+		"<li><a href='https://en.wikipedia.org/wiki/Operating_system'>"
+		"What an operating system is</a>, for one"
+		"<li><a href='https://bennettholland.com/'>bennettholland.com"
+		"</a>, where Orvix is from"
+		"<li><a href='https://example.com/'>example.com</a></ul>");
+#else
 	if (net_state() == NET_UP) {
 		ip_text(net_ip(), a, sizeof(a));
 		n = put(n, "Connected. This computer is ");
@@ -565,6 +619,7 @@ static void page_start(void)
 		"<li><a href='https://text.npr.org/'>NPR, text only</a>"
 		"<li><a href='https://lite.cnn.com/'>CNN Lite</a>"
 		"<li><a href='https://example.com/'>example.com</a></ul>");
+#endif
 	for (i = 0; i < fs_count() && k < 20; i++) {
 		const char *f = fs_at(i)->name;
 		int l = (int)strlen(f);
@@ -996,7 +1051,7 @@ static void go_typed(void)
 	} else if (fs_find(p)) {
 		snprintf(u, sizeof(u), "file:%s", p);
 	} else if (words || (!dots && !*q)) {
-		n = snprintf(u, sizeof(u), "%s?q=", SEARCH);
+		n = snprintf(u, sizeof(u), "%s?" SEARCH_Q "=", SEARCH);
 		for (; *p && n < URL_MAX - 5; p++) {
 			char c = *p;
 
@@ -1243,6 +1298,12 @@ static void tool(int x, int y, int what, int on)
 	}
 }
 
+#ifdef LIMITED
+#define TOLD "Via this page"		/* it was not Orvix that checked */
+#else
+#define TOLD "Not secure"
+#endif
+
 static void draw_bar(struct window *w)
 {
 	int x, wd, y = w->y + 9, tx, room;
@@ -1265,8 +1326,8 @@ static void draw_bar(struct window *w)
 		fb_round_frame_aa(x + 13, y + 8, 7, 10, 3, C_OK, 255, 2);
 		tx = x + 30;
 	} else if (!B->editing && !B->loading && B->tell) {
-		fb_text_f(tx, y + 6, "Not secure", FONT_UI_BOLD, C_TEXT_2);
-		tx += fb_text_wf("Not secure", FONT_UI_BOLD) + 10;
+		fb_text_f(tx, y + 6, TOLD, FONT_UI_BOLD, C_TEXT_2);
+		tx += fb_text_wf(TOLD, FONT_UI_BOLD) + 10;
 	}
 	room = x + wd - 10 - tx;
 	if (B->editing) {
@@ -1299,6 +1360,20 @@ static void draw_bar(struct window *w)
 		else
 			ui_text_fit(tx, y + 6, room, s, FONT_UI, C_TEXT);
 	}
+#ifdef LIMITED
+	{
+		int ny = w->y + TOOLS_H, cw = fb_text_wf("Limited", FONT_UI_BOLD)
+					      + 16;
+
+		fb_fill(w->x, ny, w->w, NOTE_H - 1, C_CHIP);
+		fb_round_rect_aa(w->x + 12, ny + 5, cw, 21, 6, C_FILL, 255);
+		fb_text_f(w->x + 20, ny + 6, "Limited", FONT_UI_BOLD,
+			  ui_primary_ink());
+		ui_text_fit(w->x + 12 + cw + 10, ny + 6, w->w - cw - 34,
+			    "This is a demo, and only a few sites open in it. "
+			    "Install Orvix to open any site.", FONT_UI, C_TEXT);
+	}
+#endif
 	ui_hairline(w->x, w->y + BAR_H - 1, w->w);
 	if (B->loading) {
 		int k = B->h.step * 9 + 6;
@@ -1408,6 +1483,8 @@ static void click(struct window *w, int x, int y, int down, int dbl)
 		B->grab = 0;
 		return;
 	}
+	if (y >= TOOLS_H && y < BAR_H)
+		return;
 	if (y < BAR_H) {
 		addr_box(w, &ax, &aw);
 		if (ui_hit(x, y, 12, 9, 30, 30))

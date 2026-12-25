@@ -334,7 +334,11 @@ static void set_safe(int i, int x, int y, int w, int h)
 			  "would run data");
 		break;
 	case 4:
+#ifdef LIMITED
+		strcpy(b, "In the demo, this web page gets them");
+#else
 		strcpy(b, "Those with https have to prove who they are");
+#endif
 		break;
 	default:
 		good = cfg(S_UPDATE) != 2;

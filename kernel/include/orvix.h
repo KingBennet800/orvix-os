@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "2.2.0"
+#define ORVIX_VERSION "2.3.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "Six more wallpapers, new windows, the time at the left of the dock and quick settings at the right"
+#define ORVIX_NEWS "Web pages open at what they are about, not at their menu, and Orvix knows one more kind of network card"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
