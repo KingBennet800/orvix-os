@@ -16,6 +16,7 @@
  * that rectangle.
  */
 #include "gui.h"
+#include "start.h"
 #include "icon.h"
 #include "glass.h"
 #include "picture.h"
@@ -1118,9 +1119,9 @@ void rail_drop(int app)
 /* Tile height is computed, not fixed: every installed application has to
  * reach the rail without it scrolling or running off the bottom, so the
  * tiles close up as more are installed. */
-static int rail_tile = 44;
+static int tile_size = 44;
 
-#define RAIL_TILE rail_tile
+#define RAIL_TILE tile_size
 #define RAIL_TOP  64
 #define RAIL_FOOT 116			/* system tile plus the clock */
 #define RAIL_RULE 13			/* room for the rule between groups */
@@ -1134,8 +1135,76 @@ static int rail_visible(int i)
  * the system menu has as well. Search and the menu still open those. */
 static int rail_short;
 
+/* What the dock keeps, by name and with commas between: an application from
+ * the store may not be here yet when this is read. Anything else is on the
+ * dock for as long as it is open. */
+#define DOCK_USUAL "Terminal,Files,Browser,Notepad,Calendar,Preview,Paint," \
+		   "App Store,Settings"
+static char dock_names[400] = DOCK_USUAL;
+
+static char *dock_find(const char *name)
+{
+	int l = (int)strlen(name);
+	char *p = dock_names;
+
+	while (*p) {
+		if (!strncmp(p, name, (size_t)l) && (!p[l] || p[l] == ','))
+			return p;
+		while (*p && *p != ',')
+			p++;
+		if (*p)
+			p++;
+	}
+	return NULL;
+}
+
+int dock_keeps(int i)
+{
+	return dock_find(rail[i].name) != NULL;
+}
+
+void dock_keep(int i, int on)
+{
+	const char *name = rail[i].name;
+	char *p = dock_find(name);
+	int l = (int)strlen(name), n = (int)strlen(dock_names);
+
+	if (on && !p && n + l + 2 < (int)sizeof(dock_names)) {
+		if (n)
+			dock_names[n++] = ',';
+		strcpy(dock_names + n, name);
+	} else if (!on && p) {
+		char *next = p + l + (p[l] == ',');
+
+		memmove(p, next, strlen(next) + 1);
+		n = (int)strlen(dock_names);
+		if (n && dock_names[n - 1] == ',')
+			dock_names[n - 1] = '\0';
+	}
+	cfg_write_file();
+	gui_invalidate();
+}
+
+/* For settings.conf. "none" is a dock with only what is open. */
+const char *dock_text(void)
+{
+	return dock_names[0] ? dock_names : "none";
+}
+
+void dock_from(const char *text)
+{
+	if (!text)
+		text = DOCK_USUAL;
+	strzcpy(dock_names, strcmp(text, "none") ? text : "",
+		sizeof(dock_names));
+}
+
+static struct window *rail_window(int i);
+
 static int rail_shown(int i)
 {
+	if (NEW_LOOK)
+		return rail_visible(i) && (dock_keeps(i) || rail_window(i));
 	return rail_visible(i) &&
 	       !(rail_short && (rail[i].open == lx_pkg ||
 				rail[i].open == lx_about));
@@ -1162,6 +1231,7 @@ static struct window *rail_window(int i)
 
 /* For Search: what is on the rail, by number. NULL for one that is not. */
 int rail_entries(void) { return NRAIL; }
+int rail_group(int i)  { return rail[i].group; }
 
 const char *rail_entry(int i)
 {
@@ -1210,6 +1280,8 @@ void gui_refit(void)
 
 	if (!running)
 		return;
+	start_hide();
+	sheet_open = 0;
 	rail_layout();
 	work_area(&x, &y, &w, &h);
 	for (i = 0; i < wcount; i++) {
@@ -1227,48 +1299,43 @@ void gui_refit(void)
 }
 
 /* The dock: the mark, the applications, the system tile and the clock. */
-#define DOCK_LEAD 56
-#define DOCK_TAIL 124
+#define DOCK_LEAD 60
+#define DOCK_TAIL 76
 
 static int dock_x, dock_w;
+static u8  dock_order[RAIL_MAX];	/* left to right */
+static int dock_n, dock_kept;
 
 static void dock_layout(void)
 {
-	int i, n, rules, last, avail, step = 52, x;
+	int i, avail, step = 52, x, rule;
 
-	for (rail_short = 0; ; rail_short = 1) {
-		n = rules = 0;
-		last = -1;
-		for (i = 0; i < NRAIL; i++) {
-			if (!rail_shown(i))
-				continue;
-			rules += last >= 0 && rail[i].group != last;
-			last = rail[i].group;
-			n++;
-		}
-		avail = fb_width() - RAIL_PAD * 2 - DOCK_LEAD - DOCK_TAIL -
-			rules * RAIL_RULE;
-		if (rail_short || n == 0 || avail / n >= 30)
-			break;
-	}
-	if (n > 0 && avail / n < step)
-		step = avail / n;
+	/* What it keeps, and after a rule what is open besides. */
+	dock_n = 0;
+	for (i = 0; i < NRAIL; i++)
+		if (rail_shown(i) && dock_keeps(i))
+			dock_order[dock_n++] = (u8)i;
+	dock_kept = dock_n;
+	for (i = 0; i < NRAIL; i++)
+		if (rail_shown(i) && !dock_keeps(i))
+			dock_order[dock_n++] = (u8)i;
+	rule = dock_kept && dock_kept < dock_n ? RAIL_RULE : 0;
+
+	avail = fb_width() - RAIL_PAD * 2 - DOCK_LEAD - DOCK_TAIL - rule;
+	if (dock_n > 0 && avail / dock_n < step)
+		step = avail / dock_n;
 	if (step < 22)
 		step = 22;
-	rail_tile = step - (step > 40 ? 8 : 4);
-	dock_w = DOCK_LEAD + n * step + rules * RAIL_RULE + DOCK_TAIL;
+	tile_size = step - (step > 40 ? 8 : 4);
+	dock_w = DOCK_LEAD + dock_n * step + rule + DOCK_TAIL;
 	dock_x = (fb_width() - dock_w) / 2;
 
-	x = dock_x + DOCK_LEAD + (step - rail_tile) / 2;
-	last = -1;
-	for (i = 0; i < NRAIL; i++) {
-		if (!rail_shown(i))
-			continue;
-		if (last >= 0 && rail[i].group != last)
-			x += RAIL_RULE;
-		last = rail[i].group;
-		rail[i].x = x;
-		rail[i].y = DOCK_Y + (DOCK_H - rail_tile) / 2;
+	x = dock_x + DOCK_LEAD + (step - tile_size) / 2;
+	for (i = 0; i < dock_n; i++) {
+		if (i == dock_kept)
+			x += rule;
+		rail[dock_order[i]].x = x;
+		rail[dock_order[i]].y = DOCK_Y + (DOCK_H - tile_size) / 2;
 		x += step;
 	}
 }
@@ -1301,7 +1368,7 @@ static void rail_layout(void)
 		step = avail / n;
 	if (step < 20)
 		step = 20;
-	rail_tile = step < 24 ? 20 : step - 4;
+	tile_size = step < 24 ? 20 : step - 4;
 
 	y = RAIL_Y + RAIL_TOP;
 	last = -1;
@@ -1339,6 +1406,15 @@ static u32 logo_next;
  * the mark, so the animation must not change the widths. */
 static const int logo_y[3] = { 0, 8, 16 };
 static const int logo_w[3] = { 28, 16, 28 };
+
+/* A stroke of the mark, where it is on the dock. */
+void dock_stroke(int k, struct rect *r)
+{
+	r->x = dock_x + 32 - logo_w[k] / 2;
+	r->y = DOCK_Y + DOCK_H / 2 - 10 + logo_y[k];
+	r->w = logo_w[k];
+	r->h = 4;
+}
 
 static void draw_logo(int rx, int rw, int top)
 {
@@ -1536,13 +1612,14 @@ static void rail_mark(int i, int cx, int cy, u32 ink)
 	}
 }
 
-/* The tile of entry i, or of the system menu, as far as it can be clicked. */
+/* The tile of entry i, or after the last of them what opens the menu, as
+ * far as it can be clicked. On the dock that is the mark. */
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
 	if (NEW_LOOK) {
-		*x = i < NRAIL ? rail[i].x - 2 : dock_x + dock_w - DOCK_TAIL;
+		*x = i < NRAIL ? rail[i].x - 2 : dock_x;
 		*y = DOCK_Y;
-		*w = i < NRAIL ? RAIL_TILE + 4 : 48;
+		*w = i < NRAIL ? RAIL_TILE + 4 : DOCK_LEAD - 2;
 		*h = DOCK_H;
 		return;
 	}
@@ -1600,11 +1677,24 @@ static void tile_picture(int i, int cx, int cy, int s, int dim)
 		rail_mark(rail[i].mark, cx, cy, C_WHITE);
 }
 
+/* The same, and a small padlock on one the web page keeps back. */
+void rail_tile(int i, int cx, int cy, int s, int locked)
+{
+	tile_picture(i, cx, cy, s, locked);
+	if (locked) {
+		int lx = cx + s / 2 - 9, ly = cy + s / 2 - 12;
+
+		fb_circle(lx + 3, ly + 4, 9, C_WIN, 255);
+		fb_round_frame_aa(lx, ly - 2, 7, 9, 3, C_TEXT, 255, 1);
+		fb_round_rect_aa(lx - 2, ly + 2, 11, 8, 2, C_TEXT, 255);
+	}
+}
+
 static void draw_dock(void)
 {
 	struct rtc_time t;
 	char hm[16], day[16];
-	int i, last = -1, cy = DOCK_Y + DOCK_H / 2, x, y, w, h;
+	int k, i, cy = DOCK_Y + DOCK_H / 2, x, y, w;
 	u32 ink, round;
 	int lit = logo_step >= 3 ? 0 : logo_step;
 
@@ -1620,43 +1710,42 @@ static void draw_dock(void)
 	}
 
 	ink = glass_ink(dock_x + 16, cy - 12, 32, 24, C_TEXT_2, &round);
+	if (rail_hot == NRAIL && !start_is_open())
+		fb_round_rect_aa(dock_x + 9, cy - 23, 46, 46, 14, ink, 30);
 	for (i = 0; i < 3; i++) {
-		x = dock_x + 32 - logo_w[i] / 2;
-		y = cy - 10 + logo_y[i];
+		struct rect r;
+
+		dock_stroke(i, &r);
+		if (start_is_open()) {	/* they are up there */
+			fb_round_rect_aa(r.x, r.y, r.w, r.h, 2, ink, 60);
+			continue;
+		}
 		if (round)
-			fb_round_rect_aa(x - 1, y - 1, logo_w[i] + 2, 6, 3,
+			fb_round_rect_aa(r.x - 1, r.y - 1, r.w + 2, 6, 3,
 					 round, 255);
-		fb_round_rect_aa(x, y, logo_w[i], 4, 2,
+		fb_round_rect_aa(r.x, r.y, r.w, r.h, 2,
 				 i == lit && (round || !LIQUID) ? C_ACCENT :
 				 ink, 255);
 	}
+	if (update_pending())
+		fb_circle(dock_x + 50, cy - 14, 4, C_ACCENT, 255);
 	if (cfg(S_CAPS) && kbd_caps())
 		fb_round_rect_aa(dock_x + 18, cy + 18, 28, 3, 1, C_WARN, 255);
 
-	for (i = 0; i < NRAIL; i++) {
+	for (k = 0; k < dock_n; k++) {
 		struct window *p;
-		int hot = rail_hot == i, kept = kept_back(rail[i].name);
 		int s = RAIL_TILE;
 
-		if (!rail_shown(i))
-			continue;
+		i = dock_order[k];
 		x = rail[i].x;
-		y = rail[i].y - (hot ? 3 : 0);
-		if (last >= 0 && rail[i].group != last)
+		y = rail[i].y - (rail_hot == i ? 3 : 0);
+		if (k && k == dock_kept)
 			fb_fill_alpha(x - RAIL_RULE / 2 - 5, cy - 14, 1, 28,
 				      glass_ink(x - RAIL_RULE / 2 - 7, cy - 14,
 						5, 28, C_TEXT, &round), 60);
-		last = rail[i].group;
 
-		tile_picture(i, x + s / 2, y + s / 2, s, kept);
-		if (kept) {			/* a small padlock */
-			int lx = x + s - 9, ly = y + s - 12;
-
-			fb_circle(lx + 3, ly + 4, 9, C_WIN, 255);
-			fb_round_frame_aa(lx, ly - 2, 7, 9, 3, C_TEXT, 255, 1);
-			fb_round_rect_aa(lx - 2, ly + 2, 11, 8, 2, C_TEXT,
-					 255);
-		}
+		rail_tile(i, x + s / 2, y + s / 2, s,
+			       kept_back(rail[i].name));
 
 		/* Under the one you are in, a line; one that is open
 		 * somewhere else has a dot. */
@@ -1673,35 +1762,29 @@ static void draw_dock(void)
 					    8, 5, C_TEXT_2, &round), 255);
 	}
 
-	tile_box(NRAIL, &x, &y, &w, &h);
-	ink = glass_ink(x + 8, cy - 14, 34, 28, C_TEXT, &round);
-	fb_fill_alpha(x, cy - 14, 1, 28, ink, 60);
-	if (rail_hot == NRAIL || sheet_open)
-		fb_round_rect_aa(x + 6, cy - 18, 38, 36, 12, ink, 30);
-	for (i = -1; i < 2; i++) {
-		if (round)
-			fb_circle(x + 25 + i * 7, cy, 3, round, 255);
-		fb_circle(x + 25 + i * 7, cy, 2, ink, 255);
-	}
-	if (update_pending())
-		fb_circle(x + 38, cy - 12, 3, C_ACCENT, 255);
+	x = dock_x + dock_w - DOCK_TAIL + 4;
+	fb_fill_alpha(x, cy - 14, 1, 28,
+		      glass_ink(x - 2, cy - 14, 5, 28, C_TEXT, &round), 60);
 
 	rtc_read(&t);
 	clock_words(&t, hm, day, sizeof(hm));
-	x += 49;
+	x += 5;
 	ink = glass_ink(x, cy - 18, 56, 36, C_TEXT, &round);
 	glass_words(x + (56 - fb_text_wf(hm, FONT_UI_BOLD)) / 2, cy - 18, hm,
 		    FONT_UI_BOLD, ink, round);
 	glass_words(x + (56 - fb_text_wf(day, FONT_UI)) / 2, cy, day, FONT_UI,
 		    LIQUID && !cpu_light() ? ink : C_TEXT_2, round);
 
-	if (rail_hot >= 0 && rail_hot < NRAIL) {	/* its name, above */
-		const char *name = rail[rail_hot].name;
+	if (rail_hot >= 0 && !start_is_open()) {	/* its name, above */
+		const char *name = rail_hot < NRAIL ? rail[rail_hot].name :
+				   "Start";
+		int mid = rail_hot < NRAIL ? rail[rail_hot].x + RAIL_TILE / 2 :
+			  dock_x + 32;
 		int beta = is_beta(name);
 		int tw = fb_text_wf(name, FONT_UI_BOLD);
 
 		w = tw + 28 + (beta ? 54 : 0);
-		x = rail[rail_hot].x + RAIL_TILE / 2 - w / 2;
+		x = mid - w / 2;
 		if (x < 8)
 			x = 8;
 		if (x + w > fb_width() - 8)
@@ -1905,6 +1988,8 @@ static int rail_nth_visible(int n)
 {
 	int i;
 
+	if (NEW_LOOK)
+		return n < dock_n ? dock_order[n] : -1;
 	for (i = 0; i < NRAIL; i++)
 		if (rail_shown(i) && n-- == 0)
 			return i;
@@ -2120,7 +2205,8 @@ static void draw_window(struct window *w, int focused, int hotc)
 }
 
 /* ------------------------------------------------------------------ *
- * System sheet - what a menu bar used to be for
+ * System sheet - what a menu bar used to be for. In the look from before
+ * 2.0, that is; the other one has the Start menu (start.c).
  * ------------------------------------------------------------------ */
 struct sheet_item {
 	const char *label;
@@ -2131,7 +2217,10 @@ struct sheet_item {
 static void sh_pkg(void)   { sheet_open = 0; app_store(); }
 static void sh_updates(void) { sheet_open = 0; app_updates(); }
 static void sh_about(void) { sheet_open = 0; app_about(); }
+static void sh_tidy(void);
 static void sh_set(void)   { sheet_open = 0; app_settings(); }
+
+void gui_tidy(void) { sh_tidy(); }
 
 /* Un-minimise everything and lay it out in a tidy cascade. */
 static void sh_tidy(void)
@@ -2243,13 +2332,6 @@ static void sheet_rect(int *x, int *y, int *w, int *h)
 {
 	*w = 360;
 	*h = 34 + NSHEET * SH_ROW + 8;
-	if (NEW_LOOK) {
-		*x = dock_x + dock_w - *w;
-		*y = DOCK_Y - 12 - *h;
-		if (*y < 8)
-			*y = 8;
-		return;
-	}
 	*x = RAIL_LEFT ? RAIL_X + RAIL_W + 10 : RAIL_X - *w - 10;
 	*y = RAIL_Y + RAIL_H - 104 - *h + RAIL_TILE;
 	if (*y < RAIL_Y)
@@ -2266,10 +2348,7 @@ static void draw_sheet(void)
 
 	if (cfg(S_SHADOWS))
 		fb_shadow(x, y, w, h, 14, 30, 12);
-	if (NEW_LOOK)
-		fb_frost(x, y, w, h, 14, C_WIN, 205);
-	else
-		fb_round_rect_aa(x, y, w, h, 14, C_WIN, 255);
+	fb_round_rect_aa(x, y, w, h, 14, C_WIN, 255);
 	fb_round_frame_aa(x, y, w, h, 14, C_SEP, 255, 1);
 
 	ui_eyebrow(x + 18, y + 12, "system", C_TEXT_3);
@@ -2383,6 +2462,9 @@ static void focus_cycle(int back)
 static void gui_shortcut(int c)
 {
 	struct window *w = win_front();
+	int start_was = start_is_open();
+
+	start_hide();
 
 	/* `c` is the whole key with the Alt flag taken off, not a byte:
 	 * masking it to eight bits turned every arrow key into zero. */
@@ -2399,6 +2481,11 @@ static void gui_shortcut(int c)
 		focus_cycle(1);
 		return;
 	case ' ':
+		if (NEW_LOOK) {
+			if (!start_was)
+				start_show();
+			return;
+		}
 		sheet_open = !sheet_open;
 		sheet_hot = -1;
 		gui_invalidate();
@@ -2784,8 +2871,8 @@ static void frosted(int i, struct rect *r)
 		*r = (struct rect){ dock_x, DOCK_Y, dock_w, DOCK_H };
 	if (!NEW_LOOK)
 		return;
-	if (i == 1 && sheet_open)
-		sheet_rect(&r->x, &r->y, &r->w, &r->h);
+	if (i == 1)
+		start_rect(r);
 	if (i == 2 && note_on)
 		*r = (struct rect){ NOTE_X, NOTE_Y, NOTE_W, NOTE_H };
 }
@@ -2871,7 +2958,7 @@ static void paint_under(int top, struct rect r, int depth)
 static void compose(struct rect r)
 {
 	paint_under(wcount, r, 2);
-	if (!win_front())
+	if (!win_front() && !start_is_open())
 		draw_idle();
 	draw_snap_preview(1);		/* the outline, over them */
 	/* With a name showing beside it, there is no saying how wide it is. */
@@ -2880,6 +2967,7 @@ static void compose(struct rect r)
 		      : meets(&r, RAIL_X - 30, 0, RAIL_W + 60, fb_height())))
 		draw_rail();
 	draw_sheet();
+	start_draw();
 	draw_notice();
 	draw_carry();
 }
@@ -2983,6 +3071,16 @@ static void update_hover(int mx, int my)
 	int sh = sheet_open ? sheet_at(mx, my) : -1;
 	int idx;
 
+	if (start_is_open()) {
+		if (r != rail_hot) {
+			damage_tile(rail_hot);
+			damage_tile(r);
+			rail_hot = r;
+		}
+		cursor_want = CUR_ARROW;
+		start_hover(mx, my);
+		return;
+	}
 	if (sheet_open) {
 		if (sh != sheet_hot) { sheet_hot = sh; gui_invalidate(); }
 		if (r != rail_hot)   { rail_hot = r;   gui_invalidate(); }
@@ -3047,6 +3145,8 @@ static void update_hover(int mx, int my)
 	}
 }
 
+static int let_go;		/* that was not for a window to hear */
+
 static void handle_press(int mx, int my)
 {
 	u32 now = timer_ms();
@@ -3059,6 +3159,16 @@ static void handle_press(int mx, int my)
 	last_click_x = mx;
 	last_click_y = my;
 
+	if (start_is_open()) {
+		let_go = 1;
+		if (start_press(mx, my, 0))
+			return;
+		start_hide();
+		r = rail_at(mx, my);
+		if (r >= 0 && r < NRAIL)	/* on to the next thing */
+			rail_activate(r);
+		return;
+	}
 	if (sheet_open) {
 		int hit = sheet_at(mx, my);
 
@@ -3071,14 +3181,19 @@ static void handle_press(int mx, int my)
 
 	if (notice_press(mx, my))
 		return;
-	if (NEW_LOOK ? ui_hit(mx, my, dock_x, DOCK_Y, DOCK_LEAD, DOCK_H)
-		     : ui_hit(mx, my, RAIL_X, RAIL_Y, RAIL_W, RAIL_TOP - 4)) {
+	if (!NEW_LOOK && ui_hit(mx, my, RAIL_X, RAIL_Y, RAIL_W,
+				RAIL_TOP - 4)) {
 		app_search();			/* the mark at the top */
 		return;
 	}
 
 	r = rail_at(mx, my);
 	if (r >= 0) {
+		if (r == NRAIL && NEW_LOOK) {
+			let_go = 1;
+			start_show();
+			return;
+		}
 		if (r == NRAIL) {
 			sheet_open = 1;
 			sheet_hot = -1;
@@ -3187,6 +3302,10 @@ static void handle_release(int mx, int my)
 {
 	struct window *w = win_front();
 
+	if (let_go) {
+		let_go = 0;
+		return;
+	}
 	if (drag_mode == DRAG_MOVE && drag_win && snap_zone != SNAP_NONE) {
 		struct window *d = drag_win;
 
@@ -3428,6 +3547,10 @@ void gui_run(void)
 				gui_shortcut(key & ~KEY_ALT);
 				continue;
 			}
+			if (start_is_open()) {
+				start_key(key);
+				continue;
+			}
 			if (sheet_open && sheet_key(key))
 				continue;
 			if (w && w->key)
@@ -3444,6 +3567,8 @@ void gui_run(void)
 				handle_motion(ex, ey);
 			if (pressed & MOUSE_LEFT)
 				handle_press(ex, ey);
+			if ((pressed & MOUSE_RIGHT) && start_is_open())
+				start_press(ex, ey, 1);
 			if (released & MOUSE_LEFT)
 				handle_release(ex, ey);
 
@@ -3456,13 +3581,16 @@ void gui_run(void)
 		if (wheel) {
 			struct window *w = win_front();
 
-			if (w && w->wheel)
+			if (start_is_open())
+				start_wheel(wheel);
+			else if (w && w->wheel)
 				w->wheel(w, wheel);
 		}
 
 		/* Stepped here rather than on a window tick: the point is
 		 * to show whether THIS loop is still turning. */
 		notice_poll();
+		start_poll();
 		if (logo_tick())
 			damage_mark();
 

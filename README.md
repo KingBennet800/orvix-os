@@ -66,15 +66,26 @@ Every pixel, glyph and window is drawn by Orvix itself, on the CPU, into a
 atlases of Cantarell and JetBrains Mono rendered at build time by
 `tools/mkfont.py`.
 
-**The dock** along the bottom holds an icon for every application, in three
-groups: what you work in, what you play with, and the machine itself. One
-that is open has a dot under it, and the one you are using a line. After them
-are the system menu (Search, Settings, App Store, Updates, About, Tidy up,
-Restart and Shut down) and the time.
+**The dock** along the bottom has the applications you keep on it, and after
+a line whatever else is open. One that is open has a dot under it, and the one
+you are using a line.
 
-**Search** opens with Alt-F, or with the mark at the left of the dock. One
-field finds applications, files by name and by what is in them, and settings,
-works out sums, and hands the rest to the web.
+**The Start menu** opens with the Orvix mark at the left of the dock, the
+Windows or Command key, or Alt-Space. The mark is three strokes, and the menu
+is those three, unfolded:
+
+- The orange one is where you type. It finds applications, files by name and
+  by what is in them, and settings, works out sums, and hands the rest to the
+  web. There is nothing to click first.
+- The short one has every application, in three groups: what you work in, what
+  you play with, and the machine itself.
+- The last one has Edit dock, Tidy up, Updates, Restart and Shut down.
+
+**Edit dock** puts a tick on each application the dock keeps. Click one to
+change it, and Done. A click with the right button does the same without going
+through that.
+
+![The Start menu](docs/start.jpg)
 
 **Windows** drag by the title bar and resize from any edge or corner. Drag
 one against the top or a side of the screen and it snaps there. The three
@@ -84,9 +95,9 @@ controls minimise, maximise and close.
 |---|---|
 | Alt-Tab | the next window |
 | Alt-1 … Alt-9 | the first nine on the dock |
-| Alt-F | search |
+| Alt-Space, or the Windows key | the Start menu |
+| Alt-F | the same, to find something |
 | Alt-P, or PrtSc | a picture of the window in front, as a PNG in Files |
-| Alt-Space | the system menu |
 | Alt-M, Alt-H, Alt-W | maximise, hide, close |
 | Alt-←, Alt-→, Alt-↑, Alt-↓ | left half, right half, fill, put back |
 | Ctrl-C, Ctrl-X, Ctrl-V | copy, cut and paste, between applications too |
@@ -127,7 +138,7 @@ controls minimise, maximise and close.
 
 Those with a * are there from the start.
 
-![Preview, Paint, Tasks and Search](docs/apps.jpg)
+![Preview, Sheet and Tasks](docs/apps.jpg)
 
 ![Files and the viewer](docs/files.jpg)
 
@@ -255,7 +266,7 @@ instead of being enlarged. There is a separate font atlas for each scale.
 ![The App Store](docs/store.png)
 
 Every application in it is in this repository, under `apps/`. Orvix fetches
-them from GitHub when you press Get, and puts them on the dock.
+them from GitHub when you press Get, and puts them in the Start menu.
 
 **Nobody else can add one.** Orvix carries a list of the applications there
 are, with the SHA-256 of each (`kernel/storelist.c`). A file that is not on
@@ -543,8 +554,8 @@ boot log and `df` both say so.
 | | |
 |---|---|
 | Files | Everything in `ls`, including what applications keep in `Apps` |
-| Settings | `settings.conf`, written whenever a value changes, read at boot |
-| Applications | `pkg.state` and `.apps`, so the dock comes up with the same ones |
+| Settings | `settings.conf`, written whenever a value changes, read at boot. What the dock keeps is in there too |
+| Applications | `pkg.state` and `.apps`, so the Start menu comes up with the same ones |
 | Calendar notes | `calendar.txt`, one `YYYY-MM-DD note` line per day |
 | Spreadsheets | Any `.sheet` file, one `A1=content` line per cell |
 | Snake high score | `snake.score` |
@@ -1035,7 +1046,8 @@ kernel/fbcon.c     text console drawn on the framebuffer
 kernel/console.c   routes kprintf to whichever console is live
 
 kernel/glass.c     liquid glass, for the dock and the buttons
-kernel/gui.c       window manager, rail, system menu, app registry
+kernel/gui.c       window manager, dock, app registry; the rail and menu of the old look
+kernel/start.c     the Start menu
 kernel/wall.c      the wallpaper
 kernel/settings.c  every setting, the themes, settings.conf
 kernel/apps.c      terminal, about, viewer, calculator, alerts
@@ -1049,7 +1061,7 @@ kernel/notepad.c   Notepad; clip.c is what it copies to
 kernel/paint.c     Paint
 kernel/clock.c     Clock, and the alarm and the timer behind it
 kernel/tasks.c     Tasks
-kernel/search.c    Search
+kernel/search.c    finding things, for the Start menu and the old look's Search
 kernel/dec.c       decimal numbers, for Calculator, Sheet and Search
 kernel/doomapp.c   the Doom window; wadsrc.c finds its data, doom/ is the port
 kernel/shell.c     line editor and builtins

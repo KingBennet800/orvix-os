@@ -258,6 +258,10 @@ void app_preview_bytes(const char *name, const void *p, u32 n);
 struct window *app_window(int app);
 void rail_add(int app, const char *name, int group);
 void rail_drop(int app);
+
+/* Which of them the dock keeps, as settings.conf has it */
+const char *dock_text(void);
+void dock_from(const char *text);	/* NULL: as it comes */
 int  doom_app_open(void);
 int  doom_app_fps(void);
 

@@ -40,6 +40,18 @@ RAIL = ["Terminal", "Files", "Browser", "Notepad", "Calculator", "Sheet",
         "Snake", "App Store", "Monitor", "Disks", "Sectors", "Settings", "About"]
 
 
+# What the dock keeps as it comes, and how kernel/gui.c lays it out: the
+# mark, a tile each, the clock.
+DOCK = ["Terminal", "Files", "Browser", "Notepad", "Calendar", "Preview",
+        "Paint", "App Store", "Settings"]
+
+
+def dock(o, n=len(DOCK), more=0):
+    """Where it starts and ends, with n kept and more that are only open."""
+    wide = 60 + 52 * (n + more) + (13 if n and more else 0) + 76
+    return (o.w - wide) // 2, (o.w - wide) // 2 + wide
+
+
 class Orvix:
     def __init__(self, work, tag, files=None, extra=(),
                  greeted=True, image=None):
@@ -742,35 +754,20 @@ def new_look(o):
     time.sleep(.4)
     im = o.shot()
     y = o.h - 45                        # the middle of the dock
-    # The mark, a tile for everything on the rail, two rules, "..." and the
-    # clock: what kernel/gui.c lays out.
-    wide = 56 + 52 * len(RAIL) + 2 * 13 + 124
-    left = (o.w - wide) // 2
+    left, right = dock(o)
     px = im.load()
     light = [sum(px[x, y - 28]) for x in
-             (left - 40, left + 40, o.w - left - 40, o.w - left + 40)]
+             (left - 40, left + 40, right - 40, right + 40)]
     ok = report(min(light[1:3]) > max(light[0], light[3]) + 60,
-                "new look: a dock, in the middle", light)
-
-    # Every application has a picture, and one of its own. The plain marks
-    # that stand in for one that will not draw have a handful of colours.
-    seen, few = set(), []
-    for i, name in enumerate(RAIL):
-        x = left + 56 + 52 * i + 13 * ((i > 9) + (i > 13)) + 4
-        tile = im.crop((x, y - 14, x + 36, y + 14))
-        seen.add(tile.tobytes())
-        if len(tile.getcolors(9999)) < 60:
-            few.append(name)
-    ok &= report(len(seen) == len(RAIL) and not few,
-                 "every application has its own icon", few)
+                "new look: a dock, in the middle, with what it keeps", light)
 
     # Over every tile and away again: nothing may be left behind, and glass
     # that was blurred twice would be.
-    for x in range(left + 4, o.w - left, 26):
+    for x in range(left + 4, right, 26):
         o.to(x, y)
     o.to(o.w // 2, 60)
     time.sleep(.6)
-    crop = (0, 0, o.w - left - 120, o.h)        # not the clock
+    crop = (0, 0, right - 80, o.h)              # not the clock
     diff = ImageChops.difference(im.crop(crop), o.shot().crop(crop))
     ok &= report(not diff.getbbox(), "new look: the pointer leaves no trace",
                  diff.getbbox())
@@ -781,7 +778,7 @@ def new_look(o):
     o.key("alt-1")
     time.sleep(1)
     a = o.shot()
-    tile = left + 56 + 22                       # the first, for Terminal
+    tile = left + 60 + 26                       # the first, for Terminal
     o.click(tile + 52, y)
     time.sleep(.8)
     b = o.shot()
@@ -828,7 +825,9 @@ def glass(o):
     # The Terminal, moved until its words are behind the dock.
     x, y = (box[0] + box[2]) // 2, box[1] + 34
     down = o.h - 230 - y
-    o.drag((x, y), (x, y + down))
+    left, right = dock(o)
+    over = left - box[0]                # and those begin where it does
+    o.drag((x, y), (x + over, y + down))
     o.to(o.w // 2, 60)
     time.sleep(.6)
     b = o.shot()
@@ -839,13 +838,13 @@ def glass(o):
         """Of what is not plain there, how much is where it was."""
         plain = pa[box[0] + 60, box[1] + 60]
         dots = [(x, y) for y in rows for x in cols
-                if not near(pa[x, y - down], plain, 90)]
-        return len(dots), sum(near(pa[x, y - down], pb[x, y], 24)
+                if not near(pa[x - over, y - down], plain, 90)]
+        return len(dots), sum(near(pa[x - over, y - down], pb[x, y], 24)
                               for x, y in dots) / max(len(dots), 1)
 
-    inside = range(max(box[0] + 40, (o.w - 1000) // 2), box[2] - 60)
+    inside = range(left + 36, min(box[2] + over - 60, right - 90))
     under = [x for x in inside
-             if all(near(pb[x, y], pa[x, y - down], 24)
+             if all(near(pb[x, y], pa[x - over, y - down], 24)
                     for y in range(top + 28, top + 38))]
     n, ratio = same(range(top + 27, top + 39), under)
     ok = report(len(under) > 20 and n > 10 and ratio > .9,
@@ -859,13 +858,14 @@ def glass(o):
         o.to(x, top + 33)
     o.to(o.w // 2, 60)
     time.sleep(.6)
-    crop = (0, top - 60, o.w - 220, o.h)        # not the clock
+    crop = (0, top - 60, right - 80, o.h)       # not the clock
     diff = ImageChops.difference(b.crop(crop), o.shot().crop(crop)).getbbox()
     ok &= report(not diff or diff[2] - diff[0] < 20,    # the cursor, blinking
                  "glass: the pointer leaves no trace", diff)
 
     # A button, held down and let go of beside it: nothing is left of that.
-    o.key("alt-w", "alt-5")
+    o.key("alt-w", "alt-f")
+    o.type("calc\n")
     time.sleep(1)
     a = o.shot()
     box = ImageChops.difference(bare, a).crop((0, 0, o.w, top)).getbbox()
@@ -886,10 +886,125 @@ def glass(o):
     o.key("alt-w", "alt-w")
     o.to(o.w // 2, 60)
     time.sleep(1)
-    crop = (0, 0, o.w - 220, o.h)
+    crop = (0, 0, right - 80, o.h)
     diff = ImageChops.difference(frosty.crop(crop), o.shot().crop(crop))
     ok &= report(not diff.getbbox(), "glass: off, and it was never there",
                  diff.getbbox())
+    return ok
+
+
+def start(o):
+    """The Start menu and what the dock keeps."""
+    o.cmd("set look.new on", "look.new")
+    for p in ("tones", "puzzle", "snake", "monitor"):
+        o.cmd("pkg install " + p, "installed")
+    o.cmd("clear")
+    rest = (o.w // 2, 60)
+
+    def still(wait=.7):
+        o.to(*rest)
+        time.sleep(wait)
+        return o.shot()
+
+    def crop(im, far=100):              # the desktop, not the dock
+        return im.crop((0, 0, o.w, o.h - far))
+
+    def changed(a, b, far=100):
+        box = ImageChops.difference(crop(a, far), crop(b, far)).getbbox()
+        # The Terminal's cursor blinks.
+        return box if box and box[2] - box[0] > 20 else None
+
+    y = o.h - 45
+    left, right = dock(o)
+    bare = still()
+
+    # The mark. Three slabs over the dock, the one in the middle shorter:
+    # kernel/start.c.
+    o.click(left + 32, y)
+    menu = still(1.2)
+    px = menu.load()
+    x0 = (o.w - 620) // 2
+    low = o.h - 78 - 10 - 52
+    mid = low - 10 - (4 * 84 + 20 + 3 * 24)
+    ok = report(near(px[x0 + 300, mid - 14], (0xc6, 0x4c, 0x28), 12) and
+                near(px[x0 + 10, mid + 60], bare.load()[x0 + 10, mid + 60],
+                     60) and changed(bare, menu) is not None,
+                "start: the mark opens it", px[x0 + 300, mid - 14])
+
+    # Every application has a picture, and one of its own. The plain marks
+    # that stand in for one that will not draw have a handful of colours.
+    def cell(name):
+        i = RAIL.index(name)
+        i, row = ((i % 6, i // 6) if i < 10 else (i - 10, 2) if i < 14
+                  else (i - 14, 3))
+        return (x0 + 24 + 10 + i * 92 + 46,
+                mid + 10 + 24 * max(row, 1) + row * 84 + 33)
+    seen, few = set(), []
+    for name in RAIL:
+        x, at = cell(name)
+        tile = menu.crop((x - 18, at - 14, x + 18, at + 14))
+        seen.add(tile.tobytes())
+        if len(tile.getcolors(9999)) < 60:
+            few.append(name)
+    ok &= report(len(seen) == len(RAIL) and not few,
+                 "every application is in it, with its own icon", few)
+
+    for i in range(0, 620, 31):
+        o.to(x0 + i, mid + 200)
+    o.key("esc")
+    left_over = changed(bare, still())
+    ok &= report(not left_over, "start: Escape, and it was never there",
+                 left_over)
+
+    # One the dock does not keep is on it for as long as it is open.
+    o.key("alt-spc")
+    time.sleep(.6)
+    o.click(*cell("Calculator"))
+    opened = still(1)
+    l2, r2 = dock(o, more=1)
+    edge = (l2 + 4, o.h - 78, left - 2, o.h - 12)
+    wider = ImageChops.difference(bare.crop(edge), opened.crop(edge)).getbbox()
+    o.key("alt-w")
+    left_over = changed(bare, still())
+    ok &= report(None not in (changed(bare, opened), wider) and not left_over,
+                 "start: opens one, which is on the dock until it is closed",
+                 (wider, left_over))
+
+    # By name, and what begins with it comes first.
+    at = len(o.log())
+    o.key("alt-f")
+    o.type("se\n")
+    settings = still(1)
+    o.key("alt-w")
+    ok &= report(changed(bare, settings) is not None and
+                 "PANIC" not in o.log()[at:], "start: finds one by its name")
+
+    # The key with the logo, by itself; with another it was not for us.
+    o.key("meta_l")
+    a = still(1)
+    o.key("meta_l")
+    b = still()
+    o.key("meta_l-shift")
+    c = still()
+    ok &= report(changed(bare, a) is not None and not changed(bare, b) and
+                 not changed(bare, c), "start: the Windows or Command key",
+                 (changed(bare, a), changed(bare, b), changed(bare, c)))
+
+    # Edit dock: Calculator on, Paint off, and settings.conf says so.
+    o.key("alt-spc")
+    time.sleep(.6)
+    o.click(x0 + 50, low + 26)
+    o.click(*cell("Calculator"))
+    o.click(*cell("Paint"))
+    o.click(x0 + 620 - 40, low + 26)
+    o.key("esc")
+    time.sleep(.5)
+    kept = [line for line in o.cmd("cat settings.conf", "dock.apps")
+            .splitlines() if "dock.apps" in line]
+    want = [n for n in DOCK if n != "Paint"] + ["Calculator"]
+    ok &= report(bool(kept) and kept[0].split(None, 1)[1].strip() == ",".join(want),
+                 "start: the dock keeps what it is told to", kept)
+    o.click(o.w // 2, y)                # still there to be used
     return ok
 
 
@@ -906,7 +1021,7 @@ def older(o):
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
-                          drawing, looking, new_look, glass, older)
+                          drawing, looking, new_look, glass, start, older)
             if not want or j.__name__ in want]
 
     def run(job, work):

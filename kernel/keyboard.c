@@ -20,9 +20,28 @@ static volatile u32 head, tail;
 static u8   rawbuf[BUF_SIZE];
 static volatile u32 rawhead, rawtail;
 
+static void push_key(int k);
 static int shifted;		/* KEY_SHIFT, from the last key read */
 static int shift, ctrl, alt, caps, num, scroll, extended;
 static volatile int leds_dirty;
+
+/* The key with a logo on it, pressed and let go again with nothing in
+ * between, opens the Start menu. Held for long, or with another key, it was
+ * meant for the machine this one may be running inside. */
+static u32 logo_since;
+
+void kbd_logo(int down)
+{
+	if (down) {
+		logo_since = timer_ms() | 1;
+		return;
+	}
+	if (logo_since && timer_ms() - logo_since < 600)
+		push_key(KEY_ALT | ' ');
+	logo_since = 0;
+}
+
+void kbd_logo_off(void) { logo_since = 0; }
 
 static const char map_lower[0x60] = {
 	0,   27, '1','2','3','4','5','6','7','8','9','0','-','=','\b','\t',
@@ -46,7 +65,7 @@ static const char map_upper[0x60] = {
 	0, 0, 0, 0, 0
 };
 
-static void push(int k)
+static void push_key(int k)
 {
 	u32 next = (head + 1) % BUF_SIZE;
 
@@ -65,7 +84,7 @@ static void push(int k)
 void kbd_inject(int key)
 {
 	if (key)
-		push(key);
+		push_key(key);
 }
 
 /* A raw set-1 scancode, release bit and all. The USB driver maps its HID
@@ -128,6 +147,13 @@ static void on_key(struct regs *r)
 		int mods = (alt ? KEY_ALT : 0) | (shift ? KEY_SHIFT : 0);
 
 		extended = 0;
+		if (sc == 0x5b || sc == 0x5c) {
+			if (release || !logo_since)	/* not its repeats */
+				kbd_logo(!release);
+			return;
+		}
+		if (!release)
+			kbd_logo_off();
 
 		/* Right Ctrl and right Alt arrive as 0xE0-prefixed 0x1D/0x38.
 		 * Their releases are prefixed too, so they must be handled
@@ -149,20 +175,22 @@ static void on_key(struct regs *r)
 		 * was indistinguishable from Left and the desktop could
 		 * not claim it. */
 		switch (sc) {
-		case 0x48: push(KEY_UP     | mods); return;
-		case 0x50: push(KEY_DOWN   | mods); return;
-		case 0x4b: push(KEY_LEFT   | mods); return;
-		case 0x4d: push(KEY_RIGHT  | mods); return;
-		case 0x47: push(KEY_HOME | mods);   return;
-		case 0x4f: push(KEY_END | mods);   return;
-		case 0x37: push(KEY_ALT | 'p');     return;	/* PrtSc */
-		case 0x53: push(ctrl && alt ? KEY_CAD : KEY_DELETE); return;
-		case 0x49: push(KEY_PGUP | mods);  return;
-		case 0x51: push(KEY_PGDN | mods);  return;
+		case 0x48: push_key(KEY_UP     | mods); return;
+		case 0x50: push_key(KEY_DOWN   | mods); return;
+		case 0x4b: push_key(KEY_LEFT   | mods); return;
+		case 0x4d: push_key(KEY_RIGHT  | mods); return;
+		case 0x47: push_key(KEY_HOME | mods);   return;
+		case 0x4f: push_key(KEY_END | mods);   return;
+		case 0x37: push_key(KEY_ALT | 'p');     return;	/* PrtSc */
+		case 0x53: push_key(ctrl && alt ? KEY_CAD : KEY_DELETE); return;
+		case 0x49: push_key(KEY_PGUP | mods);  return;
+		case 0x51: push_key(KEY_PGDN | mods);  return;
 		default:                     return;
 		}
 	}
 
+	if (!release)
+		kbd_logo_off();
 	switch (sc) {
 	case 0x2a:
 	case 0x36:
@@ -220,7 +248,7 @@ static void on_key(struct regs *r)
 	if (alt) {
 		if (c >= 'A' && c <= 'Z')
 			c = (char)(c - 'A' + 'a');
-		push((int)(u8)c | KEY_ALT);
+		push_key((int)(u8)c | KEY_ALT);
 		return;
 	}
 
@@ -230,7 +258,7 @@ static void on_key(struct regs *r)
 		else if (c >= 'A' && c <= 'Z')
 			c = (char)(c - 'A' + 1);
 	}
-	push((int)(u8)c);
+	push_key((int)(u8)c);
 }
 
 int kbd_shifted(void) { return shifted; }

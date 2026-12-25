@@ -1901,9 +1901,9 @@ static void cmd_keys(int argc, char **argv)
 	static const struct { const char *key, *what; } tbl[] = {
 		{ NULL,           "Desktop" },
 		{ "Alt-Tab",      "move to the next window (Alt-` goes back)" },
-		{ "Alt-1..9",     "the first nine tiles on the rail" },
-		{ "Alt-Space",    "open or close the system sheet" },
-		{ "Alt-F",        "search: applications, files, settings, sums" },
+		{ "Alt-1..9",     "the first nine on the dock" },
+		{ "Alt-Space",    "the Start menu; the Windows key does it too" },
+		{ "Alt-F",        "the same, to find something: just type" },
 		{ "Alt-P",        "a picture of the window in front (or PrtSc)" },
 		{ "Alt-M",        "maximise the front window, or put it back" },
 		{ "Alt-H",        "hide the front window" },

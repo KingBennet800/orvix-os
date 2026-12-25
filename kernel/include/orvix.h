@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "2.0.0"
+#define ORVIX_VERSION "2.1.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "An App Store with sealed apps, a computer that answers no strangers, and the new look"
+#define ORVIX_NEWS "A Start menu that unfolds from the Orvix mark, and a dock with only what you keep on it"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -244,6 +244,8 @@ int  kbd_ctrl_held(void);	/* and Ctrl, for one more */
 int  kbd_poll(void);		/* non-blocking, 0 if nothing ready */
 int  kbd_shifted(void);	/* Shift was down for the last kbd_poll() key */
 int  kbd_caps(void);		/* caps lock currently engaged */
+void kbd_logo(int down);	/* the Windows or Command key */
+void kbd_logo_off(void);	/* another key came with it */
 void kbd_inject(int key);	/* a key from a non-PS/2 keyboard */
 
 /* ------------------------------------------------------------------ *
