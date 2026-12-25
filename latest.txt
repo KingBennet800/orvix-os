@@ -1,6 +1,6 @@
 orvix-update 1
-version 2.0.0
-file orvix-2.0.0.bin
-size 614400
-sha256 2fffcf64c080ec7c139f1ceac2b9396255d399d303b5fc0a5f6436fd6be41f43
-notes An App Store with sealed apps, a computer that answers no strangers, and the new look
+version 2.1.0
+file orvix-2.1.0.bin
+size 619520
+sha256 9f7ad2c893db16930baef00cfa73c2a31cd30a18f70cd86e8692f62c84ccd64e
+notes A Start menu that unfolds from the Orvix mark, and a dock with only what you keep on it
