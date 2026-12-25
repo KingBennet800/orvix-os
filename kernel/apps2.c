@@ -35,7 +35,9 @@ struct settings_state {
 #define S_NOTE  (S_COUNT + 1)	/* the demo, about its glass */
 #define S_SAFE  (S_COUNT + 2)	/* and the lines of Security */
 #define SAFE_N  6
-#define ROWS_MAX (S_SAFE + SAFE_N)
+#define S_WALLS (S_SAFE + SAFE_N)	/* the wallpapers, four to a row */
+#define WALLS_N 2
+#define ROWS_MAX (S_WALLS + WALLS_N)
 #define ADMIN_BW 84
 #define ADMIN_FW 170
 
@@ -56,7 +58,7 @@ static int set_visible(const struct window *w)
 /* Rows currently listed, in table order, filtered by category. */
 static int set_rows(struct settings_state *st, int *out, int max)
 {
-	int i, n = 0;
+	int i, k, n = 0;
 
 	for (i = 0; i < S_COUNT && n < max; i++)
 		if (cfg_cat(i) == st->cat) {
@@ -65,6 +67,8 @@ static int set_rows(struct settings_state *st, int *out, int max)
 			if (i == S_GLASS && n < max)
 				out[n++] = S_NOTE;
 #endif
+			for (k = 0; i == S_WALL && k < WALLS_N && n < max; k++)
+				out[n++] = S_WALLS + k;
 		}
 	for (i = 0; st->cat == SC_SAFE && i < SAFE_N && n < max; i++)
 		out[n++] = S_SAFE + i;
@@ -126,6 +130,8 @@ static int set_control_w(int id)
 {
 	if (id == S_ADMIN)
 		return ADMIN_FW + 8 + ADMIN_BW;
+	if (id == S_WALL)
+		return 90;
 	if (id > S_ADMIN)
 		return 0;
 	switch (cfg_type(id)) {
@@ -148,6 +154,31 @@ static void set_swatches(int sx, int y, int h)
 			fb_circle(cx, cy, 12, C_WIN, 255);
 		}
 		fb_circle(cx, cy, 9, cfg_accent(i), 255);
+	}
+}
+
+/* And wallpapers. `k` is the place in the row, from where its text begins. */
+static struct rect set_wall(int k, int x, int y, int w, int h)
+{
+	int one = (w - 3 * 10) / 4;
+
+	return (struct rect){ x + k * (one + 10), y + 5, one, h - 10 };
+}
+
+static void set_walls(int row, int x, int y, int w, int h)
+{
+	int k;
+
+	for (k = 0; k < 4 && row * 4 + k < cfg_nchoices(S_WALL); k++) {
+		struct rect r = set_wall(k, x, y, w, h);
+
+		if (row * 4 + k == cfg(S_WALL)) {
+			fb_round_rect_aa(r.x - 4, r.y - 4, r.w + 8, r.h + 8,
+					 12, C_ACCENT, 255);
+			fb_round_rect_aa(r.x - 2, r.y - 2, r.w + 4, r.h + 4,
+					 10, C_WIN, 255);
+		}
+		wall_sample(row * 4 + k, r.x, r.y, r.w, r.h, 8);
 	}
 }
 
@@ -236,6 +267,14 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 		sx = x + w - segw * n;
 		if (id == S_ACCENT) {
 			set_swatches(sx, y, h);
+			break;
+		}
+		if (id == S_WALL) {		/* they are all below */
+			const char *c = cfg_choice(id, cfg(id));
+
+			fb_text_f(x + w - fb_text_wf(c, FONT_UI_BOLD),
+				  y + (h - UI_LINE) / 2, c, FONT_UI_BOLD,
+				  C_ACCENT_T);
 			break;
 		}
 
@@ -371,7 +410,7 @@ static void settings_draw(struct window *w)
 		int ry = ly + (i - st->top) * rh;
 		int on = (id == st->sel), tw;
 
-		if (on)
+		if (on && id < S_WALLS)
 			fb_fill(lx, ry, lw + 16, rh, C_HEAD_OFF);
 
 		tw = lw - 16 - set_control_w(id) - 12;
@@ -395,6 +434,12 @@ static void settings_draw(struct window *w)
 				    C_TEXT);
 			continue;
 		}
+		if (id >= S_WALLS) {
+			set_walls(id - S_WALLS, lx + 8, ry, lw - 8, rh);
+			if (id == S_WALLS + WALLS_N - 1)
+				ui_hairline(lx + 8, ry + rh - 1, lw);
+			continue;
+		}
 		if (id >= S_SAFE) {
 			set_safe(id - S_SAFE, lx + 8, ry, lw - 16, rh);
 			if (i < n - 1)
@@ -412,7 +457,8 @@ static void settings_draw(struct window *w)
 		}
 
 		set_control(id, lx + 8, ry, lw - 16, rh, on);
-		ui_hairline(lx + 8, ry + rh - 1, lw);
+		if (id != S_WALL)
+			ui_hairline(lx + 8, ry + rh - 1, lw);
 	}
 
 	if (n > visible)
@@ -478,6 +524,21 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 
 		if (!ui_hit(mx, my, lx, ry, lw + 16, rh))
 			continue;
+		if (id >= S_WALLS) {
+			int k;
+
+			st->sel = S_WALL;
+			for (k = 0; k < 4; k++) {
+				struct rect r = set_wall(k, lx + 8, ry, lw - 8,
+							 rh);
+
+				if (ui_hit(mx, my, r.x, r.y, r.w, r.h))
+					cfg_set(S_WALL, (id - S_WALLS) * 4 + k);
+			}
+			set_report(st, S_WALL);
+			gui_invalidate();
+			return;
+		}
 		st->sel = id;
 
 		if (id == S_ADMIN) {
@@ -514,7 +575,7 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 			break;
 		}
 		default: {
-			int nc = cfg_nchoices(id);
+			int nc = id == S_WALL ? 0 : cfg_nchoices(id);
 			int segw = set_segw(id);
 			int sx = lx + 8 + lw - 16 - segw * nc;
 
@@ -567,8 +628,18 @@ static void settings_key(struct window *w, int key)
 			pos = i;
 
 	switch (key) {
-	case KEY_UP:    if (pos > 0) st->sel = rows[pos - 1]; break;
-	case KEY_DOWN:  if (pos < n - 1) st->sel = rows[pos + 1]; break;
+	case KEY_UP:
+		while (--pos >= 0 && rows[pos] >= S_WALLS)
+			;
+		if (pos >= 0)
+			st->sel = rows[pos];
+		break;
+	case KEY_DOWN:
+		while (++pos < n && rows[pos] >= S_WALLS)
+			;
+		if (pos < n)
+			st->sel = rows[pos];
+		break;
 	case KEY_LEFT:
 		if (st->sel < S_COUNT)
 			cfg_bump(st->sel, -1);
@@ -600,10 +671,14 @@ static void settings_key(struct window *w, int key)
 	for (i = 0; i < n; i++)
 		if (rows[i] == st->sel)
 			pos = i;
-	if (pos < st->top)
-		st->top = pos;
+	if (st->sel == S_WALL)		/* and what goes with it */
+		pos += WALLS_N;
 	if (pos >= st->top + set_visible(w))
 		st->top = pos - set_visible(w) + 1;
+	if (st->sel == S_WALL)
+		pos -= WALLS_N;
+	if (pos < st->top)
+		st->top = pos;
 	st->asked = 0;
 	set_report(st, st->sel);
 	gui_invalidate();
@@ -627,7 +702,7 @@ void app_settings(void)
 /* Settings, with this one selected. */
 void app_setting(int id)
 {
-	struct window *w = win_open("Settings", 0, 0, 720, 440);
+	struct window *w = win_open("Settings", 0, 0, 720, 500);
 	struct settings_state *st;
 
 	if (!w)

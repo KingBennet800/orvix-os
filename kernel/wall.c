@@ -1,149 +1,56 @@
-/* Orvix OS - the wallpaper
+/* Orvix OS - the wallpaper, in its colours
  *
- * Folds of cloth, lit from above, in the accent colour. Nothing is
- * loaded: the picture is worked out from the seven curves below, once,
- * at whatever size the display turned out to be.
+ * Nothing is loaded: wallart.c works the picture out, once, at whatever size
+ * the display turned out to be.
  *
  * It is kept as one byte a pixel, saying how brightly lit that pixel is,
  * and coloured through a 256-entry table on the way to the screen. That
  * is a quarter of the memory a finished picture would take, and it means
  * changing the theme or the accent only has to remake the table.
- *
- * No floating point: the kernel is built without it.
  */
 #include "gui.h"
 
-#define FOLDS 7
+static u8  *light;			/* a byte a pixel */
+static u32 *ready;			/* the same, coloured, if there is room */
+static int  is = -1;			/* which of them it holds */
 
-/* Heights in thousandths of the screen's, along the left edge and then
- * how far the crest climbs by the right one; two waves on top of that,
- * each a size, a frequency and a phase in 65536ths of a turn; and the
- * light: what the cloth has everywhere, and what its crest catches. */
-struct fold {
-	short y, rise, a1, a2;
-	u16   f1, p1, f2, p2;
-	u8    base, rim;
-	u16   glow;
-};
-
-static const struct fold folds[FOLDS] = {
-	{  420, 560, 70, 24, 34000,  6000, 24464, 20000, 10,  60, 22000 },
-	{  600, 600, 84, 26, 36000, 12000, 14464,  4000, 14, 104, 30000 },
-	{  735, 560, 90, 22, 38000, 17000, 20464, 30000, 12, 150, 36000 },
-	{  850, 500, 88, 26, 40000, 23000, 10464, 12000, 16, 232, 40000 },
-	{  950, 430, 84, 20, 42000, 29000, 24464, 44000, 10, 128, 46000 },
-	{ 1040, 350, 76, 22, 44000, 36000, 18464, 26000, 12,  84, 52000 },
-	{ 1120, 260, 66, 18, 46000, 43000, 26464, 10000,  7,  50, 58000 },
-};
-
-static u8 *light;			/* one byte a pixel; NULL if not made */
-static u32 *ready;			/* and coloured, if there is room */
-static int failed;			/* no memory: do not keep asking */
-
-/* Sine of a/65536 of a turn, as -4096..4096: a parabola, corrected. */
-static int wave(u32 a)
+/* One for the whole of the display. Where every instruction counts it is made
+ * at half the size, and what is between its pixels is made up. */
+static int make(int which)
 {
-	int x = (int)(a & 0xffff), s = 1, y;
+	int w = fb_phys_width(), h = fb_phys_height(), x, y;
+	int hw = (w + 1) / 2, hh = (h + 1) / 2;
+	u8 *half;
 
-	if (x >= 32768) {
-		x -= 32768;
-		s = -1;
-	}
-	y = ((x >> 3) * ((32768 - x) >> 3)) >> 10;
-	y = (y * 794 + ((y * y) >> 12) * 230) >> 10;
-	return s * y;
-}
-
-static int make(void)
-{
-	/* An ordered dither. The dark end of the table has very few
-	 * colours in it, and without this the folds come out in steps. */
-	static const u8 bayer[4][4] = {
-		{ 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 }
-	};
-	int w = fb_phys_width(), h = fb_phys_height();
-	int *crest;			/* in 1/256 of a pixel */
-	u8  *rim, *p;
-	u8   fall[1024];
-	u32  depth;
-	int  x, y, k, i;
-
-	crest = kmalloc((u32)(w * FOLDS) * sizeof(*crest));
-	rim   = kmalloc((u32)(w * FOLDS));
-	light = palloc_contig(((u32)w * (u32)h + PAGE_SIZE - 1) / PAGE_SIZE);
-	if (!crest || !rim || !light) {
-		kfree(crest);
-		kfree(rim);
-		failed = 1;
+	if (!light)
+		light = palloc_contig(((u32)(w * h) + PAGE_SIZE - 1) /
+				      PAGE_SIZE);
+	if (!light)
 		return 0;
+	is = which;
+	half = cpu_light() && h > 1000 ? kmalloc((u32)(hw * hh)) : NULL;
+	if (!half || !wall_make(which, half, hw, hh)) {
+		kfree(half);
+		return wall_make(which, light, w, h);
 	}
-
-	for (k = 0; k < FOLDS; k++) {
-		const struct fold *f = &folds[k];
+	for (y = 0; y < h; y++) {
+		const u8 *a = half + y / 2 * hw;
+		const u8 *b = (y & 1) && y / 2 + 1 < hh ? a + hw : a;
+		u8 *d = light + (u32)(y * w);
 
 		for (x = 0; x < w; x++) {
-			u32 t = (u32)x * 65535 / (u32)w;
-			int v = f->y * 1024 - f->rise * (int)(t >> 6)
-			      + f->a1 * wave((t * f->f1 >> 16) + f->p1) / 4
-			      + f->a2 * wave((t * f->f2 >> 16) + f->p2) / 4;
-			int l = 560 + 116 * wave((t * 53760u >> 16) + f->glow)
-				      / 1024;
+			int i = x / 2, j = (x & 1) && i + 1 < hw ? i + 1 : i;
 
-			crest[k * w + x] = v / 125 * h / 32;
-			rim[k * w + x] = (u8)(f->rim * l / 1024);
+			d[x] = (u8)((a[i] + a[j] + b[i] + b[j] +
+				     ((x ^ y) & 1) * 2) >> 2);
 		}
 	}
-
-	/* How the light dies away below a crest. */
-	for (i = 0; i < 1024; i++) {
-		int n = 1024 - i;
-
-		fall[i] = (u8)(((n * n) >> 10) * n / 1024 * 255 / 1024);
-	}
-	depth = 1024u * 65536u / (u32)(h * 87);	/* over a third of the height */
-
-	for (p = light, y = 0; y < h; y++) {
-		int py = y * 256;
-		int sky = 6 * 16 + (h - y) * 160 / h;
-
-		for (x = 0; x < w; x++) {
-			int v[2], n, cov = 256;
-
-			for (k = FOLDS - 1; k >= 0; k--)
-				if (py + 256 > crest[k * w + x])
-					break;
-			if (k >= 0 && py < crest[k * w + x])
-				cov = py + 256 - crest[k * w + x];
-
-			/* This fold, and at its edge the one behind it. */
-			for (n = 0; n < (cov < 256 ? 2 : 1); n++) {
-				int d;
-
-				if (k - n < 0) {
-					v[n] = sky;
-					continue;
-				}
-				d = py - crest[(k - n) * w + x];
-				d = d < 0 ? 0 : (int)(((u32)d * depth) >> 16);
-				v[n] = folds[k - n].base * 16;
-				if (d < 1024)
-					v[n] += rim[(k - n) * w + x] * fall[d]
-						>> 4;
-			}
-			i = cov < 256 ? (v[0] * cov + v[1] * (256 - cov)) >> 8
-				      : v[0];
-			i = (i + bayer[y & 3][x & 3]) >> 4;
-			*p++ = (u8)(i > 255 ? 255 : i);
-		}
-	}
-
-	kfree(crest);
-	kfree(rim);
+	kfree(half);
 	return 1;
 }
 
-/* The same cloth by day, for the new look: what is in the shade, the cloth
- * itself and where the sun is on it, for each accent. */
+/* By day, for the new look: what is in the shade, the thing itself and where
+ * the sun is on it, for each accent. */
 static const u32 day[6][3] = {
 	{ 0x6e1a3c, 0xe8603a, 0xffdcb4 },	/* vermilion */
 	{ 0x1c1f70, 0x5b70f2, 0xcfe8ff },	/* indigo    */
@@ -167,8 +74,22 @@ static int colours(u32 *c)
 		return 110;
 	}
 	for (i = 0; i < 3; i++)
-		c[i] = dark ? rgb_mix(d[i], 0x08080c, 30 + i * 12, 100) : d[i];
+		c[i] = d[i];
+	if (dark) {			/* by night, what is lit is less so */
+		c[0] = rgb_mix(d[0], 0x08080c, 42, 100);
+		c[1] = rgb_mix(d[1], 0x08080c, 42, 100);
+		c[2] = rgb_mix(rgb_mix(d[2], d[1], 45, 100), 0x08080c, 24, 100);
+	}
 	return 84;
+}
+
+static void table(u32 *lut, const u32 *c, int mid)
+{
+	int i;
+
+	for (i = 0; i < 256; i++)
+		lut[i] = i < mid ? rgb_mix(c[0], c[1], i, mid)
+				 : rgb_mix(c[1], c[2], i - mid, 255 - mid);
 }
 
 /* Paint whatever part of the desktop needs it. Returns 0 if there is no
@@ -176,20 +97,21 @@ static int colours(u32 *c)
 int wall_paint(void)
 {
 	static u32 lut[256], was[3];
-	static int asked;
+	static int asked, failed;
 	u32 c[3];
-	int i, n, mid;
+	int i, n, mid, new = is != cfg(S_WALL);
 
-	if (failed || (!light && !make()))
+	if (failed || cfg(S_WALL) >= WALL_PLAIN)
 		return 0;
+	if (new && !make(cfg(S_WALL))) {
+		failed = 1;		/* no room for one: nor for another */
+		return 0;
+	}
 
 	mid = colours(c);
-	if (memcmp(c, was, sizeof(c))) {
+	if (new || memcmp(c, was, sizeof(c))) {
 		memcpy(was, c, sizeof(c));
-		for (i = 0; i < 256; i++)
-			lut[i] = i < mid ? rgb_mix(c[0], c[1], i, mid)
-					 : rgb_mix(c[1], c[2], i - mid,
-						   255 - mid);
+		table(lut, c, mid);
 		n = fb_phys_width() * fb_phys_height();
 		/* Four times the memory, but painting it is then a copy. */
 		if (!ready && !asked && mem_free_kb() / 16 > (u32)n / 256)
@@ -204,4 +126,72 @@ int wall_paint(void)
 	else
 		fb_indexed(light, lut);
 	return 1;
+}
+
+/* How much of a pixel is inside the round of a corner, 0 to 16. x and y are
+ * how far it is in from the two sides. */
+static int inside(int x, int y, int r)
+{
+	int i, n = 0;
+
+	if (x >= r || y >= r)
+		return 16;
+	for (i = 0; i < 16; i++) {
+		int dx = (r - x) * 8 - (i & 3) * 2 - 1;
+		int dy = (r - y) * 8 - (i >> 2) * 2 - 1;
+
+		n += dx * dx + dy * dy <= r * r * 64;
+	}
+	return n;
+}
+
+/* A small one, for choosing it by. They are kept: a row of them is drawn
+ * again whenever the pointer moves over it. */
+void wall_sample(int which, int x, int y, int w, int h, int r)
+{
+	static u8 *kept;
+	static int kw, kh, have;
+	int s = fb_scale(), pw = w * s / 100, ph = h * s / 100, xx, yy;
+	u32 lut[256], c[3], *px;
+	const u8 *a;
+
+	if (pw != kw || ph != kh || !kept) {
+		kfree(kept);
+		kept = kmalloc((u32)(pw * ph * WALL_PLAIN));
+		kw = pw;
+		kh = ph;
+		have = 0;
+	}
+	px = kmalloc((u32)(pw * ph) * 4);
+	if (!kept || !px) {
+		kfree(px);
+		fb_round_rect_aa(x, y, w, h, r, C_TRACK, 255);
+		return;
+	}
+	a = kept + pw * ph * which;
+	if (which < WALL_PLAIN && !(have & 1 << which)) {
+		u8 *d = kept + pw * ph * which;
+		u8 *b = (u8 *)px;	/* there is room: twice the size */
+
+		wall_make(which, b, pw * 2, ph * 2);
+		for (yy = 0; yy < ph; yy++, b += pw * 2)
+			for (xx = 0; xx < pw; xx++, b += 2)
+				*d++ = (u8)((b[0] + b[1] + b[pw * 2] +
+					     b[pw * 2 + 1] + 2) >> 2);
+		have |= 1 << which;
+	}
+	table(lut, c, colours(c));
+	r = r * s / 100;
+	for (yy = 0; yy < ph; yy++)
+		for (xx = 0; xx < pw; xx++) {
+			u32 k = which < WALL_PLAIN ? lut[*a++] :
+				rgb_mix(C_TRACK_TOP, C_TRACK, yy, ph);
+			int in = inside(xx < pw - 1 - xx ? xx : pw - 1 - xx,
+					yy < ph - 1 - yy ? yy : ph - 1 - yy, r);
+
+			px[yy * pw + xx] = in == 16 ? 0xff000000 | k :
+				(u32)(in * 16) << 24 | rgb_mix(0, k, in, 16);
+		}
+	fb_image(x, y, w, h, px, pw, ph);
+	kfree(px);
 }

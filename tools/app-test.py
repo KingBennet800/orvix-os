@@ -41,15 +41,22 @@ RAIL = ["Terminal", "Files", "Browser", "Notepad", "Calculator", "Sheet",
 
 
 # What the dock keeps as it comes, and how kernel/gui.c lays it out: the
-# mark, a tile each, the clock.
+# mark and a tile each. The clock and the network are beside it, by themselves.
 DOCK = ["Terminal", "Files", "Browser", "Notepad", "Calendar", "Preview",
         "Paint", "App Store", "Settings"]
 
 
 def dock(o, n=len(DOCK), more=0):
     """Where it starts and ends, with n kept and more that are only open."""
-    wide = 60 + 52 * (n + more) + (13 if n and more else 0) + 76
+    wide = 60 + 52 * (n + more) + (13 if n and more else 0) + 8
     return (o.w - wide) // 2, (o.w - wide) // 2 + wide
+
+
+def no_clock(im, h=90):
+    """The same picture without the time in the corner, which moves on."""
+    im = im.copy()
+    im.paste((0, 0, 0), (0, im.height - h, 260, im.height))
+    return im
 
 
 class Orvix:
@@ -767,8 +774,7 @@ def new_look(o):
         o.to(x, y)
     o.to(o.w // 2, 60)
     time.sleep(.6)
-    crop = (0, 0, right - 80, o.h)              # not the clock
-    diff = ImageChops.difference(im.crop(crop), o.shot().crop(crop))
+    diff = ImageChops.difference(no_clock(im), no_clock(o.shot()))
     ok &= report(not diff.getbbox(), "new look: the pointer leaves no trace",
                  diff.getbbox())
 
@@ -787,7 +793,7 @@ def new_look(o):
     o.key("alt-w")
     o.to(o.w // 2, 60)
     time.sleep(.5)
-    diff = ImageChops.difference(a.crop(crop), o.shot().crop(crop))
+    diff = ImageChops.difference(no_clock(a), no_clock(o.shot()))
     box = diff.getbbox()
     # All but the Terminal's cursor, which blinks.
     ok &= report(not box or box[2] - box[0] < 20,
@@ -858,8 +864,9 @@ def glass(o):
         o.to(x, top + 33)
     o.to(o.w // 2, 60)
     time.sleep(.6)
-    crop = (0, top - 60, right - 80, o.h)       # not the clock
-    diff = ImageChops.difference(b.crop(crop), o.shot().crop(crop)).getbbox()
+    crop = (0, top - 60, o.w, o.h)
+    diff = ImageChops.difference(no_clock(b).crop(crop),
+                                 no_clock(o.shot()).crop(crop)).getbbox()
     ok &= report(not diff or diff[2] - diff[0] < 20,    # the cursor, blinking
                  "glass: the pointer leaves no trace", diff)
 
@@ -886,8 +893,7 @@ def glass(o):
     o.key("alt-w", "alt-w")
     o.to(o.w // 2, 60)
     time.sleep(1)
-    crop = (0, 0, right - 80, o.h)
-    diff = ImageChops.difference(frosty.crop(crop), o.shot().crop(crop))
+    diff = ImageChops.difference(no_clock(frosty), no_clock(o.shot()))
     ok &= report(not diff.getbbox(), "glass: off, and it was never there",
                  diff.getbbox())
     return ok
@@ -1008,6 +1014,156 @@ def start(o):
     return ok
 
 
+def beside(o):
+    """What is either side of the dock, the wallpapers, and the three controls
+    of a window in the new look."""
+    o.cmd("set look.new on", "look.new")
+    o.cmd("clear")
+    rest = (o.w // 2, 60)
+    y = o.h - 45
+
+    def still(wait=.7):
+        o.to(*rest)
+        time.sleep(wait)
+        return no_clock(o.shot())
+
+    def changed(a, b):
+        box = ImageChops.difference(a, b).getbbox()
+        return box if box and box[2] - box[0] > 20 else None
+
+    def yes(*what):
+        return all(bool(x) for x in what)
+
+    def told(key):
+        """What the setting is, from the file it is kept in."""
+        said = o.cmd("cat settings.conf", key)
+        return [x.split()[1] for x in said.splitlines()
+                if x.split()[:1] == [key]][-1]
+
+    bare = still()
+    for x in list(range(20, 220, 26)) + list(range(o.w - 160, o.w - 14, 26)):
+        o.to(x, y)
+    left_over = changed(bare, still())
+    ok = report(not left_over, "beside the dock: the pointer leaves no trace",
+                left_over)
+
+    # The time: it opens the Calendar, and there is only ever one.
+    o.click(60, y)
+    a = still(1)
+    o.click(60, y)
+    b = still()
+    o.key("alt-w")
+    left_over = changed(bare, still())
+    ok &= report(yes(changed(bare, a), not changed(a, b), not left_over),
+                 "the time: opens the Calendar",
+                 (changed(bare, a), changed(a, b), left_over))
+
+    # The quick settings, over what is on the right: 348 by 254, and the
+    # tiles 153 by 58 in from its corner by 14.
+    qx, qy = o.w - 12 - 348, o.h - 78 - 10 - 250
+
+    def quick():
+        o.click(o.w - 50, y)
+        time.sleep(.7)
+
+    quick()
+    box = changed(bare, still())
+    o.to(qx + 60, qy + 40)
+    o.to(qx + 230, qy + 110)
+    o.key("esc")
+    left_over = changed(bare, still())
+    ok &= report(yes(box, not left_over) and abs(box[0] - qx) < 34,
+                 "quick settings: over it, and gone with Escape",
+                 (box, left_over))
+    quick()
+    o.click(qx + 60, qy + 14 + 58 + 10 + 29)
+    o.key("esc")
+    dark, theme = still(), told("look.theme")
+    o.key("alt-q", "down", "down", "ret", "esc")
+    time.sleep(.5)
+    ok &= report(yes(theme == "Ink", told("look.theme") == "Paper",
+                     changed(bare, dark)), "quick settings: dark, and back", theme)
+    quick()
+    line = qy + 14 + 2 * 68 + 22
+    x0, x1 = qx + 14 + 60, qx + 348 - 14 - 22
+    o.drag((x0 + 4, line), (x0 + 60, line), (x1 + 30, line))
+    o.key("esc")
+    full = told("sound.volume")
+    quick()
+    o.click(qx + 14 + 24, line)
+    o.click(o.w // 2, 200)              # and beside it, which closes it
+    ok &= report((full, told("sound.volume")) == ("Full", "Off"),
+                 "quick settings: the volume", full)
+    there = (qx - 20, qy - 20, o.w, y - 50)
+    ok &= report(not changed(bare.crop(there), still().crop(there)),
+                 "quick settings: closed by a click beside them")
+
+    # Every wallpaper is another, and all of the screen has one.
+    names = ["Folds", "Peaks", "Contours", "Aurora", "Orbit", "Bloom",
+             "Strokes", "Plain"]
+    seen = {}
+    for n in names:
+        o.cmd("set look.wallpaper " + n, "look.wallpaper")
+        o.key("alt-h")
+        seen[n] = still(1.2)
+        o.key("alt-1")
+        time.sleep(.6)
+    alike = [(a, b) for i, a in enumerate(names) for b in names[:i]
+             if not changed(seen[a].crop((0, 0, o.w, 90)),
+                            seen[b].crop((0, 0, o.w, 90)))]
+    flat = [n for n in names[:-1]
+            if len(seen[n].convert("L").getcolors(256) or range(99)) < 60]
+    ok &= report(not alike and not flat, "wallpapers: each is another",
+                 (alike, flat))
+
+    # Picked from the small ones in Settings, which is the last of them.
+    o.key("alt-h")
+    bare = still(1)
+    o.key("alt-f")
+    time.sleep(.4)
+    o.type("wallpaper\n")
+    a = still(1.2)
+    box = changed(bare, a)
+    # Its left edge and the end of its header, without the shadow.
+    px = a.load()
+    x0 = next(x for x in range(box[0], box[2]) if sum(px[x, box[1] + 90]) > 600)
+    y0 = next(y for y in range(box[1], box[3]) if sum(px[x0 + 360, y]) > 600)
+    o.click(x0 + 136 + 8 + 200, y0 + 44 + 14 + 58 * 5 + 29)
+    time.sleep(.8)
+    o.key("alt-1")
+    time.sleep(.5)
+    picked = told("look.wallpaper")
+    ok &= report(picked == "Peaks", "wallpapers: picked in Settings",
+                 (picked, box, x0, y0))
+
+    # Hide, all of the screen, close: on their rounds, from the right.
+    o.key("alt-h")
+    time.sleep(.4)
+    control = [x0 + 720 - 11 - (3 - i) * 32 + 13 + 1 for i in range(3)]
+    o.key("alt-9")                      # to the front with it
+    time.sleep(.5)
+    before = still()
+    o.click(control[1], y0 + 22)
+    large = still(1)
+    o.click(o.w - 10 - 10 - 48 + 1, 10 + 22)
+    again = still(1)
+    o.click(control[0], y0 + 22)
+    hidden = still(1)
+    o.key("alt-9")
+    time.sleep(.5)
+    back = still()
+    o.click(control[2], y0 + 22)
+    closed = still(1)
+    top = (0, 0, o.w, y - 40)
+    ok &= report(yes(changed(before, large), not changed(before, again),
+                     changed(before, hidden), not changed(before, back),
+                     not changed(hidden.crop(top), closed.crop(top))),
+                 "a window: its three controls",
+                 [changed(before, x) for x in
+                  (large, again, hidden, back, closed)])
+    return ok
+
+
 def older(o):
     """With the settings of 1.9, which knew the new look as a beta."""
     said = o.cmd("set", "Security")
@@ -1021,7 +1177,7 @@ def older(o):
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
-                          drawing, looking, new_look, glass, start, older)
+                          drawing, looking, new_look, glass, start, beside, older)
             if not want or j.__name__ in want]
 
     def run(job, work):

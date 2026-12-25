@@ -47,11 +47,13 @@ FACES = [
     ("title",   "Cantarell-Bold.otf",        21),
     ("mono",    "JetBrainsMono-Regular.ttf", 14),
     ("display", "Cantarell-Light.otf",       44),
+    ("clock",   "Cantarell-Bold.otf",        31),
 ]
 
-# The big face is for clocks and the calculator. At this size the whole
-# alphabet would be a tenth of the kernel, so it only has what they need.
-ONLY = {"display": "0123456789:.- "}
+# The big faces are for clocks and the calculator, and for the time beside the
+# dock. At this size the whole alphabet would be a tenth of the kernel, so they
+# only have what they need.
+ONLY = {"display": "0123456789:.- ", "clock": "0123456789: "}
 
 
 def find(name):

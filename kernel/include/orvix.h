@@ -13,10 +13,10 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "2.1.0"
+#define ORVIX_VERSION "2.2.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "A Start menu that unfolds from the Orvix mark, and a dock with only what you keep on it"
+#define ORVIX_NEWS "Six more wallpapers, new windows, the time at the left of the dock and quick settings at the right"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -503,6 +503,7 @@ struct font_pack {
 
 enum { FONT_UI, FONT_UI_BOLD, FONT_TITLE, FONT_MONO,
        FONT_DISPLAY,			/* digits and : . - only */
+       FONT_CLOCK,			/* and these without . and - */
        FONT_COUNT };
 enum { FONT_SCALES = 3 };		/* 100%, 150%, 200% */
 extern struct font fonts[FONT_SCALES][FONT_COUNT];

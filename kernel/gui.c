@@ -17,6 +17,7 @@
  */
 #include "gui.h"
 #include "start.h"
+#include "pills.h"
 #include "icon.h"
 #include "glass.h"
 #include "picture.h"
@@ -300,6 +301,7 @@ static int waste(const struct rect *a, const struct rect *b)
 
 /* Several places at once, because the clock and a line of text are at
  * opposite ends of the screen and what lies between is most of it. */
+#define FROSTED 6
 static void frosted(int i, struct rect *r);
 
 void gui_damage(int x, int y, int w, int h)
@@ -308,16 +310,24 @@ void gui_damage(int x, int y, int w, int h)
 	int i, best = 0;
 
 	/* What is frosted is blurred from all of what is behind it, so it is
-	 * painted again as a whole or not at all. */
-	for (i = 0; i < 3 && (NEW_LOOK || LIQUID) && w > 0 && h > 0; i++) {
+	 * painted again as a whole or not at all. Taking one in may reach
+	 * another. */
+	r.x = x; r.y = y; r.w = w; r.h = h;
+	for (i = 0; i < FROSTED && (NEW_LOOK || LIQUID) && w > 0 && h > 0;
+	     i++) {
+		struct rect all;
+
 		frosted(i, &g);
-		if (g.w && x < g.x + g.w && g.x < x + w && y < g.y + g.h &&
-		    g.y < y + h) {
-			r.x = x; r.y = y; r.w = w; r.h = h;
-			r = both(&r, &g);
-			x = r.x; y = r.y; w = r.w; h = r.h;
+		if (!g.w || r.x >= g.x + g.w || g.x >= r.x + r.w ||
+		    r.y >= g.y + g.h || g.y >= r.y + r.h)
+			continue;
+		all = both(&r, &g);
+		if (all.w != r.w || all.h != r.h) {
+			r = all;
+			i = -1;
 		}
 	}
+	x = r.x; y = r.y; w = r.w; h = r.h;
 
 	if (x < 0)                 { w += x; x = 0; }
 	if (y < 0)                 { h += y; y = 0; }
@@ -832,7 +842,7 @@ u32 ui_primary_ink(void)
 
 /* What is under a clear dock can be anything. White or black, whichever
  * shows there, and over words or an edge a little of the other round it. */
-static u32 glass_ink(int x, int y, int w, int h, u32 usual, u32 *round)
+u32 glass_ink(int x, int y, int w, int h, u32 usual, u32 *round)
 {
 	const u32 dark = RGB(0x12, 0x10, 0x14);
 	int busy, bright;
@@ -848,8 +858,7 @@ static u32 glass_ink(int x, int y, int w, int h, u32 usual, u32 *round)
 	return ink;
 }
 
-static void glass_words(int x, int y, const char *s, int font, u32 ink,
-			u32 round)
+void glass_words(int x, int y, const char *s, int font, u32 ink, u32 round)
 {
 	int dx, dy;
 
@@ -1290,6 +1299,7 @@ void gui_refit(void)
 	if (!running)
 		return;
 	start_hide();
+	quick_hide();
 	sheet_open = 0;
 	rail_layout();
 	work_area(&x, &y, &w, &h);
@@ -1307,9 +1317,10 @@ void gui_refit(void)
 	gui_invalidate();
 }
 
-/* The dock: the mark, the applications, the system tile and the clock. */
+/* The dock: the mark and the applications. The clock and the rest of what
+ * there is to know are to either side of it (pills.c). */
 #define DOCK_LEAD 60
-#define DOCK_TAIL 76
+#define DOCK_TAIL 8
 
 static int dock_x, dock_w;
 static u8  dock_order[RAIL_MAX];	/* left to right */
@@ -1330,7 +1341,10 @@ static void dock_layout(void)
 			dock_order[dock_n++] = (u8)i;
 	rule = dock_kept && dock_kept < dock_n ? RAIL_RULE : 0;
 
-	avail = fb_width() - RAIL_PAD * 2 - DOCK_LEAD - DOCK_TAIL - rule;
+	/* It stays in the middle, whichever of the two needs more room. */
+	avail = DOCK_LEAD + dock_n * step + rule + DOCK_TAIL;
+	avail = fb_width() - (RAIL_PAD * 2 + pills_side(avail)) * 2 -
+		DOCK_LEAD - DOCK_TAIL - rule;
 	if (dock_n > 0 && avail / dock_n < step)
 		step = avail / dock_n;
 	if (step < 22)
@@ -1626,6 +1640,13 @@ static void rail_mark(int i, int cx, int cy, u32 ink)
  * far as it can be clicked. On the dock that is the mark. */
 static void tile_box(int i, int *x, int *y, int *w, int *h)
 {
+	if (i > NRAIL) {		/* what is beside the dock */
+		struct rect r;
+
+		pill_rect(i - NRAIL - 1, &r);
+		*x = r.x; *y = r.y; *w = r.w; *h = r.h;
+		return;
+	}
 	if (NEW_LOOK) {
 		*x = i < NRAIL ? rail[i].x - 2 : dock_x;
 		*y = DOCK_Y;
@@ -1700,24 +1721,28 @@ void rail_tile(int i, int cx, int cy, int s, int locked)
 	}
 }
 
+/* What the dock is made of, and the two beside it. */
+void dock_slab(int x, int w)
+{
+	if (cfg(S_SHADOWS))
+		fb_shadow(x, DOCK_Y, w, DOCK_H, LIQUID ? 33 : 24, 24, 8);
+	if (LIQUID && fb_glass(x, DOCK_Y, w, DOCK_H, 33,
+			       &(struct glass){ C_WHITE, 0, 0, 255, 40 }))
+		return;
+	fb_frost(x, DOCK_Y, w, DOCK_H, 24, C_RAIL, 180);
+	fb_round_frame_aa(x, DOCK_Y, w, DOCK_H, 24, C_WHITE,
+			  cfg(S_THEME) == 1 ? 40 : 120, 1);
+}
+
 static void draw_dock(void)
 {
-	struct rtc_time t;
-	char hm[16], day[16];
 	int k, i, cy = DOCK_Y + DOCK_H / 2, x, y, w;
 	u32 ink, round;
 	int lit = logo_step >= 3 ? 0 : logo_step;
 
 	rail_layout();
-	if (cfg(S_SHADOWS))
-		fb_shadow(dock_x, DOCK_Y, dock_w, DOCK_H, LIQUID ? 33 : 24,
-			  24, 8);
-	if (!LIQUID || !fb_glass(dock_x, DOCK_Y, dock_w, DOCK_H, 33,
-				 &(struct glass){ C_WHITE, 0, 0, 255, 40 })) {
-		fb_frost(dock_x, DOCK_Y, dock_w, DOCK_H, 24, C_RAIL, 150);
-		fb_round_frame_aa(dock_x, DOCK_Y, dock_w, DOCK_H, 24, C_WHITE,
-				  cfg(S_THEME) == 1 ? 40 : 120, 1);
-	}
+	dock_slab(dock_x, dock_w);
+	pills_draw(start_is_open() ? -1 : rail_hot - NRAIL - 1);
 
 	ink = glass_ink(dock_x + 16, cy - 12, 32, 24, C_TEXT_2, &round);
 	if (rail_hot == NRAIL && !start_is_open())
@@ -1737,11 +1762,6 @@ static void draw_dock(void)
 				 i == lit && (round || !LIQUID) ? C_ACCENT :
 				 ink, 255);
 	}
-	if (update_pending())
-		fb_circle(dock_x + 50, cy - 14, 4, C_ACCENT, 255);
-	if (cfg(S_CAPS) && kbd_caps())
-		fb_round_rect_aa(dock_x + 18, cy + 18, 28, 3, 1, C_WARN, 255);
-
 	for (k = 0; k < dock_n; k++) {
 		struct window *p;
 		int s = RAIL_TILE;
@@ -1772,33 +1792,23 @@ static void draw_dock(void)
 					    8, 5, C_TEXT_2, &round), 255);
 	}
 
-	x = dock_x + dock_w - DOCK_TAIL + 4;
-	fb_fill_alpha(x, cy - 14, 1, 28,
-		      glass_ink(x - 2, cy - 14, 5, 28, C_TEXT, &round), 60);
-
-	rtc_read(&t);
-	clock_words(&t, hm, day, sizeof(hm));
-	x += 5;
-	ink = glass_ink(x, cy - 18, 56, 36, C_TEXT, &round);
-	glass_words(x + (56 - fb_text_wf(hm, FONT_UI_BOLD)) / 2, cy - 18, hm,
-		    FONT_UI_BOLD, ink, round);
-	glass_words(x + (56 - fb_text_wf(day, FONT_UI)) / 2, cy, day, FONT_UI,
-		    LIQUID && !cpu_light() ? ink : C_TEXT_2, round);
-
-	if (rail_hot >= 0 && !start_is_open()) {	/* its name, above */
+	/* Its name, above. */
+	if (rail_hot >= 0 && !start_is_open() && !quick_is_open()) {
 		const char *name = rail_hot < NRAIL ? rail[rail_hot].name :
-				   "Start";
+				   rail_hot == NRAIL ? "Start" :
+				   pill_says(rail_hot - NRAIL - 1);
 		int mid = rail_hot < NRAIL ? rail[rail_hot].x + RAIL_TILE / 2 :
-			  dock_x + 32;
+			  rail_hot == NRAIL ? dock_x + 32 :
+			  rail_hot == NRAIL + 1 ? 0 : fb_width();
 		int beta = is_beta(name);
 		int tw = fb_text_wf(name, FONT_UI_BOLD);
 
 		w = tw + 28 + (beta ? 54 : 0);
 		x = mid - w / 2;
-		if (x < 8)
-			x = 8;
-		if (x + w > fb_width() - 8)
-			x = fb_width() - 8 - w;
+		if (x < RAIL_PAD)
+			x = RAIL_PAD;
+		if (x + w > fb_width() - RAIL_PAD)
+			x = fb_width() - RAIL_PAD - w;
 		y = DOCK_Y - 40;
 		fb_round_rect_aa(x, y, w, 32, 16, C_WIN, 255);
 		fb_text_f(x + 14, y + (32 - fb_font_line(FONT_UI_BOLD)) / 2,
@@ -1939,7 +1949,8 @@ static int rail_at(int mx, int my)
 {
 	int i, x, y, w, h;
 
-	for (i = 0; i <= NRAIL; i++) {	/* the last is the system tile */
+	/* The last is the system tile, and after it what is beside a dock. */
+	for (i = 0; i <= NRAIL + (NEW_LOOK ? PILLS : 0); i++) {
 		if (i < NRAIL && !rail_shown(i))
 			continue;
 		tile_box(i, &x, &y, &w, &h);
@@ -2014,9 +2025,12 @@ static int rail_nth_visible(int n)
  *             already fills the screen the mark becomes a plain window
  *             outline, meaning "put it back"
  *   close     a diagonal cross
+ *
+ * In the new look each is on a round of its own, and the marks are plainer:
+ * a line, a square (two of them to put it back) and the cross.
  * ------------------------------------------------------------------ */
 #define CTL_SIZE 26
-#define CTL_GAP  2
+#define CTL_GAP  (NEW_LOOK ? 6 : 2)
 #define CTL_EDGE 10
 
 static void ctl_rect(struct window *w, int idx, int *x, int *y,
@@ -2026,6 +2040,22 @@ static void ctl_rect(struct window *w, int idx, int *x, int *y,
 	*ch = CTL_SIZE;
 	*y  = w->y - HEADER_H + (HEADER_H - CTL_SIZE) / 2;
 	*x  = w->x + w->w - CTL_EDGE - (3 - idx) * (CTL_SIZE + CTL_GAP);
+}
+
+static void ctl_plain(int idx, int cx, int cy, u32 ink, int maxed)
+{
+	if (idx == 0) {
+		fb_round_rect_aa(cx - 5, cy - 1, 10, 2, 1, ink, 255);
+	} else if (idx == 1 && maxed) {
+		fb_round_rect_aa(cx - 3, cy - 6, 9, 2, 1, ink, 255);
+		fb_round_rect_aa(cx + 4, cy - 6, 2, 9, 1, ink, 255);
+		fb_round_frame_aa(cx - 6, cy - 3, 9, 9, 2, ink, 255, 2);
+	} else if (idx == 1) {
+		fb_round_frame_aa(cx - 5, cy - 5, 10, 10, 3, ink, 255, 2);
+	} else {
+		fb_line(cx - 4, cy - 4, cx + 3, cy + 3, 2, ink, 255);
+		fb_line(cx + 3, cy - 4, cx - 4, cy + 3, 2, ink, 255);
+	}
 }
 
 static void ctl_mark(int idx, int cx, int cy, u32 ink, int maxed)
@@ -2062,16 +2092,47 @@ static void ctl_mark(int idx, int cx, int cy, u32 ink, int maxed)
 	}
 }
 
-/* The colour of the application a window belongs to. */
-static u32 hue_of_window(const struct window *w)
+/* The application a window belongs to, or -1. */
+static int rail_of_window(const struct window *w)
 {
 	int i;
 
 	for (i = 0; i < NRAIL; i++)
 		if (rail[i].match ? !strcmp(rail[i].match, w->title)
 				  : w->app && rail[i].app == w->app)
-			return hue_of(&rail[i]);
-	return C_ACCENT;
+			return i;
+	return -1;
+}
+
+/* The top of a window in the new look: the light falls on it in the colour
+ * of its application, and is gone where the header ends. */
+#define ICON_AT (HEADER_H / 2 + 2)	/* the middle, from either side */
+
+static void draw_head(struct window *w, int focused, int fx, int fy, int fw,
+		      u32 body)
+{
+	int i = rail_of_window(w), s = HEADER_H > 40 ? 22 : 18, k;
+	u32 hue = i >= 0 ? hue_of(&rail[i]) : C_ACCENT;
+
+	if (w->dark)
+		hue = rgb_mix(hue, C_WHITE, 40, 100);
+	for (k = 0; focused && cfg(S_THEME) != 3 && k < HEADER_H - 2; k += 2) {
+		u32 c = rgb_mix(body, hue, (HEADER_H - k) * 15 / HEADER_H, 100);
+
+		if (k >= WIN_RADIUS) {
+			fb_fill(fx, fy + k, fw, 2, c);
+			continue;
+		}
+		fb_clip_set(fx, fy + k, fw, 2);
+		fb_round_rect_aa(fx, fy, fw, HEADER_H * 2, WIN_RADIUS, c, 255);
+		fb_clip_reset();
+	}
+	if (i < 0)
+		fb_round_rect_aa(fx + ICON_AT - 6, fy + HEADER_H / 2 - 6, 12,
+				 12, 4, focused ? hue : w->dark ? C_DSEP :
+				 C_SEP, 255);
+	else
+		tile_picture(i, fx + ICON_AT, fy + HEADER_H / 2, s, !focused);
 }
 
 static void draw_window(struct window *w, int focused, int hotc)
@@ -2087,9 +2148,12 @@ static void draw_window(struct window *w, int focused, int hotc)
 
 	frame_of(w, &fx, &fy, &fw, &fh);
 
-	if (cfg(S_SHADOWS) && w != bare_win)
+	if (cfg(S_SHADOWS) && w != bare_win) {
 		fb_shadow(fx, fy, fw, fh, WIN_RADIUS, focused ? 28 : 16,
 			  focused ? 10 : 5);
+		if (new && focused)	/* and close to, where it stands */
+			fb_shadow(fx, fy, fw, fh, WIN_RADIUS, 6, 1);
+	}
 
 	fb_corners_save(fx, fy, fw, fh, WIN_RADIUS);
 	fb_round_rect_aa(fx, fy, fw, fh, WIN_RADIUS, body, 255);
@@ -2109,12 +2173,9 @@ static void draw_window(struct window *w, int focused, int hotc)
 	if (!new)
 		fb_fill(fx, fy + HEADER_H - 1, fw, 1,
 			w->dark ? C_DSEP : C_SEP);
-	tx = fx + (new ? 38 : 16);
+	tx = fx + (new ? ICON_AT * 2 - 4 : 16);
 	if (new)
-		fb_round_rect_aa(fx + 17, fy + HEADER_H / 2 - 6, 12, 12, 4,
-				 focused ? rgb_mix(hue_of_window(w), C_WHITE,
-						   w->dark ? 40 : 0, 100) :
-				 w->dark ? C_DSEP : C_SEP, 255);
+		draw_head(w, focused, fx, fy, fw, body);
 
 	/* The title, cut short before it reaches the controls. A long
 	 * one used to run straight under them. */
@@ -2180,8 +2241,19 @@ static void draw_window(struct window *w, int focused, int hotc)
 		} else {
 			ink = focused ? (w->dark ? C_DTEXT_2 : C_TEXT_3)
 				      : (w->dark ? C_DSEP : RGB(0xbc, 0xb8, 0xae));
+			if (new && !focused)
+				ink = rgb_mix(body, tint, 38, 100);
+			if (new && focused) {
+				ink = w->dark ? C_DTEXT_2 : C_TEXT_2;
+				fb_circle(cx + cw / 2, cy + ch / 2, cw / 2,
+					  w->dark ? C_WHITE : C_BLACK, 16);
+			}
 		}
-		ctl_mark(c, cx + cw / 2, cy + ch / 2, ink, w->maximised);
+		if (new)
+			ctl_plain(c, cx + cw / 2, cy + ch / 2, ink,
+				  w->maximised);
+		else
+			ctl_mark(c, cx + cw / 2, cy + ch / 2, ink, w->maximised);
 	}
 
 	if (w->draw) {
@@ -2190,11 +2262,21 @@ static void draw_window(struct window *w, int focused, int hotc)
 		fb_clip_reset();
 	}
 
+	/* In the new look the grip follows the corner round. */
+	if (!w->maximised && focused && new) {
+		int in = 5, r = WIN_RADIUS > in + 2 ? WIN_RADIUS - in : 2;
+
+		fb_clip_set(fx + fw - in - r - 3, fy + fh - in - r - 3, r + 3,
+			    r + 3);
+		fb_round_frame_aa(fx + fw - in - 60, fy + fh - in - 60, 60, 60,
+				  r, w->dark ? C_DTEXT_2 : C_TEXT_3, 170, 2);
+		fb_clip_reset();
+	}
 	/* The resize grip: a triangle of dots in the corner. Hatched
 	 * diagonal lines read as a texture at this size; dots read as a
 	 * handle, which is what it is. Only on the focused window, since
 	 * only the focused window is the one you are about to resize. */
-	if (!w->maximised && focused) {
+	if (!w->maximised && focused && !new) {
 		int gx = w->x + w->w - GRIP, gy = w->y + w->h - GRIP;
 		u32 g = w->dark ? C_DTEXT_2 : C_TEXT_3;
 		int r, c2;
@@ -2472,9 +2554,10 @@ static void focus_cycle(int back)
 static void gui_shortcut(int c)
 {
 	struct window *w = win_front();
-	int start_was = start_is_open();
+	int start_was = start_is_open(), quick_was = quick_is_open();
 
 	start_hide();
+	quick_hide();
 
 	/* `c` is the whole key with the Alt flag taken off, not a byte:
 	 * masking it to eight bits turned every arrow key into zero. */
@@ -2499,6 +2582,10 @@ static void gui_shortcut(int c)
 		sheet_open = !sheet_open;
 		sheet_hot = -1;
 		gui_invalidate();
+		return;
+	case 'q':
+		if (NEW_LOOK && !quick_was)
+			quick_show();
 		return;
 	case 't':
 		sh_tidy();
@@ -2648,16 +2735,6 @@ static void draw_idle(void)
 			hh = 12;
 	}
 	snprintf(buf, sizeof(buf), "%d:%02d", hh, t.min);
-	if (NEW_LOOK) {			/* in the middle, and nothing else */
-		int cx = fb_width() / 2, y = DESK_H / 4;
-
-		fb_text_f(cx - fb_text_wf(buf, FONT_DISPLAY) / 2, y, buf,
-			  FONT_DISPLAY, C_WHITE);
-		ui_date(buf, sizeof(buf), &t);
-		fb_text_f(cx - fb_text_wf(buf, FONT_TITLE) / 2, y + 62, buf,
-			  FONT_TITLE, C_WHITE);
-		return;
-	}
 	fb_text_f(IDLE_X - 3, IDLE_Y, buf, FONT_DISPLAY, C_WHITE);
 	ui_date(buf, sizeof(buf), &t);
 	fb_text_f(IDLE_X, IDLE_Y + 60, buf, FONT_TITLE,
@@ -2871,7 +2948,8 @@ static void draw_carry(void)
 		  carry_ok ? C_WHITE : C_TEXT_2);
 }
 
-/* Where there is frosted glass: the dock, the system menu, a notice. */
+/* Where there is frosted glass: the dock and what is beside it, the menu,
+ * the quick settings, a notice. */
 static void frosted(int i, struct rect *r)
 {
 	r->x = r->y = r->w = r->h = 0;
@@ -2885,6 +2963,10 @@ static void frosted(int i, struct rect *r)
 		start_rect(r);
 	if (i == 2 && note_on)
 		*r = (struct rect){ NOTE_X, NOTE_Y, NOTE_W, NOTE_H };
+	if (i == 3 || i == 4)
+		pill_rect(i - 3, r);
+	if (i == 5)
+		quick_rect(r);
 }
 
 static int meets(const struct rect *r, int x, int y, int w, int h)
@@ -2940,7 +3022,7 @@ static void paint_under(int top, struct rect r, int depth)
 		 * Without the wallpaper it is a gradient rather than a flat
 		 * fill, because a shadow on a single flat colour reads as a
 		 * smudge. */
-		if (cfg(S_WALL) || !wall_paint())
+		if (!wall_paint())
 			fb_gradient_v(0, 0, W, H, C_TRACK_TOP, C_TRACK);
 		if (cfg(S_RULERS)) {
 			int x, y;
@@ -2968,7 +3050,7 @@ static void paint_under(int top, struct rect r, int depth)
 static void compose(struct rect r)
 {
 	paint_under(wcount, r, 2);
-	if (!win_front() && !start_is_open())
+	if (!NEW_LOOK && !win_front())	/* the dock has the time beside it */
 		draw_idle();
 	draw_snap_preview(1);		/* the outline, over them */
 	/* With a name showing beside it, there is no saying how wide it is. */
@@ -2978,6 +3060,7 @@ static void compose(struct rect r)
 		draw_rail();
 	draw_sheet();
 	start_draw();
+	quick_draw();
 	draw_notice();
 	draw_carry();
 }
@@ -3060,6 +3143,12 @@ static void damage_mark(void)
 		gui_damage(RAIL_X - 10, 0, RAIL_W + 20, RAIL_Y + RAIL_TOP);
 }
 
+/* All there is along the bottom. */
+static void damage_bar(void)
+{
+	gui_damage(0, DOCK_Y, fb_width(), DOCK_H);
+}
+
 /* A tile of the rail and the name that shows beside it. */
 static void damage_tile(int r)
 {
@@ -3068,8 +3157,9 @@ static void damage_tile(int r)
 	if (r < 0)
 		return;
 	tile_box(r, &x, &y, &w, &h);
-	if (NEW_LOOK)
-		gui_damage(x - 150, y - 50, w + 300, h + 50);
+	if (NEW_LOOK)			/* and the longest of the names */
+		gui_damage(x - (r > NRAIL ? 260 : 150), y - 50,
+			   w + (r > NRAIL ? 520 : 300), h + 50);
 	else
 		gui_damage(x - 240, y - 4, w + 480, h + 8);
 }
@@ -3089,6 +3179,16 @@ static void update_hover(int mx, int my)
 		}
 		cursor_want = CUR_ARROW;
 		start_hover(mx, my);
+		return;
+	}
+	if (quick_is_open()) {
+		if (r != rail_hot) {
+			damage_tile(rail_hot);
+			damage_tile(r);
+			rail_hot = r;
+		}
+		cursor_want = CUR_ARROW;
+		quick_hover(mx, my);
 		return;
 	}
 	if (sheet_open) {
@@ -3157,6 +3257,30 @@ static void update_hover(int mx, int my)
 
 static int let_go;		/* that was not for a window to hear */
 
+/* On something of the rail, or of the dock and what is beside it. */
+static void bar_press(int r)
+{
+	int i;
+
+	if (r < NRAIL) {
+		rail_activate(r);
+	} else if (r == NRAIL && NEW_LOOK) {
+		let_go = 1;
+		start_show();
+	} else if (r == NRAIL) {
+		sheet_open = 1;
+		sheet_hot = -1;
+		gui_invalidate();
+	} else if (r == NRAIL + 1 + PILL_STATUS) {
+		let_go = 1;
+		quick_show();
+	} else {
+		for (i = 0; i < NRAIL; i++)
+			if (rail[i].open == lx_cal)
+				rail_reveal(i);
+	}
+}
+
 static void handle_press(int mx, int my)
 {
 	u32 now = timer_ms();
@@ -3175,8 +3299,18 @@ static void handle_press(int mx, int my)
 			return;
 		start_hide();
 		r = rail_at(mx, my);
-		if (r >= 0 && r < NRAIL)	/* on to the next thing */
-			rail_activate(r);
+		if (r >= 0 && r != NRAIL)	/* on to the next thing */
+			bar_press(r);
+		return;
+	}
+	if (quick_is_open()) {
+		let_go = 1;
+		if (quick_press(mx, my))
+			return;
+		quick_hide();
+		r = rail_at(mx, my);
+		if (r >= 0 && r != NRAIL + 1 + PILL_STATUS)
+			bar_press(r);
 		return;
 	}
 	if (sheet_open) {
@@ -3199,18 +3333,7 @@ static void handle_press(int mx, int my)
 
 	r = rail_at(mx, my);
 	if (r >= 0) {
-		if (r == NRAIL && NEW_LOOK) {
-			let_go = 1;
-			start_show();
-			return;
-		}
-		if (r == NRAIL) {
-			sheet_open = 1;
-			sheet_hot = -1;
-			gui_invalidate();
-			return;
-		}
-		rail_activate(r);
+		bar_press(r);
 		return;
 	}
 	if (on_bar(mx, my))
@@ -3314,6 +3437,7 @@ static void handle_release(int mx, int my)
 
 	if (let_go) {
 		let_go = 0;
+		quick_release();
 		return;
 	}
 	if (drag_mode == DRAG_MOVE && drag_win && snap_zone != SNAP_NONE) {
@@ -3561,6 +3685,11 @@ void gui_run(void)
 				start_key(key);
 				continue;
 			}
+			if (quick_is_open()) {
+				if (quick_key(key))
+					continue;
+				quick_hide();	/* for the window, then */
+			}
 			if (sheet_open && sheet_key(key))
 				continue;
 			if (w && w->key)
@@ -3635,8 +3764,14 @@ void gui_run(void)
 		}
 
 		/* The mark for caps lock. The keyboard driver sets it, and
-		 * no event for it ever gets here. */
-		if (last_caps != kbd_caps()) {
+		 * no event for it ever gets here. Nor of the network. */
+		if (NEW_LOOK) {
+			if (pills_changed()) {
+				damage_bar();
+				if (quick_is_open())
+					gui_invalidate();
+			}
+		} else if (last_caps != kbd_caps()) {
 			last_caps = kbd_caps();
 			damage_mark();
 		}
@@ -3658,7 +3793,7 @@ void gui_run(void)
 			if (t.min != last_min) {
 				last_min = t.min;
 				if (NEW_LOOK)
-					damage_mark();	/* all of the dock */
+					damage_bar();
 				else if (t.day != last_day)	/* Calendar */
 					gui_damage(RAIL_X, RAIL_Y, RAIL_W,
 						   RAIL_H);

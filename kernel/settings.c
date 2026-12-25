@@ -26,7 +26,9 @@ struct setting {
 static const char *const ch_theme[]   = { "Paper", "Ink", "Slate", "Mono" };
 static const char *const ch_accent[]  = { "Vermilion", "Indigo", "Moss",
 					  "Amber", "Plum", "Teal" };
-static const char *const ch_wall[]    = { "Folds", "Plain" };
+static const char *const ch_wall[]    = { "Folds", "Peaks", "Contours",
+					  "Aurora", "Orbit", "Bloom",
+					  "Strokes", "Plain" };
 static const char *const ch_density[] = { "Comfortable", "Compact" };
 static const char *const ch_side[]    = { "Left", "Right" };
 static const char *const ch_width[]   = { "Small", "Medium", "Large" };
@@ -60,7 +62,7 @@ static struct setting tbl[S_COUNT] = {
 			   "Selection, focus rule and primary buttons",
 			   SC_LOOK, 0, ch_accent),
 	[S_WALL] = ENUMV("look.wallpaper", "Wallpaper",
-			 "Lit in the accent color",
+			 "Drawn for this screen, in the accent color",
 			 SC_LOOK, 0, ch_wall),
 	[S_SCALE] = ENUMV("look.scale", "Display scale",
 			  "Size of text and controls",
@@ -104,7 +106,7 @@ static struct setting tbl[S_COUNT] = {
 			   "In the Clock's digital readout",
 			   SC_LOOK, 1),
 	[S_CAPS] = BOOL("clock.caps", "Caps lock warning",
-			"Flag the rail when caps lock is engaged",
+			"A sign by the dock when caps lock is on",
 			SC_LOOK, 1),
 
 	[S_FOCUS_FOLLOW] = BOOL("input.focusfollows", "Focus follows pointer",

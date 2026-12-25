@@ -160,7 +160,12 @@ void           gui_damage(int x, int y, int w, int h);
 void           gui_damage_win(struct window *w);
 void           gui_damage_body(struct window *w);	/* without the chrome */
 
-int            wall_paint(void);		/* the wallpaper; 0 if none */
+/* The wallpaper: wall.c, and wallart.c, which works them out. In the order of
+ * look.wallpaper, where the last one is none of them. */
+enum { WALL_PLAIN = 7 };
+int            wall_paint(void);		/* 0 if there is none */
+int            wall_make(int which, u8 *light, int w, int h);
+void           wall_sample(int which, int x, int y, int w, int h, int r);
 
 /* Shared chrome helpers, so apps look like the rest of the system. */
 void ui_arrow(int x, int y, int w, int h, int dir);
