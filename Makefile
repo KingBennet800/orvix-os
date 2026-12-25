@@ -18,7 +18,7 @@
 #   LBA 32..    kernel image, flat binary, loaded to 1 MiB
 #   LBA 2048..  EFI System Partition, 32 MiB
 #   LBA 69632.. the Orvix Volume: everything the user has saved
-#   LBA 104448..  Doom's game data, when there is any
+#   LBA 104448..  nothing; the volume ends before it
 # ---------------------------------------------------------------------------
 
 CC      := gcc
@@ -31,7 +31,7 @@ FLP     := $(BUILD)/orvix.flp
 ISO     := $(BUILD)/orvix.iso
 
 # 64 MiB image: a megabyte of boot code and kernel, a 32 MiB EFI System
-# Partition, then the Orvix Volume, then the game data.
+# Partition, then the Orvix Volume.
 IMG_SECTORS := 131072
 KERNEL_LBA  := 32
 
@@ -43,24 +43,16 @@ ESP_SECTORS := 65536
 # Must match OV_BASE in kernel/vol.c.
 VOL_LBA     := 69632
 
-# ---- Doom -------------------------------------------------------------
-# The WAD is game data, not source, and not a file: it gets its own
-# region past the volume's maximum extent, which the kernel reads with
-# ata_read(). A second copy goes in the ESP for the UEFI path, because a
-# machine booted from a USB stick has no ATA disk at all.
-WAD         ?= doom/DOOM1.WAD
-WAD_LBA     := 104448
+# Where the volume ends at the latest.
+VOL_END     := 104448
 
 # The kernel has to fit between sector 32 and sector 2047, a little under a
-# megabyte, and is packed for that (boot/unzip.S). Doom takes a good third
-# of it all the same. So most of it is built to be small, and only what does
-# the heavy lifting -- pixels, memory, ciphers, and in Doom the renderer --
+# megabyte, and is packed for that (boot/unzip.S). So most of it is built to
+# be small, and only what does the heavy lifting -- pixels, memory, ciphers --
 # to be fast.
-FAST      := fb glass fbcon wall wallart gui mem string crypto picture inflate vec
-FAST_DOOM := r_bsp r_data r_draw r_main r_plane r_segs r_things v_video \
-             i_video m_fixed tables doomgeneric_orvix orvix_libc
-OPT       := -Os
-$(FAST:%=$(BUILD)/%.o) $(FAST_DOOM:%=$(BUILD)/doom/%.o): OPT := -O2
+FAST := fb glass fbcon wall wallart gui mem string crypto picture inflate vec
+OPT  := -Os
+$(FAST:%=$(BUILD)/%.o): OPT := -O2
 
 CFLAGS := -m32 -std=gnu11 \
           -ffreestanding -nostdlib -fno-builtin \
@@ -72,36 +64,6 @@ CFLAGS := -m32 -std=gnu11 \
           -Ikernel
 
 ASFLAGS := -m32 -c -nostdlib -ffreestanding -Wa,--fatal-warnings
-
-# ---- Doom -------------------------------------------------------------
-# The engine is 1993 C built against a hosted library, so it gets its own
-# flags: no -mgeneral-regs-only, because it uses x87; its own headers,
-# which are the small freestanding libc in doom/include; and warnings
-# turned down, because thirty-year-old source warns constantly and none
-# of it is ours to fix. The kernel's own sources keep -Wall -Wextra.
-DOOM_CFLAGS := -m32 -std=gnu11 \
-               -ffreestanding -nostdlib -fno-builtin \
-               -fno-pie -fno-pic -fno-stack-protector -fno-strict-aliasing \
-               -fno-asynchronous-unwind-tables -fno-unwind-tables \
-               -mfpmath=387 -mno-sse -mno-mmx \
-               -w -DNORMALUNIX -DDOOMGENERIC_RESX=640 -DDOOMGENERIC_RESY=400 \
-               -nostdinc -Idoom/include -Idoom/engine
-
-# The engine is a separate download -- it is not ours and does not
-# belong in this tree -- so the build adapts to whether it is there. With
-# it, HAVE_DOOM is defined and kernel/doomapp.c drives it; without it,
-# everything else still builds and the Doom window says so.
-DOOM_ENGINE := $(wildcard doom/engine/*.c)
-
-ifneq ($(DOOM_ENGINE),)
-HAVE_DOOM := 1
-CFLAGS   += -DHAVE_DOOM
-DOOM_SRC := $(DOOM_ENGINE) doom/orvix_libc.c doom/doomgeneric_orvix.c
-DOOM_OBJ := $(patsubst %.c,$(BUILD)/doom/%.o,$(notdir $(DOOM_SRC))) \
-            $(BUILD)/doom/orvix_setjmp.o
-else
-DOOM_OBJ :=
-endif
 
 # FORCE_CHS=1 makes the bootloader ignore INT 13h extensions and take the
 # CHS path, so that fallback can be tested on a machine whose BIOS has LBA.
@@ -131,7 +93,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/wallart.c kernel/glass.c kernel/vga.
         kernel/apps2.c kernel/pkg.c kernel/fonts.c kernel/settings.c \
         kernel/ata.c kernel/vol.c kernel/speaker.c kernel/sound.c kernel/player.c kernel/welcome.c \
         kernel/apps3.c kernel/apps4.c kernel/pci.c kernel/xhci.c \
-        kernel/wadsrc.c kernel/doomapp.c kernel/usbhid.c kernel/ehci.c kernel/uhci.c \
+        kernel/usbhid.c kernel/ehci.c kernel/uhci.c \
         kernel/splash.c kernel/romfont.c \
         kernel/e1000.c kernel/ne2k.c kernel/net.c kernel/crypto.c kernel/x509.c \
         kernel/roots.c kernel/tls.c kernel/http.c \
@@ -177,7 +139,7 @@ $(BUILD):
 	@mkdir -p $(BUILD)
 
 # Every object depends on the Makefile, because the Makefile is where
-# the flags are. Without this, adding -DHAVE_DOOM rebuilds nothing and
+# the flags are. Without this, adding a -D rebuilds nothing and
 # the stale objects quietly keep the old behaviour -- which looks like
 # the new code not working rather than like the old code still running.
 #
@@ -214,23 +176,10 @@ $(BUILD)/storedata.o: kernel/storelist.c $(wildcard apps/built/*.opk) Makefile |
 	$(CC) $(ASFLAGS) $(BUILD)/storedata.S -o $@
 
 # ---- kernel -----------------------------------------------------------
-$(BUILD)/doom:
-	@mkdir -p $(BUILD)/doom
-
-$(BUILD)/doom/%.o: doom/engine/%.c Makefile | $(BUILD)/doom
-	$(CC) $(OPT) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
-
-$(BUILD)/doom/%.o: doom/%.c Makefile | $(BUILD)/doom
-	$(CC) $(OPT) $(DOOM_CFLAGS) -MMD -MP -c $< -o $@
-
-$(BUILD)/doom/%.o: doom/%.S Makefile | $(BUILD)/doom
-	$(CC) $(ASFLAGS) $< -o $@
-
-$(BUILD)/kernel.elf: $(KOBJ) $(DOOM_OBJ) kernel/kernel.ld
+$(BUILD)/kernel.elf: $(KOBJ) kernel/kernel.ld
 	$(LD) -m elf_i386 -T kernel/kernel.ld -o $@ \
 	      $(BUILD)/entry.o $(BUILD)/isr.o \
-	      $(filter-out $(BUILD)/entry.o $(BUILD)/isr.o,$(KOBJ)) \
-	      $(DOOM_OBJ)
+	      $(filter-out $(BUILD)/entry.o $(BUILD)/isr.o,$(KOBJ))
 
 $(BUILD)/kernel.raw: $(BUILD)/kernel.elf
 	$(OBJCOPY) -O binary $< $@
@@ -269,7 +218,7 @@ $(BUILD)/stage1.bin: boot/stage1.S boot/stage1.ld $(BUILD)/stage2.bin
 # ---- UEFI loader ------------------------------------------------------
 # What -MMD wrote last time. Absent on a clean tree, which is why this
 # is -include rather than include.
--include $(KOBJ:.o=.d) $(DOOM_OBJ:.o=.d)
+-include $(KOBJ:.o=.d)
 
 $(BUILD)/uefi.o: boot/uefi.c | $(BUILD)
 	$(CC) $(EFI_CFLAGS) -c $< -o $@
@@ -324,9 +273,9 @@ $(ESP): $(EFI_APP) $(BUILD)/kernel.bin
 # it is complete -- a build that fails half way costs nothing.
 #
 # The space after the volume's last block belongs to it too (it keeps its
-# second set of tables there), so what moves is everything up to the WAD.
+# second set of tables there), so what moves is everything up to VOL_END.
 IMGVM := ^qemu-system-[^ ]* .*file=$(IMG),
-VOL_MAX := $(shell echo $$(( $(WAD_LBA) - $(VOL_LBA) )))
+VOL_MAX := $(shell echo $$(( $(VOL_END) - $(VOL_LBA) )))
 has_volume = [ -f $(1) ] && [ "$$(dd if=$(1) bs=512 skip=$(VOL_LBA) count=1 \
              status=none | head -c 4)" = "ORVX" ]
 
@@ -353,9 +302,6 @@ $(IMG): $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin \
 	@dd if=$(ESP) of=$@.new bs=512 seek=$(ESP_LBA) conv=notrunc status=none
 	@python3 tools/mkmbr.py $@.new $(ESP_LBA) $(ESP_SECTORS) \
 	    $(VOL_LBA) $$(( $(IMG_SECTORS) - $(VOL_LBA) ))
-	@if [ -f "$(WAD)" ]; then \
-	  python3 tools/mkwad.py $@.new $(WAD_LBA) "$(WAD)"; \
-	fi
 	@if $(call has_volume,$@); then \
 	  dd if=$@ of=$@.new bs=512 skip=$(VOL_LBA) seek=$(VOL_LBA) \
 	     count=$(VOL_MAX) conv=notrunc status=none || exit 1; \
@@ -395,7 +341,7 @@ $(FLP): $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin
 # The script does the work because it has to build a second filesystem
 # (an EFI system partition) along the way.
 $(ISO): $(FLP) $(ESP) $(EFI_APP) $(BUILD)/kernel.bin tools/mkiso.sh
-	@WAD=$(WAD) ./tools/mkiso.sh $@
+	@./tools/mkiso.sh $@
 
 size: $(BUILD)/kernel.elf
 	@size $(BUILD)/kernel.elf 2>/dev/null || true

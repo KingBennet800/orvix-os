@@ -109,6 +109,9 @@ struct window {
 	 * drag off the edge both have an answer. */
 	int  snapped;
 	int  minimised;
+	/* All of the screen, without even its own header; and what it was
+	 * before that. Only ever because somebody pressed Alt-Enter. */
+	int  full, was_x, was_y, was_w, was_h;
 	int  min_w, min_h;
 	char title[40];
 	int  dark;			/* dark chrome and content      */
@@ -121,6 +124,8 @@ struct window {
 	void (*wheel)(struct window *w, int notches);
 	void (*hover)(struct window *w, int x, int y);	/* no button down */
 	void (*key)(struct window *w, int key);
+	/* For games: each key going down and coming up. 0 for all up. */
+	void (*press)(struct window *w, int key, int down);
 	void (*closed)(struct window *w);
 	/* Asked before the user closes the window or the machine goes
 	 * down. Returns 1 if there is nothing to lose; otherwise puts the
@@ -250,7 +255,6 @@ void app_calendar(void);
 void app_sheet(const char *path);		/* NULL: the last one */
 void app_snake(void);
 void app_tones(void);
-void app_doom(void);
 void app_player(const char *path);	/* sound, from a file */
 void app_welcome(void);
 void app_browser(const char *url);
@@ -267,8 +271,6 @@ void rail_drop(int app);
 /* Which of them the dock keeps, as settings.conf has it */
 const char *dock_text(void);
 void dock_from(const char *text);	/* NULL: as it comes */
-int  doom_app_open(void);
-int  doom_app_fps(void);
 
 /* limited.c: what the website's version keeps back. An ordinary build has
  * none of it, and the compiler drops every question. */

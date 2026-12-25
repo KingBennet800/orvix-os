@@ -32,7 +32,8 @@ shape of the screen, and each one turns over into a piece of the running desktop
 | Nothing underneath | rows struck out by scroll |
 | The first sector | byte grid, reading head, tiles, live machine |
 | Six colours | slanted wipes over the whole screen; the page takes the colour too |
-| Nineteen apps | sideways rail on paper |
+| 28 apps | sideways rail on paper |
+| Doom, the borrowed one | the desktop, with the question written on it, melts column by column into a game being played; the scroll is the clock |
 | On the network, updates | parallax, a count, a diagram that can be made to fail |
 | Install | the folds come back and stay |
 

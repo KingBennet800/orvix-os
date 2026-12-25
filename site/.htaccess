@@ -30,6 +30,7 @@ AddType font/woff2 .woff2
 
   # Short addresses that can be said out loud.
   RewriteRule ^try/?$ /demo [R=302,L]
+  RewriteRule ^doom/?$ /demo#doom [R=302,NE,L]
   RewriteRule ^(install|download|get)/?$ /#install [R=302,NE,L]
   RewriteRule ^(apps|colours)/?$ /#$1 [R=302,NE,L]
   RewriteRule ^iso/?$ /downloads/orvix.iso [R=302,L]

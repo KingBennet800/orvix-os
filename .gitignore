@@ -1,19 +1,6 @@
 # Everything the build makes. `make` recreates all of it.
 build/
 
-# The Doom engine is doomgeneric, downloaded from
-# https://github.com/ozkl/doomgeneric and not ours to carry;
-# tools/fetch-doom.sh gets it. The port's own files -- orvix_libc.c,
-# doomgeneric_orvix.c, orvix_setjmp.S and include/ -- ARE ours and are
-# tracked.
-doom/engine/
-
-# Game data, not source: the id Software shareware IWAD. Freely
-# redistributable, but four megabytes of it does not belong in a
-# history of text files.
-doom/*.WAD
-doom/*.wad
-
 # Editor and OS litter
 __pycache__/
 *.o

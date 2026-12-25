@@ -228,12 +228,7 @@ struct boot_info {
 	u8  pad;
 	u32 font_addr;
 	u32 loader;
-	/* Booted from a USB stick there is no ATA disk to read the Doom
-	 * WAD from, because Orvix has no USB mass storage -- so the
-	 * loader reads it off the EFI system partition instead and leaves
-	 * it here. Both zero when there is none. */
-	u32 wad_addr;
-	u32 wad_size;
+	u32 unused[2];
 } __attribute__((packed));
 
 #define BOOT_UEFI 1
@@ -412,94 +407,6 @@ static void *load_kernel(EFI_HANDLE image, u64 *size_out)
 
 	*size_out = size;
 	return dst;
-}
-
-/* ------------------------------------------------------------------ *
- * The Doom WAD, if the stick is carrying one
- *
- * Optional throughout: a missing WAD costs the Doom window and nothing
- * else, so every failure here is a quiet return rather than fatal().
- * It is read into whatever memory the firmware will give us below 4
- * GiB -- the kernel is 32-bit and cannot reach anything above that --
- * and the address is handed over in boot_info.
- *
- * It cannot go on the disk the way the BIOS path's copy does, because a
- * machine booted from a USB stick has no ATA disk at all.
- * ------------------------------------------------------------------ */
-static void load_wad(EFI_HANDLE image, struct boot_info *bi)
-{
-	EFI_LOADED_IMAGE *li;
-	EFI_SFS *fs;
-	EFI_FILE *root, *file = NULL;
-	EFI_STATUS st;
-	u64 size, pos;
-	int i;
-
-	/* Fixed-width, for the same reason load_kernel()'s table is: an
-	 * array of pointers would need base relocations this image does
-	 * not carry. */
-	static const ch16 paths[3][24] = {
-		L"\\EFI\\BOOT\\DOOM1.WAD",
-		L"\\orvix\\DOOM1.WAD",
-		L"\\DOOM1.WAD",
-	};
-
-	bi->wad_addr = 0;
-	bi->wad_size = 0;
-
-	if (EFI_ERR(BS->HandleProtocol(image, &GUID_LOADED_IMAGE,
-				       (void **)&li)))
-		return;
-	if (EFI_ERR(BS->HandleProtocol(li->device_handle, &GUID_SFS,
-				       (void **)&fs)))
-		return;
-	if (EFI_ERR(fs->OpenVolume(fs, &root)))
-		return;
-
-	for (i = 0; i < 3; i++) {
-		st = root->Open(root, &file, (ch16 *)paths[i],
-				EFI_FILE_MODE_READ, 0);
-		if (!EFI_ERR(st))
-			break;
-		file = NULL;
-	}
-	if (!file)
-		return;
-
-	if (EFI_ERR(file->SetPosition(file, 0xffffffffffffffffull)) ||
-	    EFI_ERR(file->GetPosition(file, &size)) ||
-	    EFI_ERR(file->SetPosition(file, 0))) {
-		file->Close(file);
-		return;
-	}
-	if (size < 1024 || size > 32u * 1024 * 1024) {
-		file->Close(file);
-		return;
-	}
-
-	/* AllocateMaxAddress caps the allocation, so the result is
-	 * guaranteed to be somewhere a 32-bit kernel can address. */
-	pos = 0xffffffffull;
-	if (EFI_ERR(BS->AllocatePages(AllocateMaxAddress, EfiLoaderData,
-				      (size + 0xfff) / 0x1000, &pos))) {
-		file->Close(file);
-		return;
-	}
-
-	if (EFI_ERR(file->Read(file, &size, (void *)pos))) {
-		file->Close(file);
-		return;
-	}
-	file->Close(file);
-
-	bi->wad_addr = (u32)pos;
-	bi->wad_size = (u32)size;
-
-	print("Game data: ");
-	print_dec((u32)(size / 1024));
-	print(" KiB at ");
-	print_hex((u32)pos);
-	print("\n");
 }
 
 /* ------------------------------------------------------------------ *
@@ -918,8 +825,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	bi->boot_drive     = 0xff;	/* no INT 13h drive number here */
 	bi->font_addr      = 0;		/* no VGA ROM font under UEFI */
 	bi->loader         = BOOT_UEFI;
-
-	load_wad(image, bi);
 
 	setup_gop(bi, image);
 	if (bi->fb_addr) {

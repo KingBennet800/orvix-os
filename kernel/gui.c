@@ -47,6 +47,7 @@
  * nothing else marks them.
  */
 enum {
+	CUR_NONE = -1,			/* over a game on all of the screen */
 	CUR_ARROW, CUR_SIZE_H, CUR_SIZE_V, CUR_SIZE_NWSE, CUR_SIZE_NESW,
 	CUR_MOVE, CUR_COUNT
 };
@@ -197,18 +198,22 @@ static void cursor_origin(int shape, int x, int y, int *ox, int *oy)
 	}
 }
 
+static int cursor_now(void);
+
 static void cursor_show(int x, int y)
 {
 	int ox, oy;
 
-	cursor_shape = cursor_want;
-	cursor_origin(cursor_shape, x, y, &ox, &oy);
+	cursor_shape = cursor_now();
+	cursor_origin(cursor_shape == CUR_NONE ? CUR_ARROW : cursor_shape, x,
+		      y, &ox, &oy);
 
 	fb_clip_reset();
 	fb_save_rect(ox, oy, CUR_W, CUR_H, cursor_save);
 	cursor_sx = ox;
 	cursor_sy = oy;
-	cursor_paint(ox, oy, cursor_shape);
+	if (cursor_shape != CUR_NONE)
+		cursor_paint(ox, oy, cursor_shape);
 }
 
 static void cursor_hide(void)
@@ -390,6 +395,23 @@ struct window *win_front(void)
 	return NULL;
 }
 
+/* The one that has all of the screen, if that is how things are. */
+static struct window *filling(void)
+{
+	struct window *w = win_front();
+
+	return w && w->full && !start_is_open() && !quick_is_open() &&
+	       !sheet_open ? w : NULL;
+}
+
+/* A game on all of the screen has no use for the pointer. */
+static int cursor_now(void)
+{
+	struct window *w = filling();
+
+	return w && w->press ? CUR_NONE : cursor_want;
+}
+
 static void frame_of(struct window *w, int *fx, int *fy, int *fw, int *fh)
 {
 	*fx = w->x;
@@ -414,6 +436,12 @@ static void win_clamp(struct window *w)
 	int minx = DESK_X + 8;
 	int maxx = DESK_X + DESK_W - 8;
 
+	if (w->full) {
+		w->x = w->y = 0;
+		w->w = fb_width();
+		w->h = fb_height();
+		return;
+	}
 	if (w->w < w->min_w) w->w = w->min_w;
 	if (w->h < w->min_h) w->h = w->min_h;
 	if (w->w > DESK_W - 16) w->w = DESK_W - 16;
@@ -550,10 +578,28 @@ void win_focus(struct window *w)
 	}
 }
 
+static void win_fill(struct window *w, int on)
+{
+	if (w->full == on)
+		return;
+	w->full = on;
+	if (on) {
+		w->was_x = w->x; w->was_y = w->y;
+		w->was_w = w->w; w->was_h = w->h;
+		gui_notice(w->title, "Alt and Enter leaves full screen.", 0);
+	} else {
+		w->x = w->was_x; w->y = w->was_y;
+		w->w = w->was_w; w->h = w->was_h;
+	}
+	win_clamp(w);
+	gui_invalidate();
+}
+
 static void win_maximise(struct window *w)
 {
 	int ax, ay, aw, ah;
 
+	win_fill(w, 0);
 	w->snapped = 0;
 	if (!w->maximised) {
 		w->rx = w->x; w->ry = w->y;
@@ -966,7 +1012,7 @@ static u8 app_on[APP_COUNT];
 
 static const char *const app_names[APP_COUNT] = {
 	"", "Notepad", "Puzzle", "Clock", "Paint", "Monitor",
-	"Calendar", "Sheet", "Snake", "Tones", "Doom"
+	"Calendar", "Sheet", "Snake", "Tones"
 };
 
 void apps_register(int a)
@@ -1008,7 +1054,6 @@ void apps_launch(int a)
 	case APP_TONES:   app_tones();       break;
 	case APP_SHEET:   app_sheet(NULL);   break;
 	case APP_CALENDAR: app_calendar();   break;
-	case APP_DOOM:    app_doom();        break;
 	default:
 		if (a >= APP_COUNT)
 			store_open(store_by_app(a));
@@ -1049,7 +1094,6 @@ static void lx_cal(void)   { app_calendar(); }
 static void lx_sheet(void) { app_sheet(NULL); }
 static void lx_snake(void) { app_snake(); }
 static void lx_tones(void) { app_tones(); }
-static void lx_doom(void)  { app_doom(); }
 static void lx_web(void)   { app_browser(NULL); }
 static void lx_prev(void)  { app_preview(NULL); }
 
@@ -1061,20 +1105,19 @@ static struct launcher rail[RAIL_MAX] = {
 	/* what you work in */
 	{ "Terminal",   "Terminal",            APP_NONE,    lx_term,   0, 0, 0, 0 },
 	{ "Files",      "Files",               APP_NONE,    lx_files,  1, 0, 0, 0 },
-	{ "Browser",    "Browser",             APP_NONE,    lx_web,   18, 0, 0, 0 },
+	{ "Browser",    "Browser",             APP_NONE,    lx_web,   17, 0, 0, 0 },
 	{ "Notepad",    NULL,                  APP_NOTEPAD, lx_note,   4, 0, 0, 0 },
 	{ "Calculator", "Calculator",          APP_NONE,    lx_calc,   3, 0, 0, 0 },
 	{ "Sheet",      NULL,                  APP_SHEET,   lx_sheet,  9, 0, 0, 0 },
-	{ "Tasks",      "Tasks",               APP_NONE,    lx_tasks, 19, 0, 0, 0 },
+	{ "Tasks",      "Tasks",               APP_NONE,    lx_tasks, 18, 0, 0, 0 },
 	{ "Calendar",   "Calendar",            APP_CALENDAR, lx_cal,  10, 0, 0, 0 },
 	{ "Clock",      "Clock",               APP_CLOCK,   lx_clock,  6, 0, 0, 0 },
-	{ "Preview",    "Preview",             APP_NONE,    lx_prev,  20, 0, 0, 0 },
+	{ "Preview",    "Preview",             APP_NONE,    lx_prev,  19, 0, 0, 0 },
 	/* what you play with */
 	{ "Paint",      NULL,                  APP_PAINT,   lx_paint,  7, 1, 0, 0 },
 	{ "Tones",      "Tones",               APP_TONES,   lx_tones, 12, 1, 0, 0 },
 	{ "Puzzle",     "Puzzle",              APP_PUZZLE,  lx_puzz,   5, 1, 0, 0 },
 	{ "Snake",      "Snake",               APP_SNAKE,   lx_snake, 11, 1, 0, 0 },
-	{ "Doom",       "Doom",                APP_DOOM,    lx_doom,  17, 1, 0, 0 },
 	/* the machine itself */
 	{ "App Store",  "App Store",           APP_NONE,    lx_pkg,    2, 2, 0, 0 },
 	{ "Monitor",    "Monitor",             APP_MONITOR, lx_mon,    8, 2, 0, 0 },
@@ -1306,7 +1349,9 @@ void gui_refit(void)
 	for (i = 0; i < wcount; i++) {
 		struct window *p = zorder[i];
 
-		if (p->maximised) {
+		if (p->full) {
+			;			/* win_clamp knows */
+		} else if (p->maximised) {
 			p->x = x; p->y = y; p->w = w; p->h = h;
 		} else if (p->x < DESK_X + 8) {	/* the rail came back */
 			p->x = DESK_X + 8;
@@ -1599,27 +1644,19 @@ static void rail_mark(int i, int cx, int cy, u32 ink)
 		fb_circle(cx, cy - 6, 2, ink, 255);
 		fb_line(cx, cy - 1, cx, cy + 7, 2, ink, 255);
 		break;
-	case 17:				/* Doom: a reticle */
-		fb_round_frame_aa(cx - 7, cy - 7, 15, 15, 7, ink, 255, 2);
-		fb_line(cx, cy - 9, cx, cy - 5, 2, ink, 255);
-		fb_line(cx, cy + 5, cx, cy + 9, 2, ink, 255);
-		fb_line(cx - 9, cy, cx - 5, cy, 2, ink, 255);
-		fb_line(cx + 5, cy, cx + 9, cy, 2, ink, 255);
-		fb_fill(cx - 1, cy - 1, 2, 2, ink);
-		break;
-	case 18:				/* Browser: a globe */
+	case 17:				/* Browser: a globe */
 		fb_round_frame_aa(cx - 8, cy - 8, 17, 17, 8, ink, 255, 2);
 		fb_round_frame_aa(cx - 4, cy - 8, 9, 17, 4, ink, 255, 1);
 		fb_line(cx - 7, cy, cx + 7, cy, 1, ink, 255);
 		break;
-	case 19:				/* Tasks: two of them, one done */
+	case 18:				/* Tasks: two of them, one done */
 		fb_line(cx - 8, cy - 5, cx - 6, cy - 2, 2, ink, 255);
 		fb_line(cx - 6, cy - 2, cx - 2, cy - 7, 2, ink, 255);
 		fb_fill(cx + 1, cy - 5, 8, 2, ink);
 		fb_round_frame_aa(cx - 8, cy + 2, 6, 6, 1, ink, 255, 2);
 		fb_fill(cx + 1, cy + 4, 8, 2, ink);
 		break;
-	case 20:				/* Preview: hills in a frame */
+	case 19:				/* Preview: hills in a frame */
 		fb_round_frame_aa(cx - 9, cy - 8, 19, 17, 3, ink, 255, 2);
 		fb_line(cx - 6, cy + 5, cx - 2, cy, 2, ink, 255);
 		fb_line(cx - 2, cy, cx + 1, cy + 3, 2, ink, 255);
@@ -1664,7 +1701,7 @@ static void tile_box(int i, int *x, int *y, int *w, int *h)
 static const u32 hues[] = {
 	0x2b2d38, 0x3b82e0, 0xb07a3c, 0x5c6470, 0xe09a1c, 0x7a5be0, 0xe4572e,
 	0xd9468c, 0x2c9a63, 0x1f9d6b, 0xe04848, 0x4f9a35, 0x8a4fd0, 0x4a6785,
-	0x64748b, 0x2f8fc4, 0x747a86, 0xa03030, 0x2277d8, 0x189a94, 0x3f6fe8,
+	0x64748b, 0x2f8fc4, 0x747a86, 0x2277d8, 0x189a94, 0x3f6fe8,
 };
 
 static u32 hue_of(const struct launcher *r)
@@ -1949,6 +1986,8 @@ static int rail_at(int mx, int my)
 {
 	int i, x, y, w, h;
 
+	if (filling())
+		return -1;
 	/* The last is the system tile, and after it what is beside a dock. */
 	for (i = 0; i <= NRAIL + (NEW_LOOK ? PILLS : 0); i++) {
 		if (i < NRAIL && !rail_shown(i))
@@ -1963,6 +2002,8 @@ static int rail_at(int mx, int my)
 /* On the bar itself, whatever it is that is there. */
 static int on_bar(int mx, int my)
 {
+	if (filling())
+		return 0;
 	return NEW_LOOK ? ui_hit(mx, my, dock_x, DOCK_Y, dock_w, DOCK_H)
 			: ui_hit(mx, my, RAIL_X, RAIL_Y, RAIL_W, RAIL_H);
 }
@@ -2324,6 +2365,7 @@ static void sh_tidy(void)
 		struct window *w = zorder[i];
 
 		w->minimised = 0;
+		win_fill(w, 0);
 		if (w->maximised)
 			continue;
 		w->x = ax + 24 + step * 3 / 2;
@@ -2566,7 +2608,18 @@ static void gui_shortcut(int c)
 		return;
 	}
 
+	if (w && w->full && (c == 'm' || c == 'h' || (c >= KEY_UP &&
+						       c <= KEY_RIGHT))) {
+		win_fill(w, 0);
+		if (c != 'h')
+			return;
+	}
+
 	switch (c) {
+	case '\n':
+		if (w)
+			win_fill(w, !w->full);
+		return;
 	case '\t':
 		focus_cycle(0);
 		return;
@@ -3049,6 +3102,17 @@ static void paint_under(int top, struct rect r, int depth)
 
 static void compose(struct rect r)
 {
+	struct window *w = filling();
+
+	if (w && w->draw) {		/* and nothing else */
+		fb_bounds_set(r.x, r.y, r.w, r.h);
+		fb_fill(0, 0, w->w, w->h, w->dark ? C_DWIN : C_WIN);
+		fb_clip_set(0, 0, w->w, w->h);
+		w->draw(w);
+		fb_clip_reset();
+		draw_notice();
+		return;
+	}
 	paint_under(wcount, r, 2);
 	if (!NEW_LOOK && !win_front())	/* the dock has the time beside it */
 		draw_idle();
@@ -3105,7 +3169,7 @@ static int edges_at(struct window *w, int mx, int my)
 {
 	int fx, fy, fw, fh, e = 0;
 
-	if (w->maximised)
+	if (w->maximised || w->full)
 		return 0;
 	frame_of(w, &fx, &fy, &fw, &fh);
 
@@ -3353,7 +3417,7 @@ static void handle_press(int mx, int my)
 		 * The header is a small target on a window that is mostly
 		 * content, and it is sometimes entirely off the top of
 		 * the screen. */
-		if (kbd_alt_held() && !w->maximised) {
+		if (kbd_alt_held() && !w->maximised && !w->full) {
 			drag_mode = DRAG_MOVE;
 			drag_win = w;
 			drag_dx = mx - w->x;
@@ -3567,7 +3631,7 @@ static int draw_x = -1, draw_y = -1;
 /* One frame: compose whatever is dirty and put it on the display.
  *
  * Lifted out of the event loop so that an application doing something
- * slow -- Doom reading a 4 MiB WAD at startup -- can get its window
+ * slow -- reading a big file, say -- can get its window
  * painted first instead of leaving a blank rectangle on screen. */
 void gui_pump(void)
 {
@@ -3608,7 +3672,7 @@ void gui_pump(void)
 		draw_x = mouse_x();
 		draw_y = mouse_y();
 	} else if (mouse_x() != draw_x || mouse_y() != draw_y ||
-		   cursor_want != cursor_shape) {
+		   cursor_now() != cursor_shape) {
 		int ox = cursor_sx, oy = cursor_sy;
 
 		cursor_hide();
@@ -3621,6 +3685,26 @@ void gui_pump(void)
 	} else if (!proc_busy()) {
 		hlt();
 	}
+}
+
+/* Keys as they go down and up, for the window in front if it wants them. */
+static void presses(void)
+{
+	static struct window *had;
+	struct window *w = start_is_open() || quick_is_open() || sheet_open ?
+			   NULL : win_front();
+	int k, down;
+
+	if (had != w) {
+		if (had && had->used && had->press)
+			had->press(had, 0, 0);
+		had = w;
+	}
+	/* What goes with Alt is for the desktop. */
+	while ((k = kbd_press(&down)) != 0)
+		if (w && w->press && !(down && kbd_alt_held() &&
+				       k != KEY_P_ALT))
+			w->press(w, k, down);
 }
 
 void gui_run(void)
@@ -3674,6 +3758,7 @@ void gui_run(void)
 		update_poll();
 		store_poll();
 
+		presses();
 		while ((key = kbd_poll()) != 0) {
 			struct window *w = win_front();
 

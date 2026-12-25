@@ -9,7 +9,7 @@
   var canvas = document.querySelector('#vga canvas');
   var small = matchMedia('(max-width:860px),(max-height:500px)').matches;
   var W = small ? 800 : 1280, H = small ? 600 : 800;    /* Orvix's own units; it says when they change */
-  var M = window.OrvixMachine = { state: 'off', canvas: canvas, onstate: function () {}, onkept: function () {}, onfull: function () {} };
+  var M = window.OrvixMachine = { state: 'off', canvas: canvas, onstate: function () {}, onkept: function () {}, onfull: function () {}, onplay: function () {} };
   var emu, disk, code, want = false, line = '', term = [44, 90], gx = 0, gy = 0, homed = false, buttons = [false, false, false], pumping = 0;
   document.getElementById('machine').style.setProperty('--ar', W / H);
 
@@ -64,7 +64,12 @@
   function online(url, how) {
     var u = String(url).replace(/^http:/, 'https:'), ask = {};
     if (how && how.method && !/^get$/i.test(how.method)) return Promise.resolve(no('send'));
-    if (u.indexOf(STORE) === 0) return fetch(u, { credentials: 'omit' });
+    if (u.indexOf(STORE) === 0) {
+      if (/doom/.test(u)) say('Fetching Doom, 1.9 MB');
+      /* Small apps are in the demo already, and Doom is here as well, for where GitHub is kept out. Orvix checks what comes. */
+      var here = function () { return fetch('machine/' + u.slice(STORE.length)); };
+      return fetch(u, { credentials: 'omit' }).then(function (r) { return r.ok ? r : here(); }, here);
+    }
     ask = { credentials: 'omit', headers: { 'X-Orvix': '1' } };
     if (how && how.headers && how.headers.get('accept')) ask.headers.Accept = how.headers.get('accept');
     return fetch('relay.php?u=' + encodeURIComponent(u), ask).then(function (r) {
@@ -76,7 +81,7 @@
   }
 
   function boot() {
-    state('booting'); homed = 0; line = ''; line_ = []; buttons = [false, false, false];
+    playing(false); state('booting'); homed = 0; line = ''; line_ = []; buttons = [false, false, false];
     emu = new window.V86({
       wasm_fn: function (env) { return WebAssembly.instantiate(code, env).then(function (m) { return m.instance.exports; }); }, memory_size: 64 << 20, vga_memory_size: (small ? 2 : 16) << 20,
       screen_container: $('vga'), bios: { url: 'machine/seabios.bin' }, vga_bios: { url: 'machine/vgabios.bin' },
@@ -92,10 +97,12 @@
       var kept = /^\[orvix\] kept back: (.+)/.exec(t);
       if (kept) return M.onkept(kept[1]);
       if (/^\[orvix\] full version/.test(t)) return M.onfull();
+      if (t === 'Doom: playing') return playing(true);
+      if (t === 'Doom: over') return playing(false);
       var size = /^\[orvix\] layout (\d+) (\d+)(?: (\d+) (\d+))?/.exec(t);
       if (size) { if (W !== +size[1] || H !== +size[2]) homed = 0; W = +size[1]; H = +size[2]; term = size[3] ? [+size[3], +size[4]] : null; return; }
       if (M.state !== 'live' && /^\[|^cpu|^memory|^display/.test(t)) say(t.replace(/\s+/g, ' '));
-      if (/desktop ready/.test(t)) setTimeout(function () { state('live'); say('Running, with 64 MB of memory. The internet it has is a small one.'); M.visible(want); if (later) { later = false; enter(); } }, 500);
+      if (/desktop ready/.test(t)) setTimeout(function () { state('live'); say('Running, with 64 MB of memory. The internet it has is a small one.'); M.visible(want); if (later) { later = false; enter(); } if (wanted) M.play(); }, 500);
     });
   }
 
@@ -242,15 +249,80 @@
     } });
   };
 
+  /* ---- Doom. It is in Orvix's App Store like any other app: the command fetches
+   * and opens it, and the serial port says when it is there. With a finger it is
+   * played from a pad drawn here, whose buttons are keys to Orvix. */
+  var wanted = false, doom = false, filled = false, pad = null, finger = matchMedia('(pointer:coarse)').matches;
+  M.play = function () {
+    if (doom) { grab(true); glass.focus({ preventScroll: true }); if (finger) { enter(); fill(true); } return; }
+    wanted = true;
+    if (M.state === 'off') return M.start();
+    if (M.state !== 'live') return;
+    if (finger && !full) enter();
+    say('Opening Doom'); M.type('doom');
+  };
+  /* Alt and Enter: only Doom, on all of Orvix's screen, and back. */
+  function fill(on) { if (on === filled) return; filled = on; keys([0x38, 0x1c]); setTimeout(function () { keys([0x9c, 0xb8]); }, 60); }
+  function playing(on) {
+    if (on === doom) return;
+    filled = false;
+    doom = on; document.documentElement.classList.toggle('is-doom', on && finger);
+    if (on) say('Doom. The first episode, nine levels'); else if (M.state === 'live') say('Running, with 64 MB of memory. The internet it has is a small one.');
+    if (on && finger && !pad) makePad();
+    if (!on && pad) pad.up();
+    if (on && wanted) { grab(!finger); if (!finger) glass.focus({ preventScroll: true }); }
+    if (on && finger && full) setTimeout(function () { if (doom && full) fill(true); }, 300);
+    wanted = false; M.onplay(on);
+  }
+  /* Ctrl and W, shooting while walking, is how a browser closes a page. It may ask first. */
+  window.addEventListener('beforeunload', function (e) { if (doom && held && !finger) { e.preventDefault(); e.returnValue = ''; } });
+
+  function keys(list) { if (emu && M.state === 'live') { held = true; emu.keyboard_set_enabled(true); emu.keyboard_send_scancodes(list); } }
+  function makePad() {
+    var down = {}, set = function (k, on) {      /* k: a code, or two in one for the arrows */
+      if (!!down[k] === on) return; down[k] = on;
+      var c = (k & 255) | (on ? 0 : 128); keys(k > 255 ? [0xe0, c] : [c]);
+    };
+    pad = document.createElement('div'); pad.className = 'pad'; pad.setAttribute('aria-label', 'Controls for Doom');
+    pad.innerHTML = '<div class="pad__stick"><i></i></div><div class="pad__do"><button type="button" class="pad__use" data-k="57">Open</button><button type="button" class="pad__fire" data-k="29">Fire</button></div>' +
+      '<div class="pad__top"><button type="button" data-k="1">Menu</button><button type="button" data-gun="-1" aria-label="Last weapon">&lsaquo; Gun</button><button type="button" data-gun="1" aria-label="Next weapon">Gun &rsaquo;</button><button type="button" data-k="15">Map</button><button type="button" class="pad__leave" aria-label="Leave full screen">Leave</button></div>';
+    pad.querySelector('.pad__leave').addEventListener('click', leave);
+    glass.closest('.machine__body').appendChild(pad);
+    var stick = pad.firstChild, nub = stick.firstChild, who = null, gun = 2;
+    var UP = 0x148, DOWN = 0x150, LEFT = 0x14b, RIGHT = 0x14d, RUN = 0x2a;
+    function steer(x, y) {
+      var far = Math.hypot(x, y), k = far > 1 ? 1 / far : 1;
+      nub.style.transform = 'translate(' + x * k * 38 + '%,' + y * k * 38 + '%)';
+      set(LEFT, x < -.34); set(RIGHT, x > .34); set(UP, y < -.3); set(DOWN, y > .3); set(RUN, far > .82);
+    }
+    function move(e) {
+      if (e.pointerId !== who) return; e.preventDefault();
+      var r = stick.getBoundingClientRect(); steer((e.clientX - r.left - r.width / 2) / (r.width / 2), (e.clientY - r.top - r.height / 2) / (r.height / 2));
+    }
+    stick.addEventListener('pointerdown', function (e) { if (who !== null) return; who = e.pointerId; stick.setPointerCapture(who); move(e); });
+    stick.addEventListener('pointermove', move);
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (n) { stick.addEventListener(n, function (e) { if (e.pointerId === who) { who = null; steer(0, 0); } }); });
+    [].forEach.call(pad.querySelectorAll('[data-k]'), function (b) {
+      b.addEventListener('pointerdown', function (e) { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('is-on'); set(+b.dataset.k, true); });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (n) { b.addEventListener(n, function () { b.classList.remove('is-on'); setTimeout(function () { set(+b.dataset.k, false); }, 40); }); });
+    });
+    /* There is a key for each gun and none for the next, so the one that comes is counted here; those one has not got do nothing. */
+    [].forEach.call(pad.querySelectorAll('[data-gun]'), function (b) {
+      b.addEventListener('click', function () { gun = (gun - 1 + +b.dataset.gun + 5) % 5 + 1; var c = gun + 1; keys([c]); setTimeout(function () { keys([c | 128]); }, 60); });
+    });
+    pad.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    pad.up = function () { steer(0, 0); [].forEach.call(pad.querySelectorAll('[data-k]'), function (b) { set(+b.dataset.k, false); }); };
+  }
+
   /* ---- full screen, turned on its side on a phone held upright */
   var full = false, later = false;
   function enter() {
     full = true; document.documentElement.classList.add('is-full');
-    var el = document.documentElement; if (el.requestFullscreen) el.requestFullscreen().catch(function () {});
+    var el = document.documentElement; if (el.requestFullscreen) el.requestFullscreen().then(function () { if (navigator.keyboard && navigator.keyboard.lock) return navigator.keyboard.lock(['Escape', 'KeyW']); }).catch(function () {});
     grab(false); glass.focus({ preventScroll: true });
   }
   function leave() {
-    if (!full) return; full = false; document.documentElement.classList.remove('is-full');
+    if (!full) return; full = false; if (pad) pad.up(); if (doom && filled) fill(false); document.documentElement.classList.remove('is-full');
     if (document.fullscreenElement) document.exitFullscreen(); release();
   }
   $('full').addEventListener('click', function () { if (M.state === 'live') enter(); else { later = true; M.start(); } });

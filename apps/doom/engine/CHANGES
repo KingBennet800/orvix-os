@@ -1,0 +1,18 @@
+What Orvix changed in the engine, December 2026
+
+The files here are from doomgeneric, https://github.com/ozkl/doomgeneric,
+commit e257a09527062bfb986b6e5e0780839b6cbd5b71, which is Chocolate Doom, which
+is id Software's Doom. All of it is under the GNU GPL, version 2 (LICENSE).
+
+  left out    i_*.c but for a few, m_config.c, statdump.c, w_checksum.c,
+              doomgeneric.c and the ports to other systems: ../port.c and
+              ../snd.c do what those did
+  d_main.c    the melting screen moves on by one step in each turn, so that
+              nothing ever waits. No response files, no statistics
+  m_fixed.h   FixedMul is inline
+  m_fixed.c   FixedDiv is one instruction, not a call for 64 bits
+  g_game.c    the speed of a timed demo is a whole number. No statistics
+  d_net.c     the game data is not summed up for other players
+  v_video.c   no meter for the speed of the mouse
+
+The table of frequencies in ../fmtab.h is from Chocolate Doom as well.

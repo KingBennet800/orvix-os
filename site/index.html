@@ -84,7 +84,7 @@
     <h2>Nothing borrowed underneath.</h2>
     <ul class="rows">
       <li style="--i:0"><s>GRUB</s><span>A boot loader of 2,431 bytes</span></li>
-      <li style="--i:1"><s>Linux</s><span>A kernel of its own, 623 KB with everything in it</span></li>
+      <li style="--i:1"><s>Linux</s><span>A kernel of its own, 624 KB with everything in it</span></li>
       <li style="--i:2"><s>X11</s><span>Windows, shadows and text, drawn by that kernel</span></li>
       <li style="--i:3"><s>lwIP</s><span>Its own Ethernet driver, TCP and DNS</span></li>
       <li style="--i:4"><s>OpenSSL</s><span>Its own TLS 1.3</span></li>
@@ -117,6 +117,7 @@
         <h2>Try the demo.</h2>
         <p><span class="mou">Press the three lines on the dock. Drag a window.</span><span class="tch">Tap around. In full screen you can drag, too.</span> Or have a go at one of these:</p>
         <div class="tries">
+          <button type="button" class="tries__doom" data-doom><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.500v13l11-6.500z"/></svg>Play Doom</button>
           <button type="button" data-type="help">Type <code>help</code></button>
           <button type="button" data-type="set look.accent teal"><span class="mou">Turn it teal</span><span class="tch">Teal</span></button>
           <button type="button" data-type="set look.theme ink"><span class="mou">Dim the windows</span><span class="tch">Dark</span></button>
@@ -168,8 +169,8 @@
   <div data-sc-stage>
     <div class="shelf" data-sc-pan="0">
       <header class="shelf__say">
-        <h2>28 apps, none of them borrowed.</h2>
-        <p>Each one is drawn by the kernel, line by line, at whatever size your screen is.</p>
+        <h2>28 apps, and only one of them borrowed.</h2>
+        <p>Orvix draws them line by line, at whatever size your screen is. The borrowed one comes after them.</p>
       </header>
       <figure style="--w:66;--y:4"><img loading="lazy" src="assets/win/start.webp?22" width="1400" height="1350" alt="The Start menu: an orange search bar, the applications under it in three groups, and a row of buttons, standing over the dock"><figcaption><b>Start</b> is the Orvix logo, unfolded: search, your apps, and the off switch.</figcaption></figure>
       <figure style="--w:62;--y:9"><img loading="lazy" src="assets/win/files.webp?22" width="1400" height="968" alt="Files, showing the Pictures folder as icons, with Documents, Downloads and Trash at the side"><figcaption><b>Files</b> has folders you can drag things into, and a Trash that gives them back.</figcaption></figure>
@@ -182,10 +183,25 @@
       <figure style="--w:72;--y:4"><img loading="lazy" src="assets/win/set.webp?22" width="1440" height="1088" alt="Settings, open at Appearance"><figcaption><b>Settings</b> saves as you change it, and has seven wallpapers.</figcaption></figure>
       <figure style="--w:84;--y:9"><img loading="lazy" src="assets/win/look.webp?22" width="1600" height="1000" alt="Liquid glass: a clear dock with a Terminal window bending behind its edge, over folds of orange cloth"><figcaption><b>Liquid glass</b> bends what is behind it. It is in Settings.</figcaption></figure>
       <figure style="--w:36;--y:12"><img loading="lazy" src="assets/win/puzzle.webp?22" width="720" height="928" alt="Puzzle, fifteen numbered tiles and one gap"><figcaption><b>Puzzle</b>, for later.</figcaption></figure>
-      <figure style="--w:70;--y:5"><img loading="lazy" src="assets/win/store.webp?22" width="1400" height="1128" alt="The App Store, with seven applications: Blocks, Colors, Focus, Life, Merge, Mines and Units"><figcaption><b>The App Store</b> fetches more from GitHub. Each one is checked, and sealed off from the rest.</figcaption></figure>
+      <figure style="--w:70;--y:5"><img loading="lazy" src="assets/win/store.webp?24" width="1050" height="846" alt="The App Store, with eight applications: Blocks, Colors, Doom, Focus, Life, Merge, Mines and Units"><figcaption><b>The App Store</b> fetches more from GitHub. Each one is checked, and sealed off from the rest.</figcaption></figure>
       <figure style="--w:40;--y:1"><img loading="lazy" src="assets/win/blocks.webp?22" width="800" height="1128" alt="Blocks, a game of falling pieces, half way through"><figcaption><b>Blocks</b> is from the store.</figcaption></figure>
       <figure style="--w:50;--y:17"><img loading="lazy" src="assets/win/mon.webp?22" width="1000" height="888" alt="Monitor, showing memory in use"><figcaption><b>Monitor</b> watches the memory.</figcaption></figure>
     </div>
+  </div>
+</section>
+
+<!-- 6b. The one that is borrowed. The desktop melts into it, the way it does it. -->
+<section id="doom" class="doom" data-sc-act="pin" data-sc-span="3">
+  <div data-sc-stage>
+    <video class="doom__play" id="play" width="640" height="400" poster="assets/doom/play.webp" muted loop playsinline disablepictureinpicture preload="none" aria-label="Doom being played in Orvix: up some stairs, past an imp, and out by the slime"></video>
+    <div class="doom__scrim"></div>
+    <div class="doom__copy">
+      <h2>Yes.<br>It runs Doom.</h2>
+      <p>The first episode, all nine levels, with its sound and its music. It is in the App Store, and it runs shut in like any other app from there.</p>
+      <p class="go"><a class="btn" href="/demo#doom" id="playdoom">Play it now</a><a class="btn btn--quiet" href="#install">Get Orvix</a></p>
+      <p class="doom__fine">Doom is by id Software, 1993. <a href="licences.html#doom">Whose is what</a></p>
+    </div>
+    <canvas id="melt" aria-hidden="true"></canvas>
   </div>
 </section>
 
@@ -206,7 +222,7 @@
     <div class="net__shot" data-sc-parallax="1.1"><img loading="lazy" src="assets/win/safe.webp?22" width="1440" height="1088" alt="Settings, Security: six lines with a green tick, from Getting in from the network to Updates"></div>
   </div>
   <div class="size">
-    <p class="size__n"><span data-sc-count="0 623">623</span> KB</p>
+    <p class="size__n"><span data-sc-count="0 624">624</span> KB</p>
     <p class="size__t" data-sc-in>That is the entire system: the kernel, the desktop, every app, the browser and the fonts. One photo from your phone is bigger.</p>
   </div>
   <div class="slots" id="slots" data-state="idle">

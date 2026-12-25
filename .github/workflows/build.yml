@@ -29,6 +29,7 @@ jobs:
       - name: Cryptography, numbers, pages, pictures, applications and USB devices
         run: |
           python3 tools/mkpkg.py --check
+          python3 tools/opk-test.py
           python3 tools/crypto-test.py
           python3 tools/wire-test.py
           python3 tools/relay-test.py

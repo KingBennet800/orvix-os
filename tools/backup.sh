@@ -12,8 +12,6 @@
 #
 #     git clone orvix-YYYY-MM-DD.bundle orvix-os
 #
-# and then ./tools/fetch-doom.sh for the parts that are not ours.
-#
 # The default destination is ~/orvix-backups, which is on the same disk
 # as the project -- that protects against deleting the project, and
 # against nothing else. Pass a directory on a stick or a different

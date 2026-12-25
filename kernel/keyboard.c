@@ -11,12 +11,11 @@ static volatile u32 head, tail;
 
 /* A second, parallel queue carrying untranslated set-1 scancodes.
  *
- * Doom wants key-down and key-up separately, and wants the physical key
- * rather than the character it produces: its own key bindings are by
- * position, and holding a movement key is a state, not a stream of
- * repeats. The cooked queue above cannot express either -- it has no
- * releases in it at all -- so both drivers publish raw codes here as
- * well, and a consumer takes whichever queue suits it. */
+ * A game wants to know when a key goes down and when it comes up: holding
+ * one is a state, not a stream of repeats. The cooked queue above cannot
+ * say either -- it has no releases in it at all -- so both drivers publish
+ * raw codes here as well. The desktop empties both, and gives a window what
+ * it asked for. */
 static u8   rawbuf[BUF_SIZE];
 static volatile u32 rawhead, rawtail;
 
@@ -102,7 +101,7 @@ void kbd_raw_inject(u8 sc)
 
 /* 0 when there is nothing waiting. A scancode of 0 is not a key, so it
  * is safe as the empty answer. */
-int kbd_raw_poll(void)
+static int raw_poll(void)
 {
 	u8 sc;
 
@@ -113,13 +112,57 @@ int kbd_raw_poll(void)
 	return sc;
 }
 
-/* Nothing is reading raw codes most of the time, and a queue that is
- * never drained fills up and then silently drops -- so a consumer that
- * is about to start reading throws away whatever accumulated while it
- * was not looking, rather than replaying it. */
-void kbd_raw_flush(void)
+/* The next key that went down or came up, by what is printed on it, or 0
+ * for none. One that is held down is told of once. */
+int kbd_press(int *down)
 {
-	rawtail = rawhead;
+	static u8 held[16];
+	static int prefix;
+	int sc;
+
+	while ((sc = raw_poll()) != 0) {
+		int ext = prefix, k = 0, up = sc & 0x80;
+
+		prefix = sc == 0xe0;
+		if (prefix || sc == 0xe1)
+			continue;
+		sc &= 0x7f;
+		/* Keyboards wrap arrows in a Shift nobody pressed. */
+		if (ext && (sc == 0x2a || sc == 0x36))
+			continue;
+		switch (sc) {
+		case 0x48: k = KEY_UP; break;
+		case 0x50: k = KEY_DOWN; break;
+		case 0x4b: k = KEY_LEFT; break;
+		case 0x4d: k = KEY_RIGHT; break;
+		case 0x47: k = KEY_HOME; break;
+		case 0x4f: k = KEY_END; break;
+		case 0x49: k = KEY_PGUP; break;
+		case 0x51: k = KEY_PGDN; break;
+		case 0x52: k = KEY_INSERT; break;
+		case 0x53: k = KEY_DELETE; break;
+		case 0x2a:
+		case 0x36: k = KEY_P_SHIFT; break;
+		case 0x1d: k = KEY_P_CTRL; break;
+		case 0x38: k = KEY_P_ALT; break;
+		case 0x57:
+		case 0x58: k = KEY_F1 + 10 + sc - 0x57; break;
+		default:
+			if (sc >= 0x3b && sc <= 0x44)
+				k = KEY_F1 + sc - 0x3b;
+			else if (sc < 0x60)
+				k = (u8)map_lower[sc];
+		}
+		if (!k || (!up && (held[sc >> 3] >> (sc & 7) & 1)))
+			continue;
+		if (up)
+			held[sc >> 3] &= (u8)~(1 << (sc & 7));
+		else
+			held[sc >> 3] |= (u8)(1 << (sc & 7));
+		*down = !up;
+		return k;
+	}
+	return 0;
 }
 
 static void on_key(struct regs *r)

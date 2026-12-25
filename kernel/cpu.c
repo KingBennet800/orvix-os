@@ -99,42 +99,6 @@ int cpu_has_nx(void)
 	       (feat_ext & (1u << 20));
 }
 
-/* Doom is floating point throughout -- the renderer's whole coordinate
- * system is fixed point built on it -- so this is the one feature whose
- * absence stops an application rather than slowing it down. A machine
- * without CPUID predates the 486DX and so predates an on-chip x87;
- * calling it absent is the safe answer. */
-int cpu_has_fpu(void) { return have_cpuid && (feat_edx & (1u << 0)); }
-
-/* Turn the x87 on.
- *
- * After reset CR0 has EM set on some parts, which makes every floating
- * point instruction trap to the "device not available" exception rather
- * than execute -- and Orvix has no emulator behind that exception, so
- * the first thing Doom did would be a fault. Clearing EM and setting MP
- * and NE says: there is real hardware, report its errors as exceptions
- * rather than through the ancient external interrupt line.
- *
- * Returns 0 when there is nothing to turn on. */
-int cpu_fpu_init(void)
-{
-	u32 cr0;
-
-	if (!cpu_has_fpu())
-		return 0;
-
-	__asm__ volatile("movl %%cr0, %0" : "=r"(cr0));
-	cr0 &= ~(1u << 2);			/* EM: not emulated     */
-	cr0 |=  (1u << 1);			/* MP: monitor coprocessor */
-	cr0 |=  (1u << 5);			/* NE: native exceptions   */
-	__asm__ volatile("movl %0, %%cr0" :: "r"(cr0));
-
-	/* FNINIT rather than FINIT: the non-waiting form, because there is
-	 * no previous state worth checking for pending exceptions. */
-	__asm__ volatile("fninit");
-	return 1;
-}
-
 /* ------------------------------------------------------------------ *
  * How fast is this, and is it real?
  *

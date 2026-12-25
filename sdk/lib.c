@@ -3,16 +3,28 @@
 
 void *memset(void *d, int c, unsigned n)
 {
-	unsigned char *p = d;
+	void *to = d;
+	unsigned words = n / 4;
 
-	while (n--)
-		*p++ = (unsigned char)c;
+	__asm__ volatile("rep stosl" : "+D"(to), "+c"(words)
+			 : "a"((unsigned char)c * 0x01010101u) : "memory");
+	n &= 3;
+	__asm__ volatile("rep stosb" : "+D"(to), "+c"(n)
+			 : "a"(c) : "memory");
 	return d;
 }
 
 void *memcpy(void *d, const void *s, unsigned n)
 {
-	return memmove(d, s, n);
+	void *to = d;
+	unsigned words = n / 4;
+
+	__asm__ volatile("rep movsl" : "+D"(to), "+S"(s), "+c"(words)
+			 :: "memory");
+	n &= 3;
+	__asm__ volatile("rep movsb" : "+D"(to), "+S"(s), "+c"(n)
+			 :: "memory");
+	return d;
 }
 
 void *memmove(void *d, const void *s, unsigned n)

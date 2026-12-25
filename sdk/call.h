@@ -12,6 +12,7 @@
 /* What happened: ox_event(what, a, b, c). */
 enum { EV_INIT,				/* a: spare memory, b: how much */
        EV_DRAW, EV_KEY, EV_CLICK, EV_DRAG, EV_WHEEL, EV_TICK, EV_CLOSED,
+       EV_PRESS,			/* a: key, b: down. Key 0: let go of all */
        EV_COUNT };
 
 /* What can be asked for. Pointers have to be to its own memory. */
@@ -35,6 +36,8 @@ enum {
 	SYS_BEEP,			/* hz ms */
 	SYS_LOG,			/* text */
 	SYS_NOTICE,			/* text */
+	SYS_KEYS,			/* () EV_PRESS from now on, not EV_KEY */
+	SYS_SOUND,			/* pcm frames rate: how many wait */
 	SYS_COUNT
 };
 
@@ -50,6 +53,7 @@ enum {
 	OP_TEXT,			/* x y font color text... */
 	OP_BUTTON,			/* x y w h style enabled text... */
 	OP_IMAGE,			/* x y w h sw sh pixels... */
+	OP_SCREEN,			/* x y w h sw sh, 256 colors, bytes */
 	OP_COUNT
 };
 #define OX_LIST_MAX (640u * 1024)	/* bytes */

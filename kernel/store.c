@@ -19,6 +19,7 @@
 #define SETTLED (25 * 1000u)		/* before looking after old ones */
 
 static u8 state[STORE_MAX], wanted[STORE_MAX];
+static int  then_open = -1;		/* once it has come */
 static const char *trouble[STORE_MAX];
 static int  getting = -1;
 static struct http *h;
@@ -143,6 +144,25 @@ static void finished(const char *bad)
 		serial_puts(bad);
 		serial_putc('\n');
 	}
+	if (then_open == i) {
+		then_open = -1;
+		if (bad)
+			app_store();
+		else
+			store_open(i);
+	}
+}
+
+void store_run(int i)
+{
+	if (i < 0 || i >= total())
+		return;
+	if (state[i] == APP_HERE) {
+		store_open(i);
+		return;
+	}
+	then_open = i;
+	store_get(i);
 }
 
 static void keep(int i, const void *d, u32 n)
@@ -157,6 +177,17 @@ static void keep(int i, const void *d, u32 n)
 	else
 		finished(NULL);
 }
+
+#ifdef LIMITED
+static void keep_own(int i)
+{
+	if (store_built_in[i])
+		keep(i, store_built_in[i], store_apps[i].bytes);
+	else
+		finished("The demo could not fetch it. Is GitHub reachable "
+			 "from where you are?");
+}
+#endif
 
 static void begin(int i)
 {
@@ -193,8 +224,7 @@ static void fetching(void)
 #ifdef LIMITED
 	if (!h) {
 		if (timer_ms() - began >= 350)
-			keep(getting, store_built_in[getting],
-			     store_apps[getting].bytes);
+			keep_own(getting);
 		return;
 	}
 #endif
@@ -210,8 +240,7 @@ static void fetching(void)
 	}
 #ifdef LIMITED
 	if (r == HTTP_FAILED || h->status != 200)
-		keep(getting, store_built_in[getting],
-		     store_apps[getting].bytes);
+		keep_own(getting);
 	else			/* the page has seen to the connection */
 		keep(getting, data, h->len);
 	return;
@@ -320,7 +349,7 @@ void store_init(void)
 #ifdef LIMITED
 		char path[FS_NAME_MAX];
 
-		if (i < 2 && !fs_find(path_of(i, path)))
+		if (i < 2 && store_built_in[i] && !fs_find(path_of(i, path)))
 			fs_write(path, (const char *)store_built_in[i],
 				 store_apps[i].bytes);
 #endif

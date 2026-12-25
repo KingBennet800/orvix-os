@@ -119,6 +119,9 @@ code,dt,output{font-family:var(--sc-font-mono)}
 #kbd{display:none}
 .tries{display:flex;flex-wrap:wrap;gap:9px;margin-top:20px}
 .tries code{color:var(--sc-accent)}
+.tries .tries__doom{display:inline-flex;align-items:center;gap:7px;padding-left:11px;background:#a32020;box-shadow:none;color:#fff;font-weight:700}
+.tries .tries__doom:hover{background:#b92828}
+.tries__doom svg{width:18px;fill:currentColor}
 .note{padding:0;font-size:.95rem;color:var(--sc-ink-soft)!important}
 #note{min-height:4.6em}.note+.heads{margin-top:14px}
 .heads{padding:12px 14px 13px;border:1.5px solid var(--sc-accent);border-radius:12px;background:rgba(228,87,46,.14);font-size:.95rem;line-height:1.45;color:var(--sc-ink)!important}
@@ -131,6 +134,33 @@ code,dt,output{font-family:var(--sc-font-mono)}
 .is-full #glass{touch-action:none}
 .is-full .leave{display:block}
 @media(orientation:portrait){.is-full .screen{rotate:90deg;width:min(100vh,100vw*var(--ar,1.6))}}
+
+/* Doom with a finger. Upright it is a handheld: the picture, and the buttons under it. */
+.pad{display:none}
+.is-full.is-doom .pad{display:block;position:fixed;inset:0;z-index:81;pointer-events:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.pad__stick,.pad button{pointer-events:auto;touch-action:none}
+.pad__stick{position:absolute;left:max(22px,env(safe-area-inset-left));bottom:var(--low);width:var(--big);aspect-ratio:1;border-radius:50%;background:rgb(247 245 240/.07);box-shadow:inset 0 0 0 1.5px rgb(247 245 240/.2)}
+.pad__stick i{position:absolute;inset:27%;border-radius:50%;background:rgb(247 245 240/.24);box-shadow:inset 0 0 0 1.5px rgb(247 245 240/.34)}
+.pad button{min-height:44px;padding:0 12px;border:0;border-radius:11px;background:rgb(30 27 30/.86);box-shadow:inset 0 0 0 1px rgb(247 245 240/.22);color:var(--sc-ink);font-size:.92rem;font-weight:700;white-space:nowrap}
+.pad button.is-on{filter:brightness(1.5)}
+.pad .pad__fire,.pad .pad__use{position:absolute;padding:0;aspect-ratio:1;border-radius:50%}
+.pad .pad__fire{right:max(20px,env(safe-area-inset-right));bottom:calc(var(--low) + 26px);width:calc(var(--big)*.66);background:#a32020;font-size:1.15rem}
+.pad .pad__use{right:calc(max(20px,env(safe-area-inset-right)) + var(--big)*.68);bottom:calc(var(--low) - 8px);width:calc(var(--big)*.48)}
+.pad__top{position:absolute;display:flex;gap:7px}
+.is-full.is-doom .leave{display:none}
+@media(orientation:portrait){
+  .pad{--big:min(39vw,19svh,190px);--low:max(9svh,54px)}
+  .is-full.is-doom .screen{rotate:none;width:min(100vw,54svh*var(--ar,1.33));top:max(12px,env(safe-area-inset-top));translate:-50% 0}
+  .pad__top{left:0;right:0;justify-content:center;top:calc(max(12px,env(safe-area-inset-top)) + min(100vw/var(--ar,1.33),54svh) + 14px)}
+}
+@media(orientation:landscape){
+  .pad{--big:min(23vw,40svh);--low:16px}
+  .pad__top{left:max(12px,env(safe-area-inset-left));top:12px;flex-direction:column}
+  .pad__top [data-gun]{position:fixed;top:12px;right:max(12px,env(safe-area-inset-right))}
+  .pad__top [data-gun="-1"]{right:calc(max(12px,env(safe-area-inset-right)) + 72px)}
+  .pad .pad__fire{bottom:var(--low);width:calc(var(--big)*.68)}
+  .pad .pad__use{right:max(20px,env(safe-area-inset-right));bottom:calc(var(--low) + var(--big)*.68 + 12px);width:calc(var(--big)*.46)}
+}
 
 /* 5 colours */
 .slides{position:absolute;inset:0}
@@ -155,6 +185,18 @@ code,dt,output{font-family:var(--sc-font-mono)}
 .shelf img{width:100%;height:auto;border-radius:10px;box-shadow:0 0 0 1px rgb(22 22 26/.07),0 2px 4px rgb(60 45 30/.08),0 26px 50px -12px rgb(60 45 30/.32)}
 .shelf figcaption{margin-top:18px;color:var(--paper-soft);line-height:1.4}
 .shelf figcaption b{color:var(--paper-ink)}
+
+/* 6b Doom */
+.doom{background:#000}
+.doom [data-sc-stage]{overflow:hidden}
+.doom__play{position:absolute;left:50%;bottom:0;translate:-50% 0;width:max(100%,133.4svh);max-width:none;height:auto;aspect-ratio:4/3;object-fit:fill;image-rendering:pixelated}
+.doom__scrim{position:absolute;inset:0;background:linear-gradient(90deg,rgb(0 0 0/.84),rgb(0 0 0/.62) 34%,transparent 62%)}
+#melt{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.doom__copy{position:absolute;left:var(--edge);top:max(11svh,40px);max-width:min(600px,46vw)}
+.doom h2{font-size:clamp(2.7rem,1.3rem + 4.6vw,6.2rem)}
+.doom__copy>p{margin-top:22px;font-size:clamp(1.05rem,.95rem + .35vw,1.25rem);line-height:1.55;color:#e4dfdc;max-width:33em}
+.doom__copy>.doom__fine{margin-top:20px;font-size:.86rem;color:#b9b3b0}
+.doom__fine a{color:inherit}
 
 /* 7 network and updates */
 .net{padding:clamp(110px,18svh,200px) 0 clamp(100px,16svh,190px);overflow:clip}
@@ -230,6 +272,10 @@ code,dt,output{font-family:var(--sc-font-mono)}
   .colours__scrim{background:linear-gradient(0deg,#110e10 37%,transparent 58%)}
   .colours__copy{right:20px;max-width:none;bottom:98px}
   .swatches{justify-content:space-between;margin-right:-7px}
+  .doom__play{bottom:max(84px,calc(72px + env(safe-area-inset-bottom)));width:max(100%,52svh)}
+  .doom__scrim{background:linear-gradient(180deg,#000 40%,transparent 64%)}
+  .doom__copy{right:20px;top:9svh;max-width:none}
+  .doom h2{font-size:clamp(2.7rem,14vw,4.6rem)}
   .shelf{gap:34px;padding-right:20px}.shelf__say{width:82vw}
   .shelf figure{width:calc(var(--w)*.74svh + 50px);padding-bottom:70px}
   .net__web,.size,.slots{grid-template-columns:minmax(0,1fr)}
@@ -254,6 +300,7 @@ code,dt,output{font-family:var(--sc-font-mono)}
   h2{font-size:1.75rem}
   .hero h1{font-size:3.1rem}.hero__copy{top:9svh;width:46vw}.hero__copy p{margin-top:12px;font-size:1rem}.go{margin-top:16px}.btn{min-height:44px}
   .real [data-sc-stage]{gap:30px}.pc{width:min(100%,calc((100svh - 90px)*1.5))}.steps{margin-top:14px;gap:10px}.steps b{font-size:1.05rem}.steps span{font-size:.9rem;margin-top:2px;line-height:1.35}
+  .doom__copy{top:18px;max-width:56vw}.doom h2{font-size:2.3rem}.doom__copy>p{margin-top:10px;font-size:.98rem;line-height:1.4}.doom__copy>.doom__fine{margin-top:10px}
   .under [data-sc-stage]{gap:12px}.rows li{min-height:44px}.rows s{font-size:1.5rem}.rows span{font-size:.95rem}
   .machine [data-sc-stage]{grid-template-columns:minmax(0,1fr) auto;gap:26px}
   .machine__body{--w:min(48vw,calc((100svh - 126px)*var(--ar,1.33)))}

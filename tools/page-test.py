@@ -123,6 +123,11 @@ static void dump(struct doc *d)
 	printf("H|%d|%d|%d\n", d->height, d->full, d->odd);
 }
 
+void *kmalloc(size_t n) { return malloc(n); }
+void kfree(void *p) { free(p); }
+void *big_alloc(u32 n) { return malloc(n); }
+void big_free(void *p, u32 n) { free(p); }
+
 static struct pic pics[40], later[40];
 static int npics, state;
 static u32 px[6];
@@ -474,8 +479,9 @@ def packages(run):
 
 
 def fuzz(run, made):
+    # opk-test.py does this for the kind of application that is packed.
     jobs = [("f", SAMPLE.encode(), 4000)] * 4 + \
-           [("g", d, 20000) for d in made]
+           [("g", d, 20000) for d in made if d[:4] == b"OPK2"]
     seeds = [random.randrange(1 << 30) for _ in jobs]
     with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
         done = list(pool.map(lambda j: run(j[0][1], j[0][0], j[1], j[0][2]),

@@ -1839,55 +1839,18 @@ static void cmd_set(int argc, char **argv)
 }
 
 /* ------------------------------------------------------------------ *
- * Doom
+ * Doom: it is in the App Store. This gets it, if need be, and opens it.
  * ------------------------------------------------------------------ */
 static void cmd_doom(int argc, char **argv)
 {
-	int info = (argc >= 2 && strcmp(argv[1], "info") == 0);
+	int i = store_find("doom");
 
-	kprintf("  fpu      %s\n",
-		cpu_has_fpu() ? "x87 ready" : "absent -- Doom needs one");
-	kprintf("  wad      %s\n", wad_name());
-
-	if (!wad_present()) {
-		kprintf("  No game data on this machine. Orvix looks in two places:\n");
-		kprintf("    the disk region at LBA 104448, written by tools/mkwad.py\n");
-		kprintf("    \\EFI\\BOOT\\DOOM1.WAD on the EFI system partition\n");
-		kprintf("  Rebuild with a WAD in doom/, or `make WAD=/path/to/other.wad`.\n");
+	(void)argc; (void)argv;
+	if (i < 0)
 		return;
-	}
-
-	kprintf("  size     %u bytes\n", wad_size());
-	kprintf("  crc32    %08x\n", wad_crc());
-	kprintf("  source   %s\n", wad_source());
-	kprintf("  cache    %u hits, %u misses\n", wad_hits(), wad_misses());
-
-	/* The lump directory, read straight out of the WAD rather than
-	 * taken on trust: a WAD whose header is fine and whose directory
-	 * is unreadable fails much later and much less clearly. */
-	{
-		struct { char id[4]; u32 lumps; u32 dir; } h;
-
-		if (wad_read(0, &h, sizeof(h)) < 0) {
-			kprintf("  header read failed\n");
-			return;
-		}
-		kprintf("  id %c%c%c%c  lumps %u  dir at %u\n",
-			h.id[0], h.id[1], h.id[2], h.id[3], h.lumps, h.dir);
-	}
-
-	if (doom_app_open())
-		kprintf("  running  %d frames per second\n", doom_app_fps());
-
-	if (info)
-		return;
-
-	if (!cpu_has_fpu()) {
-		kprintf("  Not starting: there is no FPU.\n");
-		return;
-	}
-	kprintf("  starting Doom...\n");
-	app_doom();
+	if (store_state(i) != APP_HERE)
+		kprintf("Getting Doom from the App Store. It opens by itself.\n");
+	store_run(i);
 }
 
 /* ------------------------------------------------------------------ *
@@ -1907,6 +1870,7 @@ static void cmd_keys(int argc, char **argv)
 		{ "Alt-Q",        "quick settings: network, dark, glass, volume" },
 		{ "Alt-P",        "a picture of the window in front (or PrtSc)" },
 		{ "Alt-M",        "maximise the front window, or put it back" },
+		{ "Alt-Enter",    "only that window, on all of the screen" },
 		{ "Alt-H",        "hide the front window" },
 		{ "Alt-W",        "close the front window" },
 		{ "Alt-T",        "restore and cascade every window" },
@@ -1970,7 +1934,7 @@ static const struct cmd cmds[] = {
 	{ "date",    "read the hardware clock",               cmd_date    },
 	{ "df",      "how full the on-disk volume is",        cmd_df      },
 	{ "disk",    "the ATA disk the volume lives on",      cmd_disk    },
-	{ "doom",    "run Doom; `doom info` just reports",    cmd_doom    },
+	{ "doom",    "play Doom, from the App Store",    cmd_doom    },
 	{ "echo",    "print the arguments",                   cmd_echo    },
 	{ "edit",    "open a file in Notepad, or a new one",  cmd_edit    },
 	{ "fb",      "the framebuffer and where it came from", cmd_fb     },

@@ -281,10 +281,45 @@ void fb_image(int x, int y, int w, int h, const u32 *src, int sw, int sh)
 	}
 }
 
-/* Doom hands over a whole 640x400 frame in exactly the layout the back
- * buffer uses. It is magnified by whole physical pixels only: there is
- * no filtering here, and a fractional scale would drop or double whole
- * rows and look considerably worse than a smaller picture. */
+/* For games. Whichever pixel is nearest, and rows that come out the same
+ * are copied. */
+void fb_blit_screen(int x, int y, int w, int h, const u8 *src, const u32 *pal,
+		    int sw, int sh)
+{
+	int px = P(x), py = P(y), pw = PS(x, w), ph = PS(y, h);
+	int x0, x1, y0, y1, xx, yy, last = -1;
+	u32 step;
+
+	if (!ready || pw <= 0 || ph <= 0 || pw > 8192 || ph > 8192)
+		return;
+	x0 = px > clip.x ? px : clip.x;
+	y0 = py > clip.y ? py : clip.y;
+	x1 = px + pw < clip.x + clip.w ? px + pw : clip.x + clip.w;
+	y1 = py + ph < clip.y + clip.h ? py + ph : clip.y + clip.h;
+	if (x1 <= x0)
+		return;
+	step = ((u32)sw << 16) / (u32)pw;
+	for (yy = y0; yy < y1; yy++) {
+		int sy = (yy - py) * sh / ph;
+		u32 *dst = back + (u32)yy * width;
+		const u8 *row = src + (u32)sy * (u32)sw;
+		u32 at = (u32)(x0 - px) * step;
+
+		if (sy == last) {
+			memcpy(dst + x0, dst + x0 - width,
+			       (size_t)(x1 - x0) * 4);
+			continue;
+		}
+		last = sy;
+		for (xx = x0; xx < x1; xx++, at += step)
+			dst[xx] = pal[row[at >> 16]];
+	}
+}
+
+/* A picture in exactly the layout the back buffer uses. It is magnified by
+ * whole physical pixels only: there is no filtering here, and a fractional
+ * scale would drop or double whole rows and look considerably worse than a
+ * smaller picture. */
 void fb_blit_fit(int x, int y, int w, int h, const u32 *src, int sw, int sh,
 		 u32 border)
 {

@@ -11,6 +11,7 @@ Needs qemu-system-x86 and Pillow. Takes about a minute.
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -1164,6 +1165,87 @@ def beside(o):
     return ok
 
 
+def doom(o):
+    """The largest thing in the App Store, as one plays it."""
+    o.cmd("set look.new on", "look.new")
+    room = lambda: int(re.search(r"available\s+(\d+)", o.cmd("mem")).group(1))
+    had = room()
+    ok = report("Doom: playing" in o.cmd("doom", "Doom: playing", 60),
+                "Doom: starts", o.log()[-900:])
+    time.sleep(1)
+    before = o.shot()
+    o.key("alt-ret")
+    time.sleep(1)
+    full = o.shot()
+    wide = o.h * 4 // 3
+    x0 = (o.w - wide) // 2
+    # 320 by 200 of its own, over all of the height and black at the sides.
+    at = lambda x, y: (x0 + x * wide // 320, y * o.h // 200)
+    part = lambda im, a, b, c, d: im.crop((*at(a, b), *at(c, d)))
+    dark = full.crop((0, 0, x0 - 2, o.h)).getextrema()
+    ok &= report(max(hi for _, hi in dark) < 8 and
+                 ImageChops.difference(before, full).getbbox() ==
+                 (0, 0, o.w, o.h), "Doom: full screen", dark)
+    for k in ("esc", "ret", "ret", "ret"):  # a new game
+        o.key(k)
+        time.sleep(.6)
+    time.sleep(3)
+
+    def hold(k, seconds):
+        for down in (True, False):
+            o.ask("input-send-event", events=[{"type": "key", "data": {
+                "down": down, "key": {"type": "qcode", "data": k}}}])
+            time.sleep(seconds if down else .4)
+
+    ammo = lambda: part(o.shot(), 2, 170, 44, 184)
+    fifty = ammo()
+    first = o.shot()
+    hold("w", 1)
+    walked = o.shot()
+    ok &= report(ImageChops.difference(part(first, 0, 30, 320, 150),
+                                       part(walked, 0, 30, 320, 150))
+                 .getbbox() is not None and not
+                 ImageChops.difference(fifty, ammo()).getbbox(),
+                 "Doom: W walks")
+    hold("f", .2)
+    time.sleep(.6)
+    ok &= report(ImageChops.difference(fifty, ammo()).getbbox() is not None,
+                 "Doom: F shoots")
+    o.key("f2")                         # save it
+    time.sleep(.6)
+    o.key("ret")
+    time.sleep(.4)
+    o.type("one")
+    o.key("ret")
+    time.sleep(1.5)
+    o.key("alt-ret")
+    time.sleep(.6)
+    # Another window in front: it waits.
+    o.key("alt-1")
+    time.sleep(1)
+    middle = lambda: o.shot().crop((o.w // 2, o.h // 3, o.w * 3 // 4,
+                                    o.h // 2))
+    a = middle()
+    time.sleep(1)
+    ok &= report(not ImageChops.difference(a, middle()).getbbox(),
+                 "Doom: waits while something else is in front")
+    o.key("alt-tab")
+    time.sleep(.8)
+    n = len(o.log())
+    o.key("alt-w")
+    end = time.time() + 10
+    while "Doom: over" not in o.log()[n:] and time.time() < end:
+        time.sleep(.1)
+    ok &= report("Doom: over" in o.log()[n:], "Doom: closes", o.log()[n:])
+    time.sleep(1)
+    left = room()
+    ok &= report(abs(had - left) < 600, "Doom: and gives the memory back",
+                 f"{had} {left}")
+    saved = [f for f in o.files() if f.startswith("Apps/Doom/")]
+    return ok & report(any("sav" in f.lower() for f in saved),
+                       "Doom: the game was saved", saved)
+
+
 def older(o):
     """With the settings of 1.9, which knew the new look as a beta."""
     said = o.cmd("set", "Security")
@@ -1174,16 +1256,25 @@ def older(o):
                   "Settings: what an older Orvix kept", said)
 
 
+def in_store(name):
+    """What the App Store would fetch."""
+    place = os.path.join(ROOT, "apps", "built")
+    f = [f for f in os.listdir(place) if f.startswith(name + "-")]
+    with open(os.path.join(place, max(f)), "rb") as h:
+        return h.read()
+
+
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
-                          drawing, looking, new_look, glass, start, beside, older)
+                          drawing, looking, new_look, glass, start, beside, older, doom)
             if not want or j.__name__ in want]
 
     def run(job, work):
         o = Orvix(work, job.__name__, showable() if job is looking else
                   {"settings.conf": b"look.theme Slate\nlook.wallpaper Folds\n"
-                   b"beta.look off\nbeta.glass on\n"} if job is older else None,
+                   b"beta.look off\nbeta.glass on\n"} if job is older else
+                  {".apps/doom.opk": in_store("doom")} if job is doom else None,
                   greeted=job not in (welcome, older))
         try:
             # Most of these find things by the rail and by the line along

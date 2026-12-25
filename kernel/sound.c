@@ -577,6 +577,57 @@ static void add_wave(struct sound_wave *w, s32 *out, int n)
 	}
 }
 
+/* ---- the stream ---- */
+static s16 st[STREAM * 2];
+static volatile u32 st_in, st_out;	/* frames, ever */
+static u32 st_rate, st_whole, st_step, st_part;
+
+int sound_stream(const s16 *pcm, u32 n, u32 rate)
+{
+	u32 f, i, have;
+
+	if (!card)
+		return -1;
+	f = hold();
+	if (!pcm || rate != st_rate) {
+		st_in = st_out = st_part = 0;
+		st_rate = rate;
+		if (rate) {
+			st_whole = rate / card->rate;
+			st_step = (u32)(((u64)(rate % card->rate) << 32) /
+					card->rate);
+		}
+	}
+	let(f);
+	have = st_in - st_out;
+	if (!pcm)
+		return 0;
+	if (n > STREAM - 1 - have)
+		n = STREAM - 1 - have;
+	for (i = 0; i < n; i++) {
+		u32 at = (st_in + i) % STREAM * 2;
+
+		st[at] = pcm[i * 2];
+		st[at + 1] = pcm[i * 2 + 1];
+	}
+	st_in += n;
+	return (int)(st_in - st_out);
+}
+
+static void add_stream(s32 *out, int n)
+{
+	for (; n-- && st_in - st_out > 1 + st_whole; out += 2) {
+		const s16 *a = st + st_out % STREAM * 2;
+		const s16 *b = st + (st_out + 1) % STREAM * 2;
+		s32 k = (s32)(st_part >> 17);
+
+		out[0] += a[0] + ((b[0] - a[0]) * k >> 15);
+		out[1] += a[1] + ((b[1] - a[1]) * k >> 15);
+		st_part += st_step;
+		st_out += st_whole + (st_part < st_step);
+	}
+}
+
 static int sounding(void)
 {
 	int i;
@@ -584,7 +635,8 @@ static int sounding(void)
 	for (i = 0; i < VOICES; i++)
 		if (voice[i].on)
 			return 1;
-	return tone.on || (wave && wave->playing);
+	return tone.on || (wave && wave->playing) ||
+	       st_in - st_out > 1 + st_whole;
 }
 
 static void mix_some(int n)
@@ -602,6 +654,7 @@ static void mix_some(int n)
 		add_voice(&tone, sum, n);
 	if (wave && wave->playing)
 		add_wave(wave, sum, n);
+	add_stream(sum, n);
 	for (i = 0; i < n; i++, wrote = (wrote + 1) & MASK) {
 		int c;
 

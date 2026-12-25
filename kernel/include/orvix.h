@@ -13,7 +13,7 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "2.3.0"
+#define ORVIX_VERSION "2.4.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one. */
 #define ORVIX_NEWS "Web pages open at what they are about, not at their menu, and Orvix knows one more kind of network card"
@@ -41,12 +41,7 @@ struct boot_info {
 	u8  pad;		/* 39 */
 	u32 font_addr;		/* 40  8x16 VGA ROM font, 4096 bytes */
 	u32 loader;		/* 44  BOOT_BIOS or BOOT_UEFI */
-	/* Booted from a USB stick there is no ATA disk to read the Doom
-	 * WAD from, because Orvix has no USB mass storage. The UEFI
-	 * loader reads it off the EFI system partition before
-	 * ExitBootServices and leaves it here. Both zero otherwise. */
-	u32 wad_addr;		/* 48 */
-	u32 wad_size;		/* 52 */
+	u32 unused[2];		/* 48  the game data, until 2.4 */
 	/* From stage 2 only, so look at `loader` first: where on the disk
 	 * it was, and whether this start is a trial (update.c). */
 	u32 slot_lba;		/* 56 */
@@ -222,6 +217,12 @@ void sleep_ms(u32 ms);
 #define KEY_PGUP   0x107
 #define KEY_PGDN   0x108
 #define KEY_CAD    0x109		/* Ctrl-Alt-Del */
+/* Only from kbd_press(): the same numbers as in sdk/orvix.h. */
+#define KEY_INSERT  0x109
+#define KEY_P_SHIFT 0x110
+#define KEY_P_CTRL  0x111
+#define KEY_P_ALT   0x112
+#define KEY_F1      0x121		/* and so on to KEY_F1 + 11 */
 
 /* A flag, not a key: ORed onto an ordinary character when Alt was held.
  * Alt-anything belongs to the desktop, so the shell can claim it before
@@ -236,8 +237,7 @@ void sys_restart(void);		/* save, then restart; may ask instead */
 void sys_shutdown(void);	/* the same, then stop */
 int  kbd_getkey(void);		/* blocking, returns ASCII or KEY_* */
 void kbd_raw_inject(u8 scancode);	/* set-1 code, 0x80 bit = release */
-int  kbd_raw_poll(void);		/* 0 when empty */
-void kbd_raw_flush(void);
+int  kbd_press(int *down);		/* a key, going down or up */
 int  kbd_alt_held(void);	/* for Alt as a mouse modifier */
 int  kbd_shift_held(void);	/* and Shift, to select as far as here */
 int  kbd_ctrl_held(void);	/* and Ctrl, for one more */
@@ -300,7 +300,6 @@ void   pfree(void *p);
 void  *kmalloc(size_t n);
 void  *kcalloc(size_t n, size_t sz);
 void   kfree(void *p);
-size_t ksize(const void *p);
 u32    mem_total_kb(void);
 u32    mem_used_kb(void);
 u32    mem_free_kb(void);
@@ -328,12 +327,10 @@ int         cpu_has_rdrand(void);
 int         cpu_has_nx(void);		/* and PAE, which it needs */
 int         cpu_has_smep(void);
 int         cpu_has_umip(void);
-int         cpu_has_fpu(void);	/* x87; Doom will not run without it */
 int         cpu_is_qemu(void);		/* UTM is QEMU too */
 void        cpu_measure(void);		/* interrupts on; takes 30 ms */
 u32         cpu_speed(void);		/* million instructions a second */
 int         cpu_light(void);		/* slow: spare it the trimmings */
-int         cpu_fpu_init(void);	/* clear CR0.EM, FNINIT; 0 if absent */
 __attribute__((noreturn)) void cpu_reboot(void);
 __attribute__((noreturn)) void cpu_halt(void);
 
@@ -541,6 +538,9 @@ void fb_clip_reset(void);
 void fb_pixel(int x, int y, u32 c);
 void fb_fill(int x, int y, int w, int h, u32 c);
 /* Centre an image in a box at the largest whole-number size that fits. */
+/* sw x sh numbers of colours in `pal`, stretched to w x h exactly. */
+void fb_blit_screen(int x, int y, int w, int h, const u8 *src, const u32 *pal,
+		    int sw, int sh);
 void fb_blit_fit(int x, int y, int w, int h, const u32 *src, int sw, int sh,
 		 u32 border);
 /* alpha << 24 | rgb with the alpha multiplied in; any size to any size */
@@ -637,7 +637,6 @@ enum {
 	APP_SHEET,
 	APP_SNAKE,
 	APP_TONES,
-	APP_DOOM,
 	APP_COUNT
 };
 
@@ -764,29 +763,6 @@ void beep_on(u32 hz);
 void beep_off(void);
 void beep(u32 hz, u32 ms);
 int  beep_sounding(void);
-
-/* ------------------------------------------------------------------ *
- * wadsrc.c - the Doom WAD, from the disk region or from the loader
- * ------------------------------------------------------------------ */
-void        wad_init(const struct boot_info *bi);
-int         wad_present(void);
-u32         wad_size(void);
-u32         wad_crc(void);
-const char *wad_name(void);
-const char *wad_source(void);
-u32         wad_hits(void);
-u32         wad_misses(void);
-int         wad_read(u32 off, void *dst, u32 len);
-
-/* ------------------------------------------------------------------ *
- * doomapp.c - the window Doom runs in
- *
- * Declared here as well as in gui.h so the shell can report on a running
- * game without pulling in the whole desktop header.
- * ------------------------------------------------------------------ */
-void        app_doom(void);
-int         doom_app_open(void);	/* a Doom window exists */
-int         doom_app_fps(void);
 
 /* ------------------------------------------------------------------ *
  * ehci.c - USB 2.0, for machines built before xHCI

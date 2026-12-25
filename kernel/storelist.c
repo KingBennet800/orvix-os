@@ -57,6 +57,36 @@ const struct store_app store_apps[] = {
   "00\" rx=\"28.400\" fill=\"none\" stroke=\"#fff\" stroke-opacity=\".22\" str"
   "oke-width=\"1.200\"/></svg>"
 },
+{ "doom", "1.0", "Doom",
+  "games",
+  "The first episode of the 1993 classic",
+  "Knee-Deep in the Dead, nine levels, with sound and music. Arrow ke"
+  "ys or W A S D to walk, F or Ctrl or the mouse button to shoot, Spa"
+  "ce or E to open doors, Shift to run, 1 to 7 for weapons, Tab for t"
+  "he map and Esc for the menu, where you can save. By id Software; t"
+  "he engine is free software and the episode is the shareware they g"
+  "ave away.",
+  1930104, {
+    0xe3, 0x83, 0x05, 0x09, 0x3e, 0xde, 0x87, 0x65,
+    0x33, 0x8d, 0xbd, 0x05, 0x1d, 0x66, 0xc1, 0x2c,
+    0xc2, 0x9b, 0x3d, 0x94, 0x53, 0x50, 0xf5, 0x45,
+    0x3e, 0xf1, 0x25, 0xdc, 0x24, 0x76, 0x3d, 0xfc,
+  },
+  "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><cli"
+  "pPath id=\"t\"><rect width=\"100\" height=\"100\" rx=\"29\"/></clipPath><g"
+  " clip-path=\"url(#t)\"><linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"0\" "
+  "y2=\"1\"><stop offset=\"0\" stop-color=\"#d8453d\"/><stop offset=\"1\" sto"
+  "p-color=\"#6d1414\"/></linearGradient><rect width=\"100\" height=\"100\""
+  " fill=\"url(#bg)\"/><path d=\"M50 20C69 20 79 32 79 47C79 56 75 62 68"
+  " 65V73a5 5 0 0 1-5 5H37a5 5 0 0 1-5-5V65C25 62 21 56 21 47C21 32 3"
+  "1 20 50 20z\" fill=\"#fff\" /><circle cx=\"38\" cy=\"48\" r=\"7.5\" fill=\"#"
+  "8a1d1b\" /><circle cx=\"62\" cy=\"48\" r=\"7.5\" fill=\"#8a1d1b\" /><path d"
+  "=\"M50 55l5 9H45z\" fill=\"#8a1d1b\" /><path d=\"M43 71V77M50 71V77M57 "
+  "71V77\" fill=\"none\" stroke=\"#8a1d1b\" stroke-width=\"2.5\" stroke-line"
+  "cap=\"round\" stroke-linejoin=\"round\"/></g><rect x=\".6\" y=\".6\" width"
+  "=\"98.800\" height=\"98.800\" rx=\"28.400\" fill=\"none\" stroke=\"#fff\" st"
+  "roke-opacity=\".22\" stroke-width=\"1.200\"/></svg>"
+},
 { "focus", "1.0", "Focus",
   "apps",
   "Work a while, then rest a while",

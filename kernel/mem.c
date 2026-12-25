@@ -156,21 +156,6 @@ void kfree(void *p)
 	}
 }
 
-/* The payload size of a live allocation. The heap already records it;
- * realloc() in the Doom libc needs to read it back, and guessing is
- * how you get a short copy. */
-size_t ksize(const void *p)
-{
-	const struct block *b;
-
-	if (!p)
-		return 0;
-	b = (const struct block *)((const u8 *)p - sizeof(struct block));
-	if (b->magic != BLOCK_MAGIC || b->free)
-		return 0;
-	return b->size;
-}
-
 u32 heap_used(void)  { return heap_bytes_used; }
 u32 heap_total(void) { return heap_size; }
 
