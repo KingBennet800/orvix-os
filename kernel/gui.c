@@ -1260,17 +1260,26 @@ void gui_apply_scale(void)
 }
 
 /* For the page this may be running in: the size of the screen, and where to
- * click for a Terminal. */
+ * click for a Terminal, if there is anywhere. Said again when it moves, which
+ * it does as applications open. */
 static void say_layout(void)
 {
+	static char said[64];
 	int x, y, w, h;
 	char b[64];
 
-	if (!limited())
+	if (!limited() || !running)
 		return;
 	tile_box(0, &x, &y, &w, &h);
-	snprintf(b, sizeof(b), "[orvix] layout %d %d %d %d\n", fb_width(),
-		 fb_height(), x + w / 2, y + h / 2);
+	if (rail_shown(0))
+		snprintf(b, sizeof(b), "[orvix] layout %d %d %d %d\n",
+			 fb_width(), fb_height(), x + w / 2, y + h / 2);
+	else
+		snprintf(b, sizeof(b), "[orvix] layout %d %d\n", fb_width(),
+			 fb_height());
+	if (!strcmp(b, said))
+		return;
+	strzcpy(said, b, sizeof(said));
 	serial_puts(b);
 }
 
@@ -1346,6 +1355,7 @@ static void rail_layout(void)
 
 	if (NEW_LOOK) {
 		dock_layout();
+		say_layout();
 		return;
 	}
 
