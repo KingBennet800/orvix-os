@@ -15,8 +15,9 @@ typedef u32                size_t;
 #define NULL ((void *)0)
 #define ORVIX_VERSION "2.5.0"
 #define ORVIX_CODENAME "Flint"
-/* What the Updates window of the version before says about this one. */
-#define ORVIX_NEWS "127 new applications in the App Store, on shelves you can search, and a Start menu with room for them"
+/* What the Updates window of the version before says about this one: 95
+ * letters at most. */
+#define ORVIX_NEWS "127 new applications in the App Store, which now has shelves and a search"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
