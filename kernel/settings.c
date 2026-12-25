@@ -47,6 +47,12 @@ static const char *const ch_scale[]   = { "Auto", "100%", "150%", "200%" };
 	  (u8)(sizeof(arr) / sizeof(arr[0])), d }
 
 static struct setting tbl[S_COUNT] = {
+	[S_NEW_LOOK] = BOOL("look.new", "Dock and color",
+			    "Off is how Orvix looked before 2.0",
+			    SC_LOOK, 1),
+	[S_GLASS] = BOOL("look.glass", "Liquid glass",
+			 "The dock and the buttons bend what is behind them",
+			 SC_LOOK, 0),
 	[S_THEME] = ENUMV("look.theme", "Theme",
 			  "Palette for windows, rail and desktop",
 			  SC_LOOK, 0, ch_theme),
@@ -54,7 +60,7 @@ static struct setting tbl[S_COUNT] = {
 			   "Selection, focus rule and primary buttons",
 			   SC_LOOK, 0, ch_accent),
 	[S_WALL] = ENUMV("look.wallpaper", "Wallpaper",
-			 "Lit in the accent colour",
+			 "Lit in the accent color",
 			 SC_LOOK, 0, ch_wall),
 	[S_SCALE] = ENUMV("look.scale", "Display scale",
 			  "Size of text and controls",
@@ -132,13 +138,6 @@ static struct setting tbl[S_COUNT] = {
 	[S_SERIAL] = BOOL("system.serial", "Mirror to serial",
 			  "Copy console output to COM1",
 			  SC_SYSTEM, 1),
-
-	[S_NEW_LOOK] = BOOL("beta.look", "New look",
-			    "A dock, a brighter desktop, softer windows",
-			    SC_BETA, 0),
-	[S_GLASS] = BOOL("beta.glass", "Liquid glass",
-			 "The dock and the buttons bend what is behind them",
-			 SC_BETA, 0),
 };
 
 /* ------------------------------------------------------------------ *
@@ -310,7 +309,8 @@ const char *cfg_choice(int id, int i)
 const char *cfg_cat_name(int c)
 {
 	static const char *const names[SC_COUNT] = {
-		"Appearance", "Layout", "Behaviour", "System", "Beta"
+		"Appearance", "Layout", "Behavior", "System",
+		"Security"
 	};
 
 	return (c >= 0 && c < SC_COUNT) ? names[c] : "?";
@@ -364,6 +364,11 @@ int cfg_find(const char *key)
 {
 	int i;
 
+	/* What they were called while they were in beta. */
+	if (!strcmp(key, "beta.look"))
+		return S_NEW_LOOK;
+	if (!strcmp(key, "beta.glass"))
+		return S_GLASS;
 	for (i = 0; i < S_COUNT; i++)
 		if (tbl[i].key && strcmp(tbl[i].key, key) == 0)
 			return i;
@@ -517,6 +522,10 @@ static int cfg_read_file(void)
 			continue;
 		parsed = cfg_parse_value(id, val);
 		if (parsed < 0)
+			continue;
+		/* As below: off was what it said unless somebody had gone
+		 * and tried it, and since 2.0 it is how Orvix looks. */
+		if (id == S_NEW_LOOK && !parsed && key[0] == 'b')
 			continue;
 		tbl[id].value = (s16)parsed;
 		if (id == S_WALL)

@@ -1,323 +1,11 @@
 /* Orvix OS - the rest of the applications
  *
- * Package Manager and Settings are here because they are the two that
- * change the system rather than just running in it: one decides which
- * applications exist, the other decides how all of them look and
- * behave. The small accessories -- Monitor and Puzzle -- follow, because they are what the Package Manager switches
- * on and off, and it is useful to read the two halves together.
+ * Settings, which decides how all of the others look and behave, and two
+ * small accessories, Monitor and Puzzle.
  */
 #include "gui.h"
-#include "opk.h"
-
-
-/* ================================================================== *
- * Package Manager
- * ================================================================== */
-#define PM_ROW   28
-#define PM_PAD   16
-#define PM_TOP   42			/* where the list starts  */
-#define PM_INFO  (UI_LINE * 4 + 22)	/* the selection, spelled out */
-#define PM_FOOT  50
-#define PM_BTN_W 84
-#define PM_BTN_H 30
-
-struct pm_state {
-	int  sel;
-	int  top;
-	char status[72];
-	int  pressed;		/* 0 none, 1 install, 2 remove */
-};
-
-static void pm_say(struct pm_state *st, const char *fmt, ...)
-{
-	__builtin_va_list ap;
-
-	__builtin_va_start(ap, fmt);
-	vsnprintf(st->status, sizeof(st->status), fmt, ap);
-	__builtin_va_end(ap);
-}
-
-/* As many rows as the window has room for. */
-static int pm_rows(const struct window *w)
-{
-	int n = (w->h - PM_TOP - PM_INFO - PM_FOOT) / PM_ROW;
-
-	return n < 1 ? 1 : n;
-}
-
-static int pm_max_top(const struct window *w)
-{
-	int n = pkg_count() - pm_rows(w);
-
-	return n < 0 ? 0 : n;
-}
-
-/* "requires  a, b, c" -- or whatever it says when there is nothing. */
-static void pm_join(char *out, int size, const char *const *list, int n,
-		    const char *none)
-{
-	int i, o = 0;
-
-	if (!n)
-		strzcpy(out, none, (size_t)size);
-	for (i = 0; i < n && o < size; i++)
-		o += snprintf(out + o, (size_t)(size - o), "%s%s",
-			      i ? ", " : "", list[i]);
-}
-
-static void pm_fact(struct window *w, int y, const char *name,
-		    const char *value)
-{
-	fb_text_f(w->x + PM_PAD, y, name, FONT_UI, C_TEXT_3);
-	ui_text_fit(w->x + PM_PAD + 76, y, w->w - PM_PAD * 2 - 76, value,
-		    FONT_UI, C_TEXT_2);
-}
-
-static void pm_draw(struct window *w)
-{
-	struct pm_state *st = w->data;
-	int n = pkg_count(), rows = pm_rows(w);
-	int ly = w->y + PM_TOP, i;
-	int right = w->x + w->w - PM_PAD - SCROLLBAR_W;
-	char buf[128];
-
-	/* Packages come and go behind this window's back too. */
-	if (st->sel >= n)
-		st->sel = n - 1;
-	if (st->top > pm_max_top(w))
-		st->top = pm_max_top(w);
-
-	ui_eyebrow(w->x + PM_PAD, w->y + 12, "PACKAGES", C_TEXT_3);
-	snprintf(buf, sizeof(buf), "%d of %d installed, %u KB",
-		 pkg_installed_count(), n, pkg_installed_bytes() / 1024);
-	fb_text_f(w->x + w->w - PM_PAD - fb_text_wf(buf, FONT_UI), w->y + 12,
-		  buf, FONT_UI, C_TEXT_2);
-	ui_hairline(w->x, ly - 1, w->w);
-
-	for (i = 0; i < rows && st->top + i < n; i++) {
-		int idx = st->top + i;
-		int ry = ly + i * PM_ROW, ty = ry + (PM_ROW - UI_LINE) / 2;
-		int inst = pkg_is_installed(idx);
-		const char *state = inst ? "Installed" : "Not installed";
-
-		/* The same selection Settings uses: a mark in the accent
-		 * and a tint, so the text keeps its own colours. */
-		if (idx == st->sel) {
-			fb_fill(w->x, ry, w->w, PM_ROW, C_HEAD);
-			fb_fill(w->x, ry, 3, PM_ROW, C_ACCENT);
-		}
-		fb_text_f(w->x + PM_PAD, ty, pkg_name(idx),
-			  inst ? FONT_UI_BOLD : FONT_UI, C_TEXT);
-		fb_text_f(w->x + PM_PAD + 150, ty, pkg_version(idx), FONT_UI,
-			  C_TEXT_2);
-		fb_text_f(w->x + PM_PAD + 220, ty, pkg_category(idx), FONT_UI,
-			  C_TEXT_2);
-		fb_text_f(right - fb_text_wf(state, FONT_UI), ty, state,
-			  FONT_UI, inst ? C_TEXT : C_TEXT_3);
-	}
-	ui_scrollbar(w->x + w->w - SCROLLBAR_W, ly, rows * PM_ROW, st->top, n,
-		     rows);
-
-	/* ---- the selection ---- */
-	{
-		int y = w->y + w->h - PM_FOOT - PM_INFO;
-		const char *lst[8];
-		int ln;
-
-		ui_hairline(w->x, y, w->w);
-		y += 11;
-		ui_text_fit(w->x + PM_PAD, y, w->w - PM_PAD * 2,
-			    pkg_summary(st->sel), FONT_UI_BOLD, C_TEXT);
-		y += UI_LINE;
-
-		snprintf(buf, sizeof(buf), "%u bytes", pkg_size(st->sel));
-		pm_fact(w, y, "Size", buf);
-		y += UI_LINE;
-
-		pkg_deps_of(st->sel, lst, &ln);
-		pm_join(buf, sizeof(buf), lst, ln, "nothing else");
-		pm_fact(w, y, "Needs", buf);
-		y += UI_LINE;
-
-		pkg_files_of(st->sel, lst, &ln);
-		if (!ln && pkg_app(st->sel) != APP_NONE)
-			snprintf(buf, sizeof(buf), "the %s application",
-				 apps_title(pkg_app(st->sel)));
-		else
-			pm_join(buf, sizeof(buf), lst, ln, "no files");
-		pm_fact(w, y, "Provides", buf);
-	}
-
-	/* ---- what to do with it ---- */
-	{
-		int y = w->y + w->h - PM_FOOT;
-		int by = y + (PM_FOOT - PM_BTN_H) / 2;
-		int inst = pkg_is_installed(st->sel);
-		int tx = w->x + PM_PAD + (PM_BTN_W + 8) * 2 + 8;
-
-		fb_fill(w->x, y, w->w, PM_FOOT, C_HEAD_OFF);
-		ui_hairline(w->x, y, w->w);
-		ui_button(w->x + PM_PAD, by, PM_BTN_W, PM_BTN_H, "Install",
-			  st->pressed == 1, !inst, BTN_PRIMARY);
-		ui_button(w->x + PM_PAD + PM_BTN_W + 8, by, PM_BTN_W, PM_BTN_H,
-			  "Remove", st->pressed == 2, inst, BTN_NORMAL);
-		ui_text_fit(tx, by + (PM_BTN_H - UI_LINE) / 2,
-			    w->x + w->w - GRIP - tx, st->status, FONT_UI,
-			    C_TEXT_2);
-	}
-}
-
-static void pm_do_install(struct pm_state *st)
-{
-	int r;
-
-	if (st->sel < 0)
-		return;
-	r = pkg_install(pkg_name(st->sel), NULL);
-	if (r == PKG_OK)
-		pm_say(st, "Installed %s %s", pkg_name(st->sel),
-		       pkg_version(st->sel));
-	else
-		pm_say(st, "%s: %s", pkg_name(st->sel), pkg_strerror(r));
-}
-
-static void pm_do_remove(struct pm_state *st)
-{
-	const char *blocker = NULL;
-	char name[24];
-	int r;
-
-	if (st->sel < 0)
-		return;
-	strzcpy(name, pkg_name(st->sel), sizeof(name));
-	r = pkg_remove(name, &blocker);
-	if (r == PKG_OK) {
-		/* One that was added is gone from the list altogether. */
-		if (st->sel >= pkg_count())
-			st->sel = pkg_count() - 1;
-		pm_say(st, "Removed %s", name);
-	} else if (r == PKG_EREQUIRED && blocker)
-		pm_say(st, "%s is needed by %s", name, blocker);
-	else
-		pm_say(st, "%s: %s", name, pkg_strerror(r));
-}
-
-/* Twice on a package: install it, or, if there is something to open, open
- * it. Never remove one that would have to be found again. */
-static void pm_do_twice(struct pm_state *st)
-{
-	if (!pkg_is_installed(st->sel))
-		pm_do_install(st);
-	else if (!pkg_is_added(st->sel))
-		pm_do_remove(st);
-	else if (!pkg_launch(pkg_name(st->sel)))
-		pm_say(st, "Installed. It has no program to open");
-}
-
-static void pm_click(struct window *w, int mx, int my, int down, int dbl)
-{
-	struct pm_state *st = w->data;
-	int by = w->h - PM_FOOT + (PM_FOOT - PM_BTN_H) / 2;
-	int rows = pm_rows(w);
-
-	if (!down) {
-		if (st->pressed == 1)
-			pm_do_install(st);
-		else if (st->pressed == 2)
-			pm_do_remove(st);
-		st->pressed = 0;
-		gui_invalidate();
-		return;
-	}
-
-	if (ui_hit(mx, my, PM_PAD, by, PM_BTN_W, PM_BTN_H)) {
-		if (!pkg_is_installed(st->sel))
-			st->pressed = 1;
-	} else if (ui_hit(mx, my, PM_PAD + PM_BTN_W + 8, by, PM_BTN_W,
-			  PM_BTN_H)) {
-		if (pkg_is_installed(st->sel))
-			st->pressed = 2;
-	} else if (ui_hit(mx, my, w->w - SCROLLBAR_W, PM_TOP, SCROLLBAR_W,
-			  rows * PM_ROW)) {
-		/* Straight to that part of the list. */
-		st->top = pm_max_top(w) * (my - PM_TOP) / (rows * PM_ROW - 1);
-	} else if (ui_hit(mx, my, 0, PM_TOP, w->w, rows * PM_ROW)) {
-		int idx = st->top + (my - PM_TOP) / PM_ROW;
-
-		if (idx < pkg_count()) {
-			st->sel = idx;
-			if (dbl)
-				pm_do_twice(st);
-		}
-	}
-	gui_invalidate();
-}
-
-static void pm_key(struct window *w, int key)
-{
-	struct pm_state *st = w->data;
-	int n = pkg_count();
-
-	switch (key) {
-	case KEY_UP:
-		if (st->sel > 0)
-			st->sel--;
-		break;
-	case KEY_DOWN:
-		if (st->sel < n - 1)
-			st->sel++;
-		break;
-	case '\n':
-		pm_do_twice(st);
-		break;
-	default:
-		return;
-	}
-	if (st->sel < st->top)
-		st->top = st->sel;
-	if (st->sel >= st->top + pm_rows(w))
-		st->top = st->sel - pm_rows(w) + 1;
-	gui_invalidate();
-}
-
-static void pm_wheel(struct window *w, int notches)
-{
-	struct pm_state *st = w->data;
-
-	st->top -= notches * cfg(S_WHEEL);
-	if (st->top < 0)
-		st->top = 0;
-	if (st->top > pm_max_top(w))
-		st->top = pm_max_top(w);
-	gui_damage_body(w);
-}
-
-void app_packages(void)
-{
-	struct window *w;
-	struct pm_state *st;
-
-	if (kept_app("Packages"))
-		return;
-	w = win_open("Package Manager", 0, 0, 600, 460);
-	if (!w)
-		return;
-	st = kcalloc(1, sizeof(*st));
-	if (!st) {
-		win_close(w);
-		return;
-	}
-	st->sel = 0;
-	pm_say(st, ".opk files install from Files or the web");
-	w->min_w = 480;
-	w->min_h = PM_TOP + PM_ROW * 3 + PM_INFO + PM_FOOT;
-	w->data = st;
-	w->draw = pm_draw;
-	w->click = pm_click;
-	w->key = pm_key;
-	w->wheel = pm_wheel;
-	win_focus(w);
-}
+#include "net.h"
+#include "store.h"
 
 /* ================================================================== *
  * Settings
@@ -344,6 +32,10 @@ struct settings_state {
 /* Not a setting: the last row of every section in the limited version,
  * where the password that opens the full one goes. */
 #define S_ADMIN S_COUNT
+#define S_NOTE  (S_COUNT + 1)	/* the demo, about its glass */
+#define S_SAFE  (S_COUNT + 2)	/* and the lines of Security */
+#define SAFE_N  6
+#define ROWS_MAX (S_SAFE + SAFE_N)
 #define ADMIN_BW 84
 #define ADMIN_FW 170
 
@@ -367,8 +59,15 @@ static int set_rows(struct settings_state *st, int *out, int max)
 	int i, n = 0;
 
 	for (i = 0; i < S_COUNT && n < max; i++)
-		if (cfg_cat(i) == st->cat)
+		if (cfg_cat(i) == st->cat) {
 			out[n++] = i;
+#ifdef LIMITED					/* the one in a web page */
+			if (i == S_GLASS && n < max)
+				out[n++] = S_NOTE;
+#endif
+		}
+	for (i = 0; st->cat == SC_SAFE && i < SAFE_N && n < max; i++)
+		out[n++] = S_SAFE + i;
 	if (limited() && n < max)
 		out[n++] = S_ADMIN;
 	return n;
@@ -389,8 +88,8 @@ static void set_report(struct settings_state *st, int id)
 {
 	char v[24];
 
-	if (id == S_ADMIN) {
-		set_say(st, "Admin");
+	if (id >= S_COUNT) {
+		set_say(st, id == S_ADMIN ? "Admin" : "");
 		return;
 	}
 	if (id == S_SCALE && cfg(id) && cfg(id) * 50 + 50 != fb_scale())
@@ -427,6 +126,8 @@ static int set_control_w(int id)
 {
 	if (id == S_ADMIN)
 		return ADMIN_FW + 8 + ADMIN_BW;
+	if (id > S_ADMIN)
+		return 0;
 	switch (cfg_type(id)) {
 	case ST_BOOL: return 46;
 	case ST_INT:  return 26 + 54 + 26;
@@ -474,7 +175,7 @@ static void set_unlock(struct settings_state *st)
 {
 	if (unlock(st->word)) {
 		st->admin = 0;
-		st->sel = S_THEME;
+		st->sel = S_NEW_LOOK;
 		st->cat = SC_LOOK;
 		set_say(st, "This is the full version now, until it restarts");
 	} else {
@@ -562,10 +263,71 @@ static void set_control(int id, int x, int y, int w, int h, int active)
 	}
 }
 
+/* Security: how things are, a line each. Nothing here can be switched off
+ * but the updates, and that is under System. */
+static void set_safe(int i, int x, int y, int w, int h)
+{
+	static const char *const name[SAFE_N] = {
+		"Getting in from the network", "Your home network",
+		"Applications", "Memory", "Websites", "Updates"
+	};
+	char b[120];
+	int good = 1, cy = y + h / 2, tw = w - 36;
+
+	switch (i) {
+	case 0:
+		snprintf(b, sizeof(b), net_refused() ? "Nothing here answers. "
+			 "%u attempts were ignored" : "Nothing here answers, "
+			 "not even to say that it is there", net_refused());
+		break;
+	case 1:
+		strcpy(b, "Pages from the internet cannot reach your router "
+			  "or devices");
+		break;
+	case 2:
+		snprintf(b, sizeof(b), "Only from the App Store, checked and "
+			 "sealed off. %d installed", store_have());
+		break;
+	case 3:
+		good = paging_nx();
+		strcpy(b, good ? "Code cannot be changed, and data cannot be "
+			  "run" : "Code cannot be changed. This processor "
+			  "would run data");
+		break;
+	case 4:
+		strcpy(b, "Those with https have to prove who they are");
+		break;
+	default:
+		good = cfg(S_UPDATE) != 2;
+		strcpy(b, good ? "Encrypted, and checked before they are "
+			  "used" : "Off. Repairs will not reach this "
+			  "computer");
+	}
+	fb_circle(x + 11, cy, 11, good ? C_OK : C_WARN, 255);
+	if (good) {
+		fb_line(x + 6, cy, x + 9, cy + 4, 2, C_WHITE, 255);
+		fb_line(x + 9, cy + 4, x + 16, cy - 4, 2, C_WHITE, 255);
+	} else {
+		fb_fill(x + 10, cy - 6, 2, 7, C_WHITE);
+		fb_fill(x + 10, cy + 3, 2, 2, C_WHITE);
+	}
+	if (cfg(S_DENSITY)) {
+		int nw = fb_text_wf(name[i], FONT_UI_BOLD) + 12;
+
+		fb_text_f(x + 34, y + (h - UI_LINE) / 2, name[i],
+			  FONT_UI_BOLD, C_TEXT);
+		ui_text_fit(x + 34 + nw, y + (h - UI_LINE) / 2, tw - nw, b,
+			    FONT_UI, C_TEXT_3);
+	} else {
+		fb_text_f(x + 34, y + 9, name[i], FONT_UI_BOLD, C_TEXT);
+		ui_text_fit(x + 34, y + 9 + UI_LINE, tw, b, FONT_UI, C_TEXT_3);
+	}
+}
+
 static void settings_draw(struct window *w)
 {
 	struct settings_state *st = w->data;
-	int rows[S_COUNT + 1], n, i;
+	int rows[ROWS_MAX], n, i;
 	int rh = set_row_h();
 	int lx = w->x + SET_CATW;
 	int lw = w->w - SET_CATW - 16;
@@ -598,7 +360,7 @@ static void settings_draw(struct window *w)
 		  st->asked ? BTN_PRIMARY : BTN_NORMAL);
 
 	/* rows */
-	n = set_rows(st, rows, S_COUNT + 1);
+	n = set_rows(st, rows, ROWS_MAX);
 	if (st->top > n - visible)
 		st->top = n - visible;
 	if (st->top < 0)
@@ -622,6 +384,23 @@ static void settings_draw(struct window *w)
 			ui_hairline(lx + 8, ry + rh - 1, lw);
 			continue;
 		}
+		if (id == S_NOTE) {
+			fb_round_rect_aa(lx + 8, ry + 5, lw - 8, rh - 10, 10,
+					 C_ACCENT, 36);
+			fb_round_frame_aa(lx + 8, ry + 5, lw - 8, rh - 10, 10,
+					  C_ACCENT, 255, 2);
+			ui_text_fit(lx + 22, ry + (rh - UI_LINE) / 2, lw - 36,
+				    "Liquid glass may not work in this demo. "
+				    "Install Orvix to see it.", FONT_UI_BOLD,
+				    C_TEXT);
+			continue;
+		}
+		if (id >= S_SAFE) {
+			set_safe(id - S_SAFE, lx + 8, ry, lw - 16, rh);
+			if (i < n - 1)
+				ui_hairline(lx + 8, ry + rh - 1, lw);
+			continue;
+		}
 		if (cfg(S_DENSITY)) {
 			ui_text_fit(lx + 8, ry + (rh - UI_LINE) / 2, tw,
 				    cfg_label(id), FONT_UI_BOLD, C_TEXT);
@@ -636,28 +415,6 @@ static void settings_draw(struct window *w)
 		ui_hairline(lx + 8, ry + rh - 1, lw);
 	}
 
-	if (st->cat == SC_BETA && n < visible) {
-		ui_text_fit(lx + 8, ly + n * rh + 14, lw - 16,
-			    "What is here works, and is not finished.", FONT_UI,
-			    C_TEXT_2);
-		ui_text_fit(lx + 8, ly + n * rh + 14 + UI_LINE, lw - 16,
-			    "Switch it off and all is as it was.", FONT_UI,
-			    C_TEXT_2);
-#ifdef LIMITED					/* the one in a web page */
-		int by = ly + n * rh + 26 + UI_LINE * 2;
-
-		fb_round_rect_aa(lx + 8, by, lw - 16, UI_LINE * 2 + 20, 10,
-				 C_ACCENT, 36);
-		fb_round_frame_aa(lx + 8, by, lw - 16, UI_LINE * 2 + 20, 10,
-				  C_ACCENT, 255, 2);
-		ui_text_fit(lx + 22, by + 10, lw - 44,
-			    "Liquid glass may not work in this demo",
-			    FONT_UI_BOLD, C_TEXT);
-		ui_text_fit(lx + 22, by + 10 + UI_LINE, lw - 44,
-			    "Install Orvix to see it properly.", FONT_UI,
-			    C_TEXT);
-#endif
-	}
 	if (n > visible)
 		ui_scrollbar(w->x + w->w - 10, ly, visible * rh, st->top, n,
 			     visible);
@@ -673,7 +430,7 @@ static void settings_draw(struct window *w)
 static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 {
 	struct settings_state *st = w->data;
-	int rows[S_COUNT + 1], n, i;
+	int rows[ROWS_MAX], n, i;
 	int rh = set_row_h();
 	int lx = SET_CATW, lw = w->w - SET_CATW - 16;
 	int ly = 14;
@@ -693,7 +450,7 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 			st->top = 0;
 			st->admin = 0;
 			st->word[0] = '\0';
-			if (set_rows(st, rows, S_COUNT + 1))
+			if (set_rows(st, rows, ROWS_MAX))
 				st->sel = rows[0];
 			gui_invalidate();
 			return;
@@ -714,7 +471,7 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 		return;
 	}
 
-	n = set_rows(st, rows, S_COUNT + 1);
+	n = set_rows(st, rows, ROWS_MAX);
 	for (i = st->top; i < n && i < st->top + visible; i++) {
 		int id = rows[i];
 		int ry = ly + (i - st->top) * rh;
@@ -732,6 +489,12 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 				st->admin = 1;
 				set_say(st, "Type the password, then Enter");
 			}
+			gui_invalidate();
+			return;
+		}
+
+		if (id > S_ADMIN) {
+			set_say(st, "");
 			gui_invalidate();
 			return;
 		}
@@ -773,7 +536,7 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 static void settings_key(struct window *w, int key)
 {
 	struct settings_state *st = w->data;
-	int rows[S_COUNT + 1], n, i, pos = 0;
+	int rows[ROWS_MAX], n, i, pos = 0;
 
 	if (limited() && st->admin) {	/* everything typed is the password */
 		int len = (int)strlen(st->word);
@@ -798,7 +561,7 @@ static void settings_key(struct window *w, int key)
 		return;
 	}
 
-	n = set_rows(st, rows, S_COUNT + 1);
+	n = set_rows(st, rows, ROWS_MAX);
 	for (i = 0; i < n; i++)
 		if (rows[i] == st->sel)
 			pos = i;
@@ -807,14 +570,14 @@ static void settings_key(struct window *w, int key)
 	case KEY_UP:    if (pos > 0) st->sel = rows[pos - 1]; break;
 	case KEY_DOWN:  if (pos < n - 1) st->sel = rows[pos + 1]; break;
 	case KEY_LEFT:
-		if (st->sel != S_ADMIN)
+		if (st->sel < S_COUNT)
 			cfg_bump(st->sel, -1);
 		break;
 	case KEY_RIGHT:
 	case '\n':
-		if (st->sel != S_ADMIN) {
+		if (st->sel < S_COUNT) {
 			cfg_bump(st->sel, +1);
-		} else if (key == '\n') {
+		} else if (key == '\n' && st->sel == S_ADMIN) {
 			st->admin = 1;
 			set_say(st, "Type the password, then Enter");
 			gui_invalidate();
@@ -824,7 +587,7 @@ static void settings_key(struct window *w, int key)
 	case '\t':
 		st->cat = (st->cat + 1) % SC_COUNT;
 		st->top = 0;
-		n = set_rows(st, rows, S_COUNT + 1);
+		n = set_rows(st, rows, ROWS_MAX);
 		if (n)
 			st->sel = rows[0];
 		break;
@@ -833,7 +596,7 @@ static void settings_key(struct window *w, int key)
 	}
 	/* Follow the selection, or the arrows walk off the end of a list
 	 * that is taller than the window. */
-	n = set_rows(st, rows, S_COUNT + 1);
+	n = set_rows(st, rows, ROWS_MAX);
 	for (i = 0; i < n; i++)
 		if (rows[i] == st->sel)
 			pos = i;
@@ -858,7 +621,7 @@ static void settings_wheel(struct window *w, int notches)
 
 void app_settings(void)
 {
-	app_setting(S_THEME);
+	app_setting(S_NEW_LOOK);
 }
 
 /* Settings, with this one selected. */

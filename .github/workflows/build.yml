@@ -25,9 +25,11 @@ jobs:
       - name: Build
         run: make
 
-      - name: Cryptography, numbers, pages, pictures, packages and USB devices
+      - name: Cryptography, numbers, pages, pictures, applications and USB devices
         run: |
+          python3 tools/mkpkg.py --check
           python3 tools/crypto-test.py
+          python3 tools/wire-test.py
           python3 tools/page-test.py
           python3 tools/picture-test.py
           python3 tools/preview-test.py
@@ -46,7 +48,7 @@ jobs:
       - name: Boot every supported way
         run: python3 tools/boot-matrix.py
 
-      - name: Network, browser and packages
+      - name: Network, browser, App Store and rogue applications
         run: python3 tools/net-test.py
 
       - name: The other two builds still build
@@ -112,7 +114,18 @@ jobs:
           for f in orvix-*.bin; do
             [ "$f" = "orvix-$old.bin" ] || rm -f "$f"
           done
-          cp "$GITHUB_WORKSPACE"/build/update/* .
+          cp "$GITHUB_WORKSPACE"/build/update/*.* .
+          # Applications stay for good, for those with an older Orvix, and
+          # one that is there is never another: its hash is in Orvix.
+          mkdir -p apps
+          for f in "$GITHUB_WORKSPACE"/build/update/apps/*.opk; do
+            have=apps/$(basename "$f")
+            if [ -e "$have" ]; then
+              cmp "$f" "$have"
+            else
+              cp "$f" "$have"
+            fi
+          done
           git add -A
           git commit -qm "Orvix $new"
           git push origin HEAD:updates

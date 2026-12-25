@@ -70,7 +70,7 @@ extern u32 theme[TH_COUNT];
 /* Driven by Settings; read fresh on every layout and paint. */
 #define RAIL_W      cfg(S_RAIL_W)
 #define SCREEN_PAD  cfg(S_GAP)
-#define NEW_LOOK    cfg(S_NEW_LOOK)	/* Settings, Beta */
+#define NEW_LOOK    cfg(S_NEW_LOOK)	/* or as it was before 2.0 */
 #define LIQUID      cfg(S_GLASS)	/* and this one */
 #define WIN_RADIUS  (cfg(S_RADIUS) + (NEW_LOOK && cfg(S_RADIUS) ? 6 : 0))
 #define HEADER_H    (cfg(S_DENSITY) ? 34 : 44)
@@ -235,9 +235,9 @@ int         rail_entries(void);
 const char *rail_entry(int i);		/* NULL if it is not on the rail */
 void        rail_reveal(int i);
 void        rail_picture(int i, int cx, int cy, int size);
-					/* -1 Settings, -2 Packages */
+					/* -1 Settings, -2 the App Store */
 void app_monitor(void);
-void app_packages(void);
+void app_store(void);
 void app_settings(void);
 void app_disks(void);
 void app_sectors(void);
@@ -253,13 +253,11 @@ void app_open_file(const char *name);	/* with whatever suits it */
 void app_preview(const char *name);	/* NULL: to choose one */
 void preview_moved(const char *from, const char *to);
 void app_preview_bytes(const char *name, const void *p, u32 n);
-void app_install(const void *opk, u32 n, const char *from);
 
-/* Applications that came in packages, by number */
+/* Applications from the store, by number */
 struct window *app_window(int app);
 void rail_add(int app, const char *name, int group);
 void rail_drop(int app);
-const char *pkg_app_title(int app);
 int  doom_app_open(void);
 int  doom_app_fps(void);
 

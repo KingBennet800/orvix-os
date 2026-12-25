@@ -104,8 +104,8 @@ static void mini_theme(int x, int y, int w, int h, int t)
 static void heading(struct window *w, int y, int row, const char *what)
 {
 	const char *is = row == R_LOOK ? (chosen(row) == 0 ? "Classic" :
-					  chosen(row) == 1 ? "New look, beta" :
-					  "Liquid glass, beta") :
+					  chosen(row) == 1 ? "New" :
+					  "Liquid glass") :
 			 cfg_choice(row == R_THEME ? S_THEME : S_ACCENT,
 				    chosen(row));
 	int x = w->x + PAD;

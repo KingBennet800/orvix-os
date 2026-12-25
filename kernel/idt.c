@@ -1,5 +1,6 @@
 /* Orvix OS - Interrupt Descriptor Table, 8259 PIC remap, fault reporting */
 #include "include/orvix.h"
+#include "proc.h"
 
 struct idt_entry {
 	u16 base_low;
@@ -28,6 +29,7 @@ extern void isr16(void), isr17(void), isr18(void), isr19(void);
 extern void isr20(void), isr21(void), isr22(void), isr23(void);
 extern void isr24(void), isr25(void), isr26(void), isr27(void);
 extern void isr28(void), isr29(void), isr30(void), isr31(void);
+extern void sys_entry(void);
 extern void irq0(void),  irq1(void),  irq2(void),  irq3(void);
 extern void irq4(void),  irq5(void),  irq6(void),  irq7(void);
 extern void irq8(void),  irq9(void),  irq10(void), irq11(void);
@@ -141,12 +143,19 @@ void irq_dispatch(struct regs *r)
 {
 	int irq = (int)r->int_no - 32;
 
+	if (r->int_no == 0x80) {
+		proc_syscall(r);
+		return;
+	}
+
 	if (irq >= 0 && irq < 16 && handlers[irq])
 		handlers[irq](r);
 
 	if (irq >= 8)
 		outb(PIC2, 0x20);	/* EOI to the slave  */
 	outb(PIC1, 0x20);		/* EOI to the master */
+	if ((r->cs & 3) == 3)
+		proc_tick();
 }
 
 void fault_handler(struct regs *r)
@@ -156,6 +165,12 @@ void fault_handler(struct regs *r)
 
 	if (r->int_no == 14)
 		__asm__ volatile("movl %%cr2, %0" : "=r"(cr2));
+
+	/* An application may do itself harm and nothing else. What the
+	 * hardware has to say (NMI, machine check) is not its doing. */
+	if ((r->cs & 3) == 3 && r->int_no != 2 && r->int_no != 8 &&
+	    r->int_no != 18)
+		proc_fault(r, fault_name[r->int_no & 31]);
 
 	name = (r->int_no < 32) ? fault_name[r->int_no] : "Unknown";
 
@@ -180,6 +195,15 @@ void fault_handler(struct regs *r)
 	panic("unhandled CPU exception %u", r->int_no);
 }
 
+void double_fault_report(u32 eip, u32 esp)
+{
+	console_panic_mode();
+	console_set_color(VGA_WHITE, VGA_RED);
+	kprintf("\n*** ORVIX FAULT: Double fault ***\n  eip=%p esp=%p\n",
+		(void *)eip, (void *)esp);
+	panic("the kernel ran out of stack, or its stack is damaged");
+}
+
 void idt_init(void)
 {
 	int i;
@@ -189,8 +213,11 @@ void idt_init(void)
 
 	for (i = 0; i < 32; i++)
 		set_gate(i, isr_table[i], 0x08, 0x8e);
+	set_gate(8, 0, SEL_DOUBLE, 0x85);	/* a task of its own */
 	for (i = 0; i < 16; i++)
 		set_gate(32 + i, irq_table[i], 0x08, 0x8e);
+
+	set_gate(0x80, sys_entry, 0x08, 0xee);	/* ring 3 may */
 
 	idtp.limit = (u16)(sizeof(idt) - 1);
 	idtp.base  = (u32)&idt;

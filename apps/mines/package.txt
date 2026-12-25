@@ -1,0 +1,7 @@
+name     = mines
+version  = 1.0
+title    = Mines
+category = games
+summary  = Find them all, step on none
+about    = A number says how many mines are in the eight squares around it. Work out where they are, and step on everything else. The first step is always safe. Press Flag, or F, to mark where one must be; stepping on a number with all of its flags opens the rest around it. Your best times are kept.
+program  = mines.c

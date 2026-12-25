@@ -86,7 +86,7 @@ void *kmalloc(size_t n)
 {
 	struct block *b;
 
-	if (n == 0)
+	if (n == 0 || n > heap_size)	/* so rounding it up is safe */
 		return NULL;
 	n = (n + 7) & ~7u;		/* 8-byte alignment */
 
@@ -115,8 +115,11 @@ void *kmalloc(size_t n)
 
 void *kcalloc(size_t n, size_t sz)
 {
-	void *p = kmalloc(n * sz);
+	void *p;
 
+	if (sz && n > 0xffffffffu / sz)
+		return NULL;
+	p = kmalloc(n * sz);
 	if (p)
 		memset(p, 0, n * sz);
 	return p;
@@ -140,6 +143,10 @@ void kfree(void *p)
 
 	/* merge every free run, front to back */
 	for (c = heap_head; c && c->next; ) {
+		/* Something wrote past the end of its memory. Going on would
+		 * be to let it decide what happens next. */
+		if (c->next->magic != BLOCK_MAGIC)
+			panic("the heap is damaged after %p", (void *)(c + 1));
 		if (c->free && c->next->free) {
 			c->size += c->next->size + sizeof(struct block);
 			c->next  = c->next->next;

@@ -789,7 +789,8 @@ void app_open_file(const char *name)
 	else if (f && is_wave((const u8 *)f->data, f->size))
 		app_player(name);
 	else if (f && n > 4 && !strcasecmp(name + n - 4, ".opk")) {
-		app_install(f->data, f->size, "this volume");
+		app_alert("App Store", "Orvix runs nothing but what is in its "
+			  "own App Store.", "This file was not opened.");
 	} else if (f && (is_pdf((const u8 *)f->data, f->size) ||
 			 pic_size((const u8 *)f->data, f->size, &w, &h))) {
 		app_preview(name);

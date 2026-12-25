@@ -117,6 +117,8 @@ u32         net_tx_bytes(void);
 void        net_renew(void);
 void        ip_text(u32 ip, char *buf, int n);
 int         ip_parse(const char *s, u32 *ip);
+int         ip_near(u32 ip);		/* not out on the internet */
+u32         net_refused(void);		/* who wanted in, and did not get */
 
 /* 1 answered, 0 still asking, -1 there is no such name or no answer.
  * Call it again until it is not 0. */
@@ -184,6 +186,9 @@ struct http {
 	int   tcp;
 	struct tls *tls;
 	u32   ip, deadline;
+	int   guard;			/* set it after http_start(): not to
+					 * anything ip_near() */
+	int   blocked;			/* and it would have been */
 	char *out;
 	u32   outlen, outpos;
 	char  head[4096];		/* a line of the headers */

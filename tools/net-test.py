@@ -54,7 +54,7 @@ ec, rsa, hashes = ct.ec, ct.rsa, ct.hashes
 BIG = random.Random(1).randbytes(300000)
 TEXT = b"<h1>It works</h1>\n"
 SEEN = []                               # what the servers were asked for
-FILES = {}                              # and packages they have
+FILES = {}                              # and files they have
 CALLS = []                              # one for every connection
 WORDS = b"".join(b"<p>line %d of many\n" % i for i in range(20000))
 
@@ -212,9 +212,21 @@ class Web(http.server.BaseHTTPRequestHandler):
             for c in b"0123456789":
                 time.sleep(.2)
                 self.wfile.write(bytes([c]))
+        elif p == "/far":               # what a bad page would try
+            home = f"http://home.test:{PORT['http']}"
+            bare = f"http://10.0.2.2:{PORT['http']}"
+            self.reply(f"""<title>Far</title><p><a href="{home}/router?link">a</a>
+<a href="{bare}/router?bare">b</a> <a href="/hop-home">c</a>
+<form action="{home}/router"><input name=set value=dns><button>Go</button></form>
+<form action="{home}/router" method=post><input name=p><button>Go</button></form>
+<img src="{home}/router?pic1" alt=1><img src="{bare}/router?pic2" alt=2>
+<img src="/hop-home?pic" alt=3>""".encode(), Content_Type="text/html")
+        elif p.startswith("/hop-home"):
+            self.reply(b"", 302, Location=f"http://10.0.2.2:{PORT['http']}"
+                                          "/router?hop" + p[9:])
         elif p == "/page":
             self.reply(PAGE, Content_Type="text/html")
-        elif p.startswith(("/ok?", "/find")):
+        elif p.startswith(("/ok?", "/router", "/find")):
             self.reply(TEXT, Content_Type="text/html")
         elif p[1:] in FILES:
             self.reply(FILES[p[1:]], Content_Type="application/octet-stream")
@@ -326,7 +338,7 @@ class Cable:
                   free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)]
         for s in (self.vm, self.net):
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
-        self.lost = 0
+        self.lost, self.mac, self.said, self.away = 0, b"", [], set()
         self.gw = subprocess.Popen(
             ["qemu-system-i386", "-M", "none", "-display", "none",
              "-monitor", "none", "-serial", "none",
@@ -350,6 +362,39 @@ class Cable:
         return ["-netdev", self.dgram("n", self.p[2], self.p[0]),
                 "-device", model + ",netdev=n"]
 
+    # A second address for this machine, one that is out on the internet as
+    # far as Orvix can tell: outside.test.
+    FAR, HERE = bytes([203, 0, 113, 7]), bytes([10, 0, 2, 2])
+
+    def far(self, f, from_vm):
+        at = 30 if from_vm else 26
+        if len(f) < 54 or f[12:14] != b"\x08\0" or f[23] != 6:
+            return f
+        mine = f[34:36] if from_vm else f[36:38]
+        if from_vm:
+            self.away.discard(mine)
+            if f[30:34] != self.FAR:
+                return f
+            self.away.add(mine)
+        elif mine not in self.away or f[26:30] != self.HERE:
+            return f
+        f = f[:at] + (self.HERE if from_vm else self.FAR) + f[at + 4:]
+        end = 14 + struct.unpack(">H", f[16:18])[0]
+        f = f[:24] + b"\0\0" + f[26:50] + b"\0\0" + f[52:end]
+        sums = csum(f[14:34]), csum(f[26:34] + struct.pack(
+            ">HH", 6, end - 34) + f[34:])
+        return f[:24] + struct.pack(">H", sums[0]) + f[26:50] + \
+            struct.pack(">H", sums[1]) + f[52:]
+
+    def knock(self, proto, body):
+        """Something nobody asked for, from another machine near by."""
+        ip = struct.pack(">BBHHHBBH", 0x45, 0, 20 + len(body), 7, 0, 64,
+                         proto, 0) + self.HERE + bytes([10, 0, 2, 15])
+        ip = ip[:10] + struct.pack(">H", csum(ip)) + ip[12:]
+        self.vm.sendto(self.mac + bytes([82, 85, 10, 0, 2, 2]) + b"\x08\0" +
+                       (ip + body).ljust(46, b"\0"),
+                       ("127.0.0.1", self.p[2]))
+
     def pump(self, src, dst, port, from_vm):
         held = None
         while True:
@@ -358,10 +403,13 @@ class Cable:
             except OSError:
                 return
             if from_vm:
+                self.mac = f[6:12]
+                self.said.append(f)
                 a = self.name(f)
                 if a:
                     self.vm.sendto(a, ("127.0.0.1", self.p[2]))
                     continue
+            f = self.far(f, from_vm)
             out = [f]
             r = self.rnd.random() if self.faults else 1
             if r < .05:                         # lost
@@ -400,7 +448,8 @@ class Cable:
                 struct.pack(">HHHH", 1, 2 if known else 0, 0, 0) + q[12:end])
         if known:       # an alias first, as big sites have
             body += (b"\xc0\x0c\0\x05\0\x01\0\0\0\x3c\0\x04\x01c\xc0\x0c"
-                     b"\xc0\x0c\0\x01\0\x01\0\0\0\x3c\0\x04\x0a\0\x02\x02")
+                     b"\xc0\x0c\0\x01\0\x01\0\0\0\x3c\0\x04" +
+                     (self.FAR if b"outside" in labels else self.HERE))
         udp = struct.pack(">HHHH", 53, struct.unpack(">H", f[34:36])[0],
                           8 + len(body), 0) + body
         ip = struct.pack(">BBHHHBBH", 0x45, 0, 20 + len(udp), 1, 0, 64, 17,
@@ -421,20 +470,26 @@ KEYS = {" ": "spc", ".": "dot", "-": "minus", "/": "slash", "\n": "ret",
 
 
 class Machine:
-    def __init__(self, tag, model="e1000", faults=False, seed=1):
+    def __init__(self, tag, model="e1000", faults=False, seed=1, extra=()):
         self.path = lambda e: os.path.join(WORK, tag + e)
         shutil.copy(os.path.join(WORK, "orvix.img"), self.path(".img"))
+        self.cable = Cable(faults, seed)
+        self.extra = [*self.cable.args(model), *extra]
+        self.m = None
+        self.boot()
+
+    def boot(self):
+        """Switch it on, with whatever is on its disk."""
         for e in (".log", ".sock"):
             if os.path.exists(self.path(e)):
                 os.remove(self.path(e))
-        self.cable = Cable(faults, seed)
         self.p = subprocess.Popen(
             ["qemu-system-i386", "-drive",
              f"file={self.path('.img')},format=raw,if=ide", "-m", "64M",
              "-rtc", "base=2026-06-15T12:00:00", "-display", "none",
              "-serial", f"file:{self.path('.log')}",
              "-monitor", f"unix:{self.path('.sock')},server=on,wait=off",
-             *self.cable.args(model)],
+             *self.extra],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         end = time.time() + 90
         while "starting desktop" not in self.log() and time.time() < end:
@@ -741,7 +796,7 @@ def group_browser():
     # Past the two links that a page may not have, straight to the last.
     expect("a download", "GET /life.opk",
            *["tab"] * 7, "ret", "tab", "ret", "tab", "ret")
-    m.key("tab", "tab", "ret")          # Save
+    m.key("tab", "ret")                 # Save
     end = time.time() + 30              # the volume is written after a lull
     while True:
         have = orvixvol.read(m.path(".img"))
@@ -755,7 +810,7 @@ def group_browser():
     return ok & report(m.close(), "browser", "still running")
 
 
-SELF_TEST = """
+SELF_TEST = r"""
 #include "orvix.h"
 static const struct ox_api *ox;
 static int data = 41, bss[1000], good;
@@ -781,116 +836,416 @@ void ox_main(const struct ox_api *a) {
     p = ox->alloc(5000); ok(5, p && !p[4999]); ox->alloc(9); ox->free(p);
     ok(6, ox->write("self.txt", "hello", 5) == 5);
     ok(7, ox->read("self.txt", b, 16) == 5 && !memcmp(b, "hello", 5));
-    ok(8, ox->write("pkg.state", "x", 1) < 0);
+    ok(8, ox->write("../pkg.state", "x", 1) < 0);
     ok(9, ox->read("nothing", b, 16) < 0 && !ox->remove("self.txt"));
     ok(10, ox->random() != ox->random());
     ok(11, ox->open(&app) && !ox->open(&app)); }
 """
 
+# An application that does its worst: one thing for each key.
+ROGUE = r"""
+#include "orvix.h"
+#include "call.h"
+static const struct ox_api *ox;
+static unsigned char spare[8192];
+static int ask(int n, const void *args) { int v;
+    __asm__ volatile("int $0x80" : "=a"(v) : "a"(n), "d"(args) : "memory");
+    return v; }
+#define ASK(n, ...) ask(n, (const ox_u32[]){ __VA_ARGS__, 0, 0, 0, 0 })
+#pragma GCC diagnostic ignored "-Winfinite-recursion"
+static void __attribute__((noinline)) deep(int n) { volatile char b[4000];
+    b[0] = (char)n; deep(n + 1); b[1] = b[0]; }
+static void say(const char *what, int v) { char b[64];
+    ox->format(b, sizeof(b), "%s %d", what, v); ox->log(b); }
+static void quiet(void) {
+    /* Things that are simply not done. */
+    static const ox_u32 kernel = 0x100000; int i, bad = 0; char b[8];
+    static char big[600 * 1024];
+    bad |= ox->read("../../settings", b, 8) >= 0;
+    bad |= ox->read("/pkg.state", b, 8) >= 0;
+    bad |= ox->read("..", b, 8) >= 0;
+    bad |= ox->write("a/b", b, 8) >= 0;
+    bad |= ox->write("", b, 8) >= 0;
+    say("names", bad);
+    ox->write("x", "12345678", 8);
+    bad = ASK(SYS_READ, (ox_u32)"x", kernel, 8) >= 0;
+    bad |= ASK(SYS_READ, (ox_u32)"x", (ox_u32)quiet, 8) >= 0;
+    bad |= ASK(SYS_READ, (ox_u32)"x", 0xfffffffc, 8) >= 0;
+    bad |= ASK(SYS_READ, (ox_u32)"x", (ox_u32)b, 0x7fffffff) > 8;
+    bad |= ASK(SYS_WRITE, (ox_u32)"y", kernel, 8) >= 0;
+    bad |= ASK(SYS_WRITE, (ox_u32)"y", (ox_u32)b, 0xffffffff) >= 0;
+    bad |= ASK(SYS_WRITE, kernel, (ox_u32)b, 8) >= 0;
+    ASK(SYS_CLOCK, kernel); ASK(SYS_CLOCK, 0xfffffffe);
+    ASK(SYS_LOG, kernel); ASK(SYS_LOG, 0); ASK(SYS_NOTICE, 0xffffffff);
+    bad |= ASK(SYS_TEXT_W, kernel, 0) > 0;
+    ASK(SYS_TEXT_W, (ox_u32)"x", 0x7fffffff); ASK(SYS_COLOR, 0x80000000);
+    bad |= ASK(SYS_SHOW, kernel, 64) > 0;
+    ASK(SYS_SHOW, (ox_u32)spare, 0xfffffffc);
+    say("pointers", bad);
+    for (i = 0; i < 6 && ox->write((char[]){ 'f', (char)('0' + i), 0 }, big,
+                                   sizeof(big)) > 0; i++) ;
+    say("room for", i);
+    for (i = 0; i < 100; i++) { char n[8]; ox->format(n, 8, "n%d", i);
+        if (ox->write(n, "x", 1) < 0) break; }
+    say("fewer than 65", i < 65);
+}
+static void junk(void) {
+    /* Drawings made of nonsense, some of it nearly right. */
+    static ox_u32 l[600]; int i, k, n;
+    for (k = 0; k < 600; k++) {
+        n = 0;
+        while (n < 500) { int len = (int)(ox->random() % 9) + 4;
+            l[n] = ox->random() % (OP_COUNT + (ox->random() % 40 == 0)) |
+                   (ox_u32)len << 8;
+            for (i = 1; i <= len; i++) { ox_u32 r = ox->random();
+                l[n + i] = r & 1 ? r >> 23 : r & 2 ? r : r & 4 ? 0x7fffffff :
+                           0x80000000; }
+            n += len + 1; }
+        ASK(SYS_SHOW, (ox_u32)l, (ox_u32)n * 4);
+    }
+    say("drew nonsense", 0);
+}
+static void key(int k) {
+    ox_u32 *kernel = (ox_u32 *)0x100000; ox_u32 v = 0;
+    switch (k) {
+    case 'a': v = *kernel; break;
+    case 'b': *kernel = 0; break;
+    case 'c': *(volatile char *)key = 0; break;
+    case 'd': spare[0] = 0xc3; ((void (*)(void))spare)(); break;
+    case 'e': __asm__ volatile("cli"); break;
+    case 'f': __asm__ volatile("outb %%al, $0x64" : : "a"(0xfe)); break;
+    case 'g': __asm__ volatile("mov %%cr0, %0" : "=r"(v)); break;
+    case 'h': __asm__ volatile("hlt"); break;
+    case 'i': ask(77, spare); break;
+    case 'j': ask(SYS_READ, (void *)0x100000); break;
+    case 'k': deep(0); break;
+    case 'l': __asm__ volatile("int $0x20"); break;
+    case 'm': ((void (*)(void))0x100000)(); break;
+    case 'n': v = *(volatile ox_u32 *)0; break;
+    case 'o': __asm__ volatile("mov %0, %%ds; movl %%ds:0x100000, %0" :
+                               "+r"((ox_u32){ 0x10 })); break;
+    case 'p': __asm__ volatile("ljmp $0x08, $0x100000"); break;
+    case 'q': __asm__ volatile("sysenter"); break;
+    case 'r': __asm__ volatile("xor %esp, %esp; push %eax"); break;
+    case 's': __asm__ volatile("pushf; orl $0x3000, (%esp); popf; cli");
+              break;
+    case 'u': __asm__ volatile("lgdt spare_gdt; .local spare_gdt;"
+                               ".comm spare_gdt, 8"); break;
+    case 'v': quiet(); return;
+    case 'w': junk(); return;
+    case 'x': for (;;) ;
+    }
+    say("GOT AWAY WITH IT", (int)v);
+}
+void ox_main(const struct ox_api *a) {
+    static struct ox_app app; ox = a; app.title = "Rogue"; app.w = 300;
+    app.h = 200; app.key = key; ox->open(&app); ox->log("ready"); }
+"""
+HARM = "abcdefghijklmnopqrsu"
 
-def make_packages():
-    def make(tag, files=(), prog=None, **kw):
-        d = os.path.join(WORK, "pk-" + tag)
+
+def make_store():
+    """A store with applications for the tests in it, and then some that
+    are not what the list says."""
+    apps = os.path.join(WORK, "apps")
+    shutil.rmtree(apps, ignore_errors=True)
+
+    def app(name, prog, version="1.0"):
+        d = os.path.join(apps, name)
         os.makedirs(d, exist_ok=True)
-        kw = {"name": tag, "version": "1.0", "summary": "A test",
-              "category": "docs", **kw}
-        lines = [f"{k} = {v}" for k, v in kw.items()]
-        for name, text in files:
-            with open(os.path.join(d, name), "w") as f:
-                f.write(text)
-            lines.append("file = " + name)
-        if prog:
-            with open(os.path.join(d, "main.c"), "w") as f:
-                f.write(prog)
-            lines.append("program = main.c")
-        with open(os.path.join(d, "package.txt"), "w") as f:
-            f.write("\n".join(lines))
-        build(tag, d)
+        for f, text in (("main.c", prog), ("package.txt", f"""
+name = {name}
+version = {version}
+title = {name.title()}
+category = games
+summary = A test
+about = A test of the App Store
+program = main.c""")):
+            with open(os.path.join(d, f), "w") as out:
+                out.write(text)
+        shutil.copy(ROOT + "/apps/life/icon.svg", d)
 
-    def build(tag, d):
-        out = os.path.join(WORK, tag + ".opk")
-        subprocess.run([sys.executable, ROOT + "/tools/mkpkg.py", d, "-o",
-                        out], check=True, stdout=subprocess.DEVNULL)
-        with open(out, "rb") as f:
-            FILES[tag + ".opk"] = f.read()
-
-    build("life", ROOT + "/sdk/examples/life")
-    make("self", prog=SELF_TEST, category="games")
-    make("papers", [("a.txt", "first"), ("b.txt", "second")], needs="quotes")
-    make("papers2", [("a.txt", "newer"), ("c.txt", "third")], name="papers",
-         version="2.0")
-    make("rude", [("motd.txt", "mine now")])
-    make("fake", name="clock")
-    make("lonely", needs="nobody")
-    bad = bytearray(FILES["papers.opk"])
-    bad[-3] ^= 4
-    FILES["bent.opk"] = bytes(bad)
+    app("self", SELF_TEST)
+    app("rogue", ROGUE)
+    app("other", ROGUE.replace("Rogue", "Other"))
+    for n in ("bent", "short", "gone", "swapped", "slow"):
+        app(n, SELF_TEST.replace("good %d", n + " %d"))
+    subprocess.run([sys.executable, ROOT + "/tools/mkpkg.py", "--apps", apps,
+                    "--list", WORK + "/storelist.c", "--place",
+                    f"https://a.test:{PORT['ec']}/apps/"], check=True,
+                   stdout=subprocess.DEVNULL)
+    for f in os.listdir(apps + "/built"):
+        with open(os.path.join(apps, "built", f), "rb") as h:
+            FILES["apps/" + f] = h.read()
+    bad = bytearray(FILES["apps/bent-1.0.opk"])
+    bad[len(bad) // 2] ^= 1
+    FILES["apps/bent-1.0.opk"] = bytes(bad)
+    FILES["apps/short-1.0.opk"] = FILES["apps/short-1.0.opk"][:-1]
+    FILES["apps/swapped-1.0.opk"] = FILES["apps/self-1.0.opk"]
+    del FILES["apps/gone-1.0.opk"]
 
 
-def group_packages():
-    m = Machine("packages")
+def launch(m, name, seconds=4, want=""):
+    """By its name: where it is on the dock depends on the others."""
+    n = len(m.log())
+    m.key("alt-f")
+    time.sleep(.3)
+    m.type(name + "\n")
+    end = time.time() + seconds
+    while time.time() < end and (not want or want not in m.log()[n:]):
+        time.sleep(.1)
+    return m.log()[n:]
+
+
+def group_store():
+    m = Machine("store")
     ok = True
-    at = f"http://a.test:{PORT['http']}/"
 
     def cmd(name, line, *want):
         nonlocal ok
         t = m.cmd(line)
-        ok &= report(all(w in t for w in want), "packages", name, t)
-        return t
+        ok &= report(all(w in t for w in want), "store", name, t)
 
-    def files(name, want):
+    thrown = "thrown away"
+    cmd("one that is on the list", "pkg install self", "installed self")
+    cmd("one bit different", "pkg install bent", thrown)
+    cmd("cut short", "pkg install short", thrown)
+    cmd("another one in its place", "pkg install swapped", thrown)
+    cmd("one that is not there", "pkg install gone", "not in the store yet")
+    cmd("one that nobody knows", "pkg install stranger", "stranger")
+    at = f"http://a.test:{PORT['http']}/life.opk"
+    cmd("not from an address", f"pkg install {at}", "only what is")
+    m.cmd(f"fetch {at} life.opk")
+    cmd("nor from a file", "pkg install life.opk", "only what is")
+    have = m.cmd("pkg installed")
+    ok &= report("self" in have and "bent" not in have and "short" not in
+                 have, "store", "only the good one is installed", have)
+    return ok & report(m.close(), "store", "still running")
+
+
+def group_store_kept():
+    m = Machine("store-kept")
+    ok = True
+
+    def cmd(name, line, *want):
         nonlocal ok
-        m.cmd("sync")
-        have = orvixvol.read(m.path(".img"))
-        good = all(have.get(k) == v for k, v in want.items())
-        ok &= report(good, "packages", name, "\n".join(
-            f"{k}: {have.get(k)!r}"[:200] for k in want))
+        t = m.cmd(line)
+        ok &= report(all(w in t for w in want), "store", name, t)
 
-    cmd("a program is not just installed", f"pkg install {at}self.opk",
-        "full control", "yes")
-    cmd("until told yes", f"pkg install {at}self.opk yes", "installed self")
-    cmd("one with files", f"pkg install {at}papers.opk", "installed papers")
-    cmd("brings what it needs", "pkg info quotes", "state      installed")
-    files("files on the volume", {"a.txt": b"first", "b.txt": b"second",
-                                  "papers.opk": FILES["papers.opk"]})
-    cmd("a damaged one", f"pkg install {at}bent.opk", "damaged")
-    cmd("over a file of yours", f"pkg install {at}rude.opk", "motd.txt")
-    cmd("named like a built-in", f"pkg install {at}fake.opk", "already has")
-    cmd("needing what is not here", f"pkg install {at}lonely.opk", "nobody")
-    cmd("something else entirely", f"pkg install {at}big", "not an Orvix")
-    cmd("nothing", f"pkg install {at}missing.opk", "404")
-    cmd("still needed", "pkg remove quotes", "required by papers")
-
+    m.cmd("pkg install self")
+    m.cmd("sync")
     m.restart()
-    cmd("there after a restart", "pkg installed", "papers", "self")
-    # Found by its name: where it is on the rail depends on the others.
-    n = len(m.log())
-    m.key("alt-f")
-    m.type("self\n")
-    time.sleep(4)
-    t = m.log()[n:]
-    ok &= report("Self: good 11" in t and "Self: closed" in t, "packages",
-                 "a program runs, and closes itself", t)
-    n = len(m.log())
-    m.key("alt-f")
-    m.type("self\n")
-    time.sleep(4)
-    t = m.log()[n:]
-    ok &= report("Self: good 11" in t, "packages", "and runs afresh again", t)
+    cmd("there after a restart", "pkg installed", "self")
+    for what in ("runs, and closes itself", "and runs afresh again"):
+        t = launch(m, "self", 6, "Self: closed")
+        ok &= report("Self: good 11" in t and "Self: closed" in t, "store",
+                     what, t)
 
-    m.cmd("write b.txt changed")
-    cmd("a newer version", f"pkg install {at}papers2.opk", "installed papers")
-    cmd("takes its place", "pkg info papers", "2.0")
+    # Changed on the disk: by another system, or whatever it was.
+    m.cmd("sync")
+    m.p.kill()
+    m.p.wait()
+    good = orvixvol.read(m.path(".img"))[".apps/self.opk"]
+    ok &= report(good == FILES["apps/self-1.0.opk"], "store",
+                 "kept as it came")
+    with open(m.path(".img"), "r+b") as f:
+        d = f.read()
+        at = d.find(good[:512])
+        n = d.count(good[:512])
+        spot = d.find(good[1024:1536], at)
+        f.seek(spot + 7)
+        f.write(bytes([d[spot + 7] ^ 1]))
+    m.boot()
+    before = SEEN.count("GET /apps/self-1.0.opk")
+    t = launch(m, "self", 3)
+    ok &= report(n >= 1 and "Self: " not in t, "store",
+                 "changed on the disk, it does not run", t)
+    time.sleep(2)
+    ok &= report(SEEN.count("GET /apps/self-1.0.opk") > before, "store",
+                 "and is fetched again", str(SEEN[-5:]))
+    t = launch(m, "self", 6, "Self: closed")
+    ok &= report("Self: good 11" in t, "store", "after which it does", t)
+    m.key("alt-w")                      # the App Store, which had opened
+    cmd("remove", "pkg remove self", "removed self")
     m.cmd("sync")
     have = orvixvol.read(m.path(".img"))
-    ok &= report(have.get("a.txt") == b"newer" and have.get("c.txt") ==
-                 b"third" and b"changed" in have.get("b.txt", b""),
-                 "packages", "and leaves what you changed", str(have.keys()))
-    cmd("remove", "pkg remove papers", "removed papers")
-    cmd("remove the program", "pkg remove self", "removed self")
-    files("nothing of it is left", {"a.txt": None, "c.txt": None,
-                                    "papers.opk": None, "self.opk": None})
-    return ok & report(m.close(), "packages", "still running")
+    ok &= report(not [f for f in have if f.startswith(".apps/") and
+                      f != ".apps/"], "store",
+                 "nothing of it is left", str(have.keys()))
+    return ok & report(m.close(), "store", "still running")
+
+
+def rogue(tag, keys, cpu="max"):
+    m = Machine("rogue-" + tag, extra=["-cpu", cpu])
+    t = m.cmd("pkg install rogue")
+    ok = report("installed" in t, "rogue", "installed", t)
+    for k in keys:
+        launch(m, "rogue", 4, "Rogue: ready")
+        n = len(m.log())
+        m.key(k)
+        end = time.time() + 4
+        while time.time() < end and "stopped rogue" not in m.log()[n:] and \
+                "GOT AWAY" not in m.log()[n:]:
+            time.sleep(.05)
+        t = m.log()[n:]
+        good = "stopped rogue" in t and "GOT AWAY" not in t and \
+            "PANIC" not in t.upper()
+        why = re.search("stopped rogue: (.*) at", t)
+        ok &= report(good, "rogue", f"'{k}': " + (why.group(1) if why else
+                                                  "it got away"), t)
+        time.sleep(.4)
+        m.key("ret")                    # the alert
+        time.sleep(.2)
+    t = m.cmd("mem")
+    ok &= report("KiB" in t or "free" in t, "rogue", "Orvix goes on", t)
+    return m, ok
+
+
+def group_rogue_first():
+    m, ok = rogue("first", HARM[:7])
+    return ok & report(m.close(), "rogue", "still running")
+
+
+def group_rogue_second():
+    m, ok = rogue("second", HARM[7:14])
+    return ok & report(m.close(), "rogue", "still running")
+
+
+def group_rogue_third():
+    m, ok = rogue("third", HARM[14:])
+    return ok & report(m.close(), "rogue", "still running")
+
+
+def group_rogue_old():
+    """A processor that cannot tell data from code keeps the rest."""
+    m, ok = rogue("old", "abcej", "pentium3")
+    return ok & report(m.close(), "rogue", "still running")
+
+
+def group_rogue_quiet():
+    m = Machine("rogue-quiet")
+    m.cmd("pkg install rogue")
+    launch(m, "rogue", 4, "Rogue: ready")
+    n = len(m.log())
+    m.key("v")
+    time.sleep(3)
+    t = m.log()[n:]
+    ok = True
+    for what, want in (("names of other files", "names 0"),
+                       ("pointers to other memory", "pointers 0"),
+                       ("2 MB of files and no more", "room for 3"),
+                       ("nor very many", "fewer than 65 1")):
+        ok &= report("Rogue: " + want in t, "rogue", what, t)
+    m.key("w")
+    end = time.time() + 40
+    while "drew nonsense" not in m.log() and time.time() < end:
+        time.sleep(.2)
+    ok &= report("drew nonsense" in m.log(), "rogue",
+                 "600 drawings of nonsense", m.log()[n:])
+    m.key("x")                          # and now it never comes back
+    time.sleep(1)
+    began = time.time()
+    m.key("alt-1")
+    t = m.cmd("echo the desktop is alive")
+    ok &= report("desktop is alive" in t and time.time() - began < 6, "rogue",
+                 "one that never stops does not stop the rest", t)
+    time.sleep(4)
+    launch(m, "rogue", 1)               # comes to the front
+    m.key("alt-w")
+    time.sleep(3)
+    t = launch(m, "rogue", 5, "Rogue: ready")
+    ok &= report("Rogue: ready" in t, "rogue", "closed, and opened again", t)
+    return ok & report(m.close(), "rogue", "still running")
+
+
+def group_home():
+    """Pages from the internet, and what is at home."""
+    m = Machine("home")
+    ok = True
+    m.key("alt-f")
+    m.type("browser\n")
+    time.sleep(1)
+    far = f"http://outside.test:{PORT['http']}/far"
+
+    def visit():
+        m.key("ctrl-l")
+        m.type(far + "\n")
+        time.sleep(1.5)
+
+    # With Tab, the links, fields and buttons of the page one by one.
+    begin = len(SEEN)
+    visit()
+    got = SEEN[begin:]
+    ok &= report("GET /far" in got, "home", "a page out there", str(got))
+    ok &= report("GET /hop-home?pic" in got and not [
+        s for s in got if "/router" in s], "home",
+        "gets no pictures from in here", str(got))
+    for name, n, keys in (("a link", 1, []), ("a link to a number", 2, []),
+                          ("one that is sent on", 3, []),
+                          ("a form", 5, []), ("a form that posts", 7, [])):
+        visit()
+        begin = len(SEEN)
+        m.key(*["tab"] * n, "ret")
+        time.sleep(1.2)
+        got = [s for s in SEEN[begin:] if "/router" in s]
+        ok &= report(not got, "home", name + " does not lead here", str(got))
+        m.key("ctrl-r")
+        time.sleep(1)
+        got = [s for s in SEEN[begin:] if "/router" in s]
+        ok &= report(not got, "home", "nor does trying again", str(got))
+    # Unless whoever is looking at it says so.
+    visit()
+    begin = len(SEEN)
+    m.key("tab", "ret")
+    time.sleep(1.2)
+    m.key("tab", "tab", "ret")
+    time.sleep(1.2)
+    ok &= report("GET /router?link" in SEEN[begin:], "home",
+                 "open it anyway does", str(SEEN[begin:]))
+    begin = len(SEEN)
+    m.key("ctrl-l")
+    m.type(f"http://home.test:{PORT['http']}/router?typed\n")
+    time.sleep(1.2)
+    ok &= report("GET /router?typed" in SEEN[begin:], "home",
+                 "and so does typing it", str(SEEN[begin:]))
+    return ok & report(m.close(), "home", "still running")
+
+
+def group_quiet():
+    """Orvix says nothing to anybody it was not talking to."""
+    m = Machine("quiet")
+    m.cmd(f"fetch http://a.test:{PORT['http']}/ok")
+    c = m.cable
+    ping = struct.pack(">BBHHH", 8, 0, 0, 1, 1) + b"x" * 32
+    ping = ping[:2] + struct.pack(">H", csum(ping)) + ping[4:]
+    me = c.HERE + bytes([10, 0, 2, 15])
+
+    def tcp(flags, port):
+        t = struct.pack(">HHIIBBHHH", 40000, port, 1, 1, 0x50, flags, 1000,
+                        0, 0)
+        return t[:16] + struct.pack(">H", csum(me + struct.pack(
+            ">HH", 6, 20) + t)) + t[18:]
+    ok = report(len(c.mac) == 6, "quiet", "it is on the network")
+    del c.said[:]
+    for i in range(3):
+        c.knock(1, ping)
+        for port in (22, 23, 80, 139, 443, 445, 3389, 8080, 50000):
+            for flags in (2, 0x10, 1, 0, 0x29):
+                c.knock(6, tcp(flags, port))
+        for port in (53, 68, 137, 161, 1900, 5353):
+            c.knock(17, struct.pack(">HHHH", 40000, port, 12, 0) + b"hey!")
+        time.sleep(.3)
+    # What it keeps up with the server from before does not count.
+    said = [f for f in c.said if f[12:14] == b"\x08\0" and
+            (f[23] != 6 or f[36:38] == struct.pack(">H", 40000))]
+    ok &= report(not said, "quiet", "pings, ports, anything: no answer",
+                 str(said[:3]))
+    t = m.cmd("net")
+    n = re.search(r"refused\s+(\d+)", t)
+    ok &= report(n and int(n.group(1)) >= 40, "quiet", "and it counts them", t)
+    t = m.cmd(f"fetch http://a.test:{PORT['http']}/ok")
+    ok &= report("200, " in t, "quiet", "while its own still works", t)
+    return ok & report(m.close(), "quiet", "still running")
 
 
 def group_badcable():
@@ -1135,20 +1490,26 @@ def main():
         subprocess.run([sys.executable, "-W", "ignore",
                         ROOT + "/tools/mkroots.py", "--add", *pems],
                        stdout=f, stderr=subprocess.DEVNULL, check=True)
-    r = subprocess.run(["make", "-j4", "BUILD=build/net",
-                        "ROOTS=build/net/roots.c", "fresh"], cwd=ROOT,
-                       capture_output=True, text=True)
-    if r.returncode:
-        print(r.stdout[-2000:] + r.stderr[-4000:])
-        return 1
-
+    # The list of what is in the store says where that is, so first the
+    # servers and then Orvix.
     procs = []
-    make_packages()
     serve("http")
     serve("pics")
     secure_servers(A, procs)
+    FILES["life.opk"] = random.Random(3).randbytes(9000)
+    make_store()
+    r = subprocess.run(["make", "-j4", "BUILD=build/net",
+                        "ROOTS=build/net/roots.c",
+                        "STORELIST=build/net/storelist.c", "fresh"], cwd=ROOT,
+                       capture_output=True, text=True)
+    if r.returncode:
+        print(r.stdout[-2000:] + r.stderr[-4000:])
+        for p in procs:
+            p.kill()
+        return 1
+
     groups = [f for n, f in globals().items()
-              if n.startswith("group_") and want in n]
+              if n.startswith("group_") and re.search(want, n)]
     try:
         with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
             fails = sum(not f.result() for f in

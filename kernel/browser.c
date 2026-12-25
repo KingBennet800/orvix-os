@@ -11,7 +11,6 @@
 #include "gui.h"
 #include "net.h"
 #include "html.h"
-#include "opk.h"
 #include "picture.h"
 #include "pdf.h"
 #include "files.h"
@@ -50,6 +49,11 @@ struct browser {
 	int laid_w, scroll, at, hover, typing;
 	char url[URL_MAX];		/* of what is on screen */
 	int from, secure;
+	int near;			/* the site is on this network */
+	int outside, sent;		/* a page wants the next one, and
+					 * not the person looking at it: 1 a
+					 * link, 2 a form. And the last one */
+	int held;			/* our page, about one of those */
 	char want[URL_MAX];		/* of what is being loaded */
 	char addr[URL_MAX];
 	int editing, caret, all;
@@ -59,7 +63,7 @@ struct browser {
 	char gen[7000];
 	struct {
 		char url[URL_MAX];
-		int scroll;
+		int scroll, guard;
 	} hist[HIST];
 	int nhist, hat;
 	int tell;			/* it came from a site, whoever wrote
@@ -181,8 +185,10 @@ static void remember(const char *url)
 
 	if (B->nhist)
 		B->hist[B->hat].scroll = B->scroll;
-	if (B->nhist && !strcmp(B->hist[B->hat].url, url))
+	if (B->nhist && !strcmp(B->hist[B->hat].url, url)) {
+		B->hist[B->hat].guard = 0;
 		return;
+	}
 	B->nhist = B->nhist ? B->hat + 1 : 0;
 	if (B->nhist == HIST) {
 		for (i = 1; i < HIST; i++)
@@ -191,7 +197,7 @@ static void remember(const char *url)
 	}
 	B->hat = B->nhist++;
 	strzcpy(B->hist[B->hat].url, url, URL_MAX);
-	B->hist[B->hat].scroll = 0;
+	B->hist[B->hat].scroll = B->hist[B->hat].guard = 0;
 }
 
 /* ------------------------------------------------------------------ *
@@ -332,6 +338,16 @@ static const char *base(void);
 static void resolve(const char *ref, char *out);
 static int allowed(const char *url);
 
+/* What a page out on the internet asks for must be out there too. A router
+ * or a printer at home trusts whoever can reach it, and this machine can:
+ * without this, any page could give them orders by way of a picture, a link
+ * or a form. */
+static int foreign(void)
+{
+	return B->from == FROM_FILE || B->held ||
+	       (B->from == FROM_WEB && !B->near);
+}
+
 static void pic_start(struct pic *p)
 {
 	static char src[URL_MAX], url[URL_MAX];
@@ -375,6 +391,7 @@ static void pic_start(struct pic *p)
 	p->state = PIC_BUSY;
 	http_start_as(&f->h, url, NULL, "image/webp, image/png, image/jpeg, "
 		      "image/gif, image/svg+xml, image/*;q=0.5", f->mem.p, f->mem.n);
+	f->h.guard = foreign();
 }
 
 /* What to fetch next, if anything is near enough. */
@@ -462,6 +479,7 @@ static void show(const char *src, u32 n, int plain, const char *charset,
 	B->from = from;
 	B->secure = secure;
 	B->tell = from == FROM_WEB;
+	B->held = 0;
 	B->laid_w = 0;
 	if (!plain)
 		doc_pics(&B->doc, pics_add);
@@ -596,6 +614,28 @@ static void page_error(const char *url, const char *why)
 	show_own(n, url);
 }
 
+static void page_blocked(const char *url)
+{
+	int n;
+
+	n = put(0, "<title>Stopped</title><h2>This leads into your own "
+		   "network</h2><p>A page from the internet is sending you "
+		   "to something at home, such as a router or a printer:"
+		   "<p><b>");
+	n = esc(B->gen, sizeof(B->gen), n, url);
+	n = put(n, "</b><p>That is how a bad page would try to change their "
+		   "settings. If you did not expect this, go back.<p>"
+		   "<a href='orvix:back'>Go back</a>");
+	/* Never for what a page has filled in itself. */
+	if (B->sent != 2) {
+		n = put(n, " &nbsp; <a href=\"");
+		n = esc(B->gen, sizeof(B->gen), n, url);
+		n = put(n, "\">Open it anyway</a>");
+	}
+	show_own(n, url);
+	B->hist[B->hat].guard = 1;
+}
+
 static int ends(const char *s, const char *with)
 {
 	int a = (int)strlen(s), b = (int)strlen(with);
@@ -635,16 +675,15 @@ static void pick_name(const struct http *h)
 static void page_download(const char *url)
 {
 	char b[64];
-	int opk = opk_looks(B->body.p, B->body_n), n;
+	int n;
 
 	n = put(0, "<title>Download</title><h2>");
 	n = esc(B->gen, sizeof(B->gen), n, fs_base(B->save_as));
 	n = put(n, "</h2><p>");
 	snprintf(b, sizeof(b), "%u bytes, ", B->body_n);
 	n = put(n, b);
-	n = put(n, opk ? "an Orvix package" : is_pdf(B->body.p, B->body_n) ?
-		   "a PDF" : B->h.type[0] ? B->h.type :
-		   "of no stated type");
+	n = put(n, is_pdf(B->body.p, B->body_n) ? "a PDF" :
+		   B->h.type[0] ? B->h.type : "of no stated type");
 	n = put(n, ". ");
 	if (B->h.cut) {
 		n = put(n, "<p><b>It is not complete.</b> Either the "
@@ -655,9 +694,6 @@ static void page_download(const char *url)
 	} else {
 		n = put(n, "It is in memory, and nothing has been kept yet."
 			   "<p>");
-		if (opk)
-			n = put(n, "<a href='orvix:install'>Look inside and "
-				   "install</a><p>");
 		if (is_pdf(B->body.p, B->body_n))
 			n = put(n, "<a href='orvix:preview'>Open in Preview"
 				   "</a><p>");
@@ -722,6 +758,7 @@ static void arrived(void)
 	B->spare = m;
 	B->body_n = h->len;
 	B->secure = h->secure;
+	B->near = ip_near(h->ip);
 	page = is_page(h);
 	words = is_words(h);
 	if (!h->type[0]) {
@@ -805,8 +842,14 @@ static void tick(struct window *w)
 	B->loading = 0;
 	if (r == HTTP_DONE)
 		arrived();
-	else
+	else if (B->h.blocked)
+		page_blocked(B->h.url);
+	else {			/* trying again is still its idea */
+		int guard = B->h.guard;
+
 		page_error(B->h.url, B->h.error);
+		B->held = B->hist[B->hat].guard = guard;
+	}
 }
 
 static void go_file(const char *url)
@@ -852,8 +895,11 @@ static void go(const char *url, const char *post, int how)
 	u32 na = a ? (u32)(a - url) : strlen(url);
 	u32 nb = b ? (u32)(b - B->url) : strlen(B->url);
 
-	files_forget(BW);		/* it asks about what was here */
+	int guard = B->outside;
 	static char u[URL_MAX];
+
+	files_forget(BW);		/* it asks about what was here */
+	B->outside = 0;
 
 	if (strlen(url) >= URL_MAX) {
 		say("That address is too long.");
@@ -892,6 +938,8 @@ static void go(const char *url, const char *post, int how)
 	pics_pause();
 	strcpy(B->want, u);
 	http_start(&B->h, u, post, B->spare.p, B->spare.n);
+	B->h.guard = guard != 0;
+	B->sent = guard;
 	B->loading = 1;
 	B->step = -1;
 	B->shown_kb = 0;
@@ -910,6 +958,7 @@ static void go_hist(int by)
 	if (to < 0 || to >= B->nhist)
 		return;
 	B->back_to = to;
+	B->outside = B->hist[to].guard;
 	go(B->hist[to].url, NULL, GO_HIST);
 }
 
@@ -917,6 +966,7 @@ static void reload(void)
 {
 	B->back_to = B->hat;
 	B->hist[B->hat].scroll = B->scroll;
+	B->outside = B->hist[B->hat].guard;
 	go(B->url, NULL, GO_HIST);
 }
 
@@ -1039,8 +1089,8 @@ static void own_link(const char *what)
 		file_save_as(BW, B->save_as, NULL, save_to);
 	} else if (!strcmp(what, "orvix:preview")) {
 		app_preview_bytes(B->save_as, B->body.p, B->body_n);
-	} else if (!strcmp(what, "orvix:install")) {
-		app_install(B->body.p, B->body_n, B->url);
+	} else if (!strcmp(what, "orvix:back")) {
+		go_hist(-1);
 	}
 }
 
@@ -1097,6 +1147,7 @@ static void submit(struct field *by)
 		say("Not sent: that form would send it without encryption.");
 		return;
 	}
+	B->outside = foreign() ? 2 : 0;
 	if (how == 2) {
 		go(u, out, GO_NEW);
 		return;
@@ -1149,6 +1200,7 @@ static void activate(int foc, int by)
 	} else if (!allowed(u)) {
 		say("Orvix has nothing that opens that kind of address.");
 	} else {
+		B->outside = foreign();
 		go(u, NULL, GO_NEW);
 	}
 	gui_damage_body(BW);
@@ -1284,7 +1336,7 @@ static void draw_foot(struct window *w)
 		link_of(B->hover ? B->hover : B->at, u);
 		s = !strcmp(u, "orvix:save") ? "Save" :
 		    !strcmp(u, "orvix:preview") ? "Open in Preview" :
-		    !strcmp(u, "orvix:install") ? "Install" : u;
+		    !strcmp(u, "orvix:back") ? "Go back" : u;
 	}
 	if (!*s && pics_busy()) {
 		strcpy(b, "Loading pictures");

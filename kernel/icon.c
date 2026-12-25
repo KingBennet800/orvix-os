@@ -8,6 +8,7 @@
 #include "co.h"
 #include "picture.h"
 #include "vec.h"
+#include "store.h"
 
 #define SLOTS 3				/* sizes and shades kept of each */
 #define CALENDAR 10
@@ -16,7 +17,7 @@ static struct slot {
 	u32 *px;
 	int  side, how, day;
 	u32  used;
-} slot[ICONS][SLOTS];
+} slot[ICONS + STORE_MAX][SLOTS];
 
 static char *text[ICONS + 10];		/* the drawings, then the digits */
 static u32 uses;
@@ -112,9 +113,17 @@ static void shade(u32 *px, u32 n, int how)
 	}
 }
 
+/* After Orvix's own come the store's. */
+static const char *drawing(int mark)
+{
+	return mark < ICONS ? text[mark] :
+	       mark - ICONS < store_count ? store_apps[mark - ICONS].icon :
+	       NULL;
+}
+
 static int make(struct slot *s, int mark, int side, int how, int day)
 {
-	struct job j = { text[mark], NULL, side, 0 };
+	struct job j = { drawing(mark), NULL, side, 0 };
 	char *mine = NULL;
 	struct co *c;
 	u32 before = vec_work;
@@ -152,7 +161,8 @@ int icon_draw(int mark, int cx, int cy, int size, int how)
 	int side = size * fb_scale() / 100, day, i;
 	struct slot *s, *old;
 
-	if (mark < 0 || mark >= ICONS || side < 4 || !unpack() || !text[mark])
+	if (mark < 0 || mark >= ICONS + STORE_MAX || side < 4 || !unpack() ||
+	    !drawing(mark))
 		return 0;
 	day = mark == CALENDAR ? today() : 0;
 	s = old = slot[mark];

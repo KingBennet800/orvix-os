@@ -361,7 +361,7 @@ def report(ok, name, got, rest):
 KEYS = {" ": "spc", ".": "dot", "-": "minus", "\n": "ret"}
 
 
-def drive(path, tag, lines, machine=None, timeout=TIMEOUT):
+def drive(path, tag, lines, machine=None, timeout=TIMEOUT, stop_at=None):
     """Boot, type each line into the Terminal, wait for the VM to exit."""
     log = os.path.join(WORK, tag + ".log")
     sock = os.path.join(WORK, tag + ".sock")
@@ -392,10 +392,35 @@ def drive(path, tag, lines, machine=None, timeout=TIMEOUT):
                 time.sleep(0.12)
             while p.poll() is None and time.time() < deadline:
                 time.sleep(0.2)
+                if stop_at and stop_at in read(log):
+                    time.sleep(.3)
+                    break
         return read(log), p.poll() is not None
     finally:
         if p.poll() is None:
             stop(p)
+
+
+# What somebody would try who had found a mistake in the kernel. Each has to
+# stop the machine, and for the right reason. The last is a processor that
+# cannot refuse to run data, where the rest still has to hold.
+ATTACKS = [("data", "max", r"Page fault.*protection, read, kernel"),
+           ("code", "max", r"Page fault.*protection, write, kernel"),
+           ("stack", "max", r"Double fault.*out of stack"),
+           ("smash", "max", r"wrote past the end of the stack"),
+           ("code", "qemu32", r"Page fault.*protection, write, kernel")]
+
+
+def attack(what):
+    how, cpu, want = what
+    tag = f"attack-{how}-{cpu}"
+    path = copy(tag + ".img", img("orvix.img"))
+    txt, _ = drive(path, tag, [f"crash {how}"], [
+        "-cpu", cpu, "-m", "64M", "-boot", "c", "-drive",
+        f"file={path},format=raw,if=ide,index=0,media=disk"], stop_at="PANIC")
+    ok = re.search(want, txt, re.S) is not None
+    return report(ok, f"attack: {how}", reached(txt),
+                  ("stopped" if ok else "*** not stopped ***") + f" ({cpu})")
 
 
 def saved_files():
@@ -463,6 +488,9 @@ def main():
                 print(f"  {DIM}skip{OFF} {c['name']:<21} -> OVMF not installed")
             continue
         todo.append(lambda c=c: run(c))
+    for a in ATTACKS:
+        if want in "attack: " + a[0]:
+            todo.append(lambda a=a: attack(a))
     if want in "saved files":
         todo.append(saved_files)
     if want in "typing in utm":

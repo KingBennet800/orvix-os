@@ -15,7 +15,7 @@ static int full;
 
 static const char *const kept[] = {
 	"Browser", "Notepad", "Sheet", "Tones", "Snake", "Doom",
-	"Packages", "Updates", "Monitor", "Disks", "Sectors",
+	"Updates", "Monitor", "Disks", "Sectors",
 	/* and the commands that would do the same from the terminal */
 	"pkg", "update", "fetch", "doom", "sector", "disk", "format", NULL
 };

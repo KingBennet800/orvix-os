@@ -238,11 +238,11 @@ working.
 What to do once it starts
 -------------------------
 
-The pill down the left is the launcher. Open a Terminal and type
+The dock along the bottom is the launcher. Open a Terminal and type
 `help`.
 
     keys     every keyboard shortcut and mouse gesture there is
-    pkg      install the rest of the applications
+    pkg      more applications. The App Store on the dock has them too
     fb       what screen mode it picked, and why
     usb      what it found on the USB bus
     about    what the machine is running on

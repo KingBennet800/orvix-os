@@ -3,7 +3,7 @@
 
 static char vendor[13];
 static char brand[49];
-static u32  feat_ecx, feat_edx;
+static u32  feat_ecx, feat_edx, feat7_ebx, feat7_ecx, feat_ext;
 static u32  max_leaf, max_ext;
 static int  have_cpuid;
 
@@ -57,7 +57,12 @@ void cpu_detect(void)
 		cpuid(1, &a, &b, &feat_ecx, &feat_edx);
 	}
 
+	if (max_leaf >= 7)
+		cpuid(7, &a, &feat7_ebx, &feat7_ecx, &d);
+
 	cpuid(0x80000000u, &max_ext, &b, &c, &d);
+	if (max_ext >= 0x80000001u && max_ext < 0x80010000u)
+		cpuid(0x80000001u, &a, &b, &c, &feat_ext);
 	if (max_ext >= 0x80000004u) {
 		p = (u32 *)brand;
 		for (i = 0; i < 3; i++) {
@@ -83,6 +88,16 @@ int cpu_has_pat(void) { return have_cpuid && (feat_edx & (1u << 16)); }
 int cpu_has_msr(void) { return have_cpuid && (feat_edx & (1u << 5)); }
 int cpu_has_tsc(void)    { return (feat_edx >> 4) & 1; }
 int cpu_has_rdrand(void) { return (feat_ecx >> 30) & 1; }
+
+int cpu_has_smep(void) { return (feat7_ebx >> 7) & 1; }
+int cpu_has_umip(void) { return (feat7_ecx >> 2) & 1; }
+
+/* Pages that hold data and refuse to be run. */
+int cpu_has_nx(void)
+{
+	return cpu_has_msr() && (feat_edx & (1u << 6)) &&
+	       (feat_ext & (1u << 20));
+}
 
 /* Doom is floating point throughout -- the renderer's whole coordinate
  * system is fixed point built on it -- so this is the one feature whose

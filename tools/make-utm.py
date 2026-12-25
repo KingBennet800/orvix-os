@@ -25,7 +25,7 @@ def config():
             "Name": "Orvix", "IconCustom": False,
             "UUID": str(uuid.uuid4()).upper()},
         "System": {
-            "Architecture": "i386", "Target": "pc", "CPU": "default",
+            "Architecture": "i386", "Target": "pc", "CPU": "max",
             "CPUFlagsAdd": [], "CPUFlagsRemove": [], "CPUCount": 1,
             "ForceMulticore": False, "MemorySize": 256, "JITCacheSize": 0},
         "QEMU": {

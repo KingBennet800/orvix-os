@@ -115,7 +115,7 @@ static void se_find(struct search *s)
 	if (!*t)
 		return;
 	/* An application that could be here is found as well. */
-	for (i = 0; i < pkg_count() && !kept_back("Packages"); i++)
+	for (i = 0; i < pkg_count(); i++)
 		if (!pkg_is_installed(i) && pkg_app(i) != APP_NONE &&
 		    strstr_ci(apps_title(pkg_app(i)), t)) {
 			h = se_add(s, SE_PKG, i, apps_title(pkg_app(i)));

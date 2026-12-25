@@ -215,7 +215,7 @@ static struct line {
 	struct tls *tls;
 	char host[128];
 	u16 port;
-	u32 since;
+	u32 ip, since;
 } line[3];
 
 static void drop_line(struct line *l)
@@ -260,6 +260,7 @@ static void park(struct http *h)
 	l->tls = h->tls;
 	l->https = h->u.https;
 	l->port = h->u.port;
+	l->ip = h->ip;
 	l->since = timer_ms();
 	strcpy(l->host, h->u.host);
 	h->tcp = -1;
@@ -282,11 +283,13 @@ static int unpark(struct http *h)
 		struct line *l = &line[i];
 
 		if (!l->used || l->https != h->u.https ||
-		    l->port != h->u.port || strcmp(l->host, h->u.host))
+		    l->port != h->u.port || strcmp(l->host, h->u.host) ||
+		    (h->guard && ip_near(l->ip)))
 			continue;
 		l->used = 0;
 		h->tcp = l->tcp;
 		h->tls = l->tls;
+		h->ip = l->ip;
 		return h->reused = 1;
 	}
 	return 0;
@@ -627,6 +630,8 @@ static int finish(struct http *h)
 				       "encryption. Orvix stopped there.");
 		if (h->status < 307)
 			h->posting = 0;
+		if (!ip_near(h->ip))
+			h->guard = 1;
 		strzcpy(h->url, next, sizeof(h->url));
 		begin(h);
 		return h->state;
@@ -747,6 +752,14 @@ int http_poll(struct http *h)
 			return fail(h, "There is no site with that name.");
 		if (!r)
 			break;
+		/* What a name stands for is up to whoever owns it, so it is
+		 * the address that counts, and this is the one that will be
+		 * used. */
+		if (h->guard && ip_near(h->ip)) {
+			h->blocked = 1;
+			return fail(h, "A page from the internet wants "
+				       "something from your own network.");
+		}
 		h->tcp = tcp_open(h->ip, h->u.port);
 		if (h->tcp < 0) {		/* use one that is only kept */
 			for (r = 0; r < 3; r++)
