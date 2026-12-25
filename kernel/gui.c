@@ -2735,23 +2735,6 @@ static void draw_idle(void)
 			hh = 12;
 	}
 	snprintf(buf, sizeof(buf), "%d:%02d", hh, t.min);
-	if (NEW_LOOK) {			/* in the middle, and nothing else */
-		int cx = fb_width() / 2, y = DESK_H / 4;
-
-		int x = cx - fb_text_wf(buf, FONT_DISPLAY) / 2, k;
-
-		/* Some of the wallpapers are bright there. */
-		for (k = 2; k; k--)
-			fb_text_fa(x, y + k, buf, FONT_DISPLAY, C_BLACK, 45);
-		fb_text_f(x, y, buf, FONT_DISPLAY, C_WHITE);
-		ui_date(buf, sizeof(buf), &t);
-		x = cx - fb_text_wf(buf, FONT_TITLE) / 2;
-		y += 62;
-		for (k = 2; k; k--)
-			fb_text_fa(x, y + k, buf, FONT_TITLE, C_BLACK, 45);
-		fb_text_f(x, y, buf, FONT_TITLE, C_WHITE);
-		return;
-	}
 	fb_text_f(IDLE_X - 3, IDLE_Y, buf, FONT_DISPLAY, C_WHITE);
 	ui_date(buf, sizeof(buf), &t);
 	fb_text_f(IDLE_X, IDLE_Y + 60, buf, FONT_TITLE,
@@ -3067,7 +3050,7 @@ static void paint_under(int top, struct rect r, int depth)
 static void compose(struct rect r)
 {
 	paint_under(wcount, r, 2);
-	if (!win_front() && !start_is_open())
+	if (!NEW_LOOK && !win_front())	/* the dock has the time beside it */
 		draw_idle();
 	draw_snap_preview(1);		/* the outline, over them */
 	/* With a name showing beside it, there is no saying how wide it is. */

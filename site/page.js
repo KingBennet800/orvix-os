@@ -107,7 +107,7 @@
   /* --------------------------------------------------------- six colours */
   var pal = $('#colours'), seq = [0, 1, 2, 3, 4, 5, 0], slides = $('#slides'), sw = $('#swatches');
   seq.forEach(function (c, n) {
-    var im = new Image(); im.alt = ''; im.decoding = 'async'; im.dataset.src = 'assets/theme/' + C[c][0].toLowerCase() + (phone ? '-m' : '') + '.webp?21'; slides.appendChild(im);
+    var im = new Image(); im.alt = ''; im.decoding = 'async'; im.dataset.src = 'assets/theme/' + C[c][0].toLowerCase() + (phone ? '-m' : '') + '.webp?22'; slides.appendChild(im);
     if (n) im.style.clipPath = 'polygon(0 0,0 0,0 0,0 0)';
   });
   C.forEach(function (c, i) {
