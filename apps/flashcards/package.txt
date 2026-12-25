@@ -1,0 +1,8 @@
+name     = flashcards
+version  = 1.0
+title    = Flashcards
+category = apps
+shelf    = Learn
+summary  = Cards that come back when you forget
+about    = Write a question and an answer, and learn them. A card you know comes back tomorrow, then after three days, after a week, and so on; one you do not know comes back at once. It begins with a few words of Spanish, which you can delete.
+program  = flashcards.c

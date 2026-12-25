@@ -1,0 +1,8 @@
+name     = freecell
+version  = 1.0
+title    = Freecell
+category = games
+shelf    = Cards and board
+summary  = Nothing is hidden, and it can be won
+about    = All the cards are open, and nearly every deal can be won. Four free places hold one card each. Build down in turning colors, and up by suit from the ace. Click a card, then where it goes; twice sends it up. A row moves as far as there is room for it.
+program  = freecell.c

@@ -1,0 +1,8 @@
+name     = five
+version  = 1.0
+title    = Five
+category = games
+shelf    = Cards and board
+summary  = Five stones in a row on a large board
+about    = Gomoku, on a board of fifteen lines. You have the black stones and begin. Five in a row in any direction wins, and an open three has to be answered at once. U takes a move back and N begins again.
+program  = five.c

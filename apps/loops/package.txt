@@ -1,0 +1,8 @@
+name     = loops
+version  = 1.0
+title    = Loops
+category = apps
+shelf    = Music
+summary  = Sixteen steps, eight sounds, and round again
+about    = A step sequencer. Click squares to switch them on, and the line goes round and plays them: a kick, a snare, two hats, and four lines of notes. Space stops and starts, the arrow keys change how fast it goes, and there are four patterns of yours that it keeps.
+program  = loops.c

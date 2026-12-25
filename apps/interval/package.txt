@@ -1,0 +1,8 @@
+name     = interval
+version  = 1.0
+title    = Intervals
+category = apps
+shelf    = Music
+summary  = Two notes: how far apart are they?
+about    = Ear training. You hear two notes and say how far apart they are, from a second to an octave. It begins with three of them and brings in another one whenever you have five right in a row. Space plays them again, as often as you like.
+program  = interval.c

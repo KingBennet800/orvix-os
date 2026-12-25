@@ -1,0 +1,8 @@
+name     = harmony
+version  = 1.0
+title    = Harmony
+category = apps
+shelf    = Design
+summary  = One color, and the ones that go with it
+about    = Turn the wheel to a color, and choose how the others are found: opposite, side by side, three or four around the circle, or one color in many shades. Below is what they look like on a page, light and dark. Save writes the palette as CSS variables.
+program  = harmony.c

@@ -1,0 +1,8 @@
+name     = bubbles
+version  = 1.0
+title    = Bubbles
+category = games
+shelf    = Arcade
+summary  = Aim, shoot, and let three of a kind meet
+about    = Point with the mouse and click, or turn with Left and Right and press Space. Three or more of one color burst, and whatever hung on them falls and counts double. Walls bounce. After every few shots the ceiling comes down a row.
+program  = bubbles.c

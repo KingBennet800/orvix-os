@@ -4,10 +4,11 @@
 
 #include "include/orvix.h"
 
-#define STORE_MAX 11			/* the dock has room for no more */
+#define STORE_MAX 200			/* with Orvix's own, less than 255 */
 
 struct store_app {
 	const char *name, *version, *title, *category, *summary, *about;
+	u8  shelf;			/* of store_shelf */
 	u32 bytes;
 	u8  sha[32];
 	const char *icon;		/* SVG */
@@ -16,6 +17,8 @@ struct store_app {
 /* storelist.c, made by tools/mkpkg.py: what may be installed. */
 extern const struct store_app store_apps[];
 extern const int store_count;
+extern const char *const store_shelf[];
+extern const int store_shelves;
 extern const char store_place[];	/* where they are fetched from */
 
 enum { APP_ABSENT, APP_GETTING, APP_OLD, APP_HERE };

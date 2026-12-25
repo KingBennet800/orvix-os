@@ -16,7 +16,7 @@ make          # build the disk, floppy and CD images
 make run      # boot it in QEMU
 ```
 
-Doom is in the App Store, or type `doom` in the Terminal.
+There are 135 more applications in the App Store. Doom is one of them, or type `doom` in the Terminal.
 
 `make run` opens a QEMU window and mirrors the console to your terminal over
 COM1. The desktop opens a Terminal; type `help` in it for the commands, or
@@ -43,7 +43,7 @@ anything](#building-without-losing-anything).
 | Network | Intel e1000 and NE2000 Ethernet, ARP, IPv4, DHCP, DNS, TCP, TLS 1.3, HTTP |
 | Browser (beta) | Text, pictures, links, tables and forms, over HTTPS |
 | Preview | PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, QOI, PNM, SVG and PDF, each with a decoder written here |
-| App Store | Applications from this repository, checked against a list inside Orvix, and sealed off from everything else |
+| App Store | 135 applications from this repository, checked against a list inside Orvix, and sealed off from everything else |
 | Storage | ATA PIO disk driver and its own on-disk filesystem, with folders; files, settings and applications survive a reboot |
 | Sound | Intel HD Audio, AC'97 and Sound Blaster 16, through a mixer of its own; the PC speaker without them |
 | Userland | A shell with history, cursor editing and tab completion |
@@ -117,7 +117,7 @@ application's color along the top.
 | Terminal | The full shell, in a window. Several can run at once. |
 | Files | Folders, drag and drop, undo and Trash: see [Files](#files) |
 | Tasks | What there is to do, kept in `tasks.txt` |
-| App Store | More applications: see [The App Store](#the-app-store) |
+| App Store | 135 more applications: see [The App Store](#the-app-store) |
 | Browser | The web, or the parts of it that are mostly words. A beta |
 | Preview | Pictures, drawings and PDFs: see [Preview](#preview) |
 | Calculator | Decimals to twelve digits, mouse or keyboard |
@@ -272,7 +272,27 @@ instead of being enlarged. There is a separate font atlas for each scale.
 ![The App Store](docs/store.png)
 
 Every application in it is in this repository, under `apps/`. Orvix fetches
-them from GitHub when you press Get, and puts them in the Start menu.
+them from GitHub when you press Get, and puts them in the Start menu. There are
+135, on ten shelves:
+
+| Shelf | |
+|---|---|
+| Arcade | Blocks, Bounce, Bricks, Bubbles, Cannons, Cave, Chase, Dash, Doom, Echo, Flap, Halls, Hop, Invaders, Lander, Mini Golf, Moles, Paddle, Pool, Reflex, Road, Rocks, Shield, Stack, Trails |
+| Puzzles | Clusters, Codebreaker, Crates, Five Letters, Flood, Gems, Hangman, Knight, Lights Out, Maze, Merge, Mines, Muddle, Nonogram, Parking, Pipes, Queens, Sudoku, Towers, Word Search |
+| Cards and board | Boxes, Checkers, Chess, Draw Poker, Five, Five Dice, Fleet, Four, Freecell, Higher, Mancala, Matches, Noughts, Pairs, Pegs, Pyramid, Reversi, Solitaire, Twenty-One |
+| Toys | Ant, Fireworks, Flock, Fractals, Islands, Kaleidoscope, Life, Oracle, Orbits, Pendulum, Plants, Ripples, Rules, Sandbox, Spiro, Starfield, Wheel |
+| Create | Pixels, Solids, Turtle |
+| Music | Chords, Drums, Intervals, Loops, Metronome, Piano, Rain, Theremin |
+| Design | Colors, Easing, Eyeball, Gradients, Grids, Harmony, Hexes, Hue Row, Lorem, Shadows, Type Scale |
+| Work | Bases, Board, Dates, Ledger, Loan, Passwords, Patterns, QR, Split, Units |
+| Learn | Capitals, Cipher, Elements, Factors, Flashcards, Morse, Plot, Sums, Tape, Typist |
+| Every day | Breathe, Countdown, Diary, Focus, Habits, Kitchen, Mood, Moon, Rounds, Score, Water, World Clock |
+
+![Their icons](docs/icons.png)
+
+Type in its window to search. The Start menu finds them too: one that you do not
+have yet is at the end of what it finds, and Enter gets it. With many of them
+installed the menu grows, and then scrolls.
 
 **Nobody else can add one.** Orvix carries a list of the applications there
 are, with the SHA-256 of each (`kernel/storelist.c`). A file that is not on
@@ -299,9 +319,8 @@ pkg install <name>    get it, or switch it on
 pkg remove <name>     and take it away
 ```
 
-The Orvix on the web page gets them from GitHub too. It has a copy of each built
-in, for when that does not answer, except of Doom, which is two megabytes and
-waits on the web server instead.
+The Orvix on the web page gets them from GitHub too. There is a copy of each on
+the web server, for when that does not answer.
 
 **Doom** is one of them: the first episode, with its sound and its music. The
 engine is the source that id Software gave away, by way of
@@ -315,8 +334,13 @@ shoots as well as Ctrl, and Alt-Enter is full screen.
 ### Making an application for it
 
 An application is a folder in `apps/`: some C, an `icon.svg` and a
-`package.txt`. `sdk/orvix.h` is all that it can use, and `apps/units` is a
-small one to look at. For a game there is `press()`, which hears of every key
+`package.txt`, which says what it is called and on which `shelf` it goes.
+`sdk/orvix.h` is all that it can use, and `apps/units` is a small one to look at.
+
+Most of them use `sdk/kit.h` too, which has the buttons, lists, fields, shapes
+and saving that they all need. In that a button is a number, which is also the
+key that does the same, and drawing it is what makes it work, so that a whole
+application can be a hundred lines. `apps/water` is a good first one to read. For a game there is `press()`, which hears of every key
 going down and up, `ox->screen()`, for a picture in 256 colors as large as the
 window, and `ox->sound()`.
 
@@ -985,7 +1009,9 @@ python3 tools/relay-test.py        # that the demo's relay is not a way out for 
 python3 tools/hid-test.py          # USB tablets and mice that describe themselves
 python3 tools/dec-test.py          # the numbers in Calculator and Sheet
 python3 tools/opk-test.py          # broken application files
-python3 tools/app-test.py          # every application, used with a mouse and keys
+python3 tools/app-test.py          # what comes with Orvix, used with a mouse and keys
+python3 tools/store-test.py        # everything in the App Store, opened and poked at
+python3 tools/store-test.py chess  # or only that
 python3 tools/net-test.py          # network, browser, App Store and those who mean harm, in QEMU
 python3 tools/volume-test.py       # saving, and losing power while saving
 python3 tools/boot-matrix.py       # every way of booting, in QEMU
@@ -1147,7 +1173,8 @@ kernel/divmod64.c  64-bit division helpers, so no 32-bit libgcc is needed
 
 tools/volume-test.py   power-loss tests; orvixvol.py reads volumes from outside
 tools/boot-matrix.py   boot tests
-tools/app-test.py      uses every application
+tools/app-test.py      uses what comes with Orvix
+tools/store-test.py    opens everything in the App Store
 tools/sound-test.py    listens to every sound card
 tools/crypto-test.py, page-test.py, picture-test.py, preview-test.py, wire-test.py, hid-test.py, dec-test.py, net-test.py   the rest
 tools/mkupdate.py      packs a build for a running Orvix to update to

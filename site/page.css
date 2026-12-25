@@ -183,6 +183,7 @@ code,dt,output{font-family:var(--sc-font-mono)}
 .shelf__say p{margin-top:24px;color:var(--paper-soft);font-size:clamp(1.05rem,.9rem + .5vw,1.3rem);line-height:1.5}
 .shelf figure{flex:none;margin:0;padding-top:calc(var(--y)*1.1svh);width:calc(var(--w)*1.24svh)}
 .shelf img{width:100%;height:auto;border-radius:10px;box-shadow:0 0 0 1px rgb(22 22 26/.07),0 2px 4px rgb(60 45 30/.08),0 26px 50px -12px rgb(60 45 30/.32)}
+.shelf .wall img{border-radius:0;box-shadow:none}
 .shelf figcaption{margin-top:18px;color:var(--paper-soft);line-height:1.4}
 .shelf figcaption b{color:var(--paper-ink)}
 

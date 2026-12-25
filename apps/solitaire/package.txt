@@ -1,0 +1,8 @@
+name     = solitaire
+version  = 1.0
+title    = Solitaire
+category = games
+shelf    = Cards and board
+summary  = The one everybody means
+about    = Klondike. Build down in turning colors, and up from the ace by suit in the corner. Click a card and then where it goes, or click it twice to send it up. D draws, U takes a move back, A sends up all that can go, T draws three at a time, N deals again.
+program  = solitaire.c

@@ -1,0 +1,8 @@
+name     = moles
+version  = 1.0
+title    = Moles
+category = games
+shelf    = Arcade
+summary  = They come up, and you send them back
+about    = Nine holes, and a mole in one of them, and then in more. Click it before it is gone, or use the number keys, which lie the same way as the holes. The one with the flower is a friend: leave it alone. Forty-five seconds.
+program  = moles.c

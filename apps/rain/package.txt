@@ -1,0 +1,8 @@
+name     = rain
+version  = 1.0
+title    = Rain
+category = apps
+shelf    = Music
+summary  = Rain, wind, waves and fire, to work by
+about    = Five sounds that do not want anything from you: rain, wind, the sea, a fire, and a low hum. Mix them as you like with the sliders, and it plays on while you do something else. The timer turns it all down slowly after half an hour, or an hour.
+program  = rain.c

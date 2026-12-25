@@ -349,7 +349,9 @@ void store_init(void)
 #ifdef LIMITED
 		char path[FS_NAME_MAX];
 
-		if (i < 2 && store_built_in[i] && !fs_find(path_of(i, path)))
+		if ((!strcmp(store_apps[i].name, "blocks") ||
+		     !strcmp(store_apps[i].name, "colors")) &&
+		    store_built_in[i] && !fs_find(path_of(i, path)))
 			fs_write(path, (const char *)store_built_in[i],
 				 store_apps[i].bytes);
 #endif

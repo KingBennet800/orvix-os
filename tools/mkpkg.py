@@ -12,10 +12,12 @@ package.txt, which has one `key = value` on a line:
   version    numbers and dots. A new one for every change that is published
   title      what the dock calls it, up to 20
   category   apps, games or system: where on the dock it goes
+  shelf      where in the store: one of SHELVES below
   summary    one line
   about      a few sentences, for its page in the store
   program    C files, compiled and linked together against sdk/orvix.h;
-             engine/*.c is all of them in a folder
+             engine/*.c is all of them in a folder. One that includes kit.h
+             gets sdk/kit.c too
   memory     what it can ox->alloc(), in KB (default 256, 8192 at most)
   flags      more for the compiler, if it needs any
 
@@ -54,10 +56,15 @@ CFLAGS = """-m32 -std=gnu11 -Os -ffreestanding -fno-builtin -fno-pie -fno-pic
  -ffunction-sections -Wall -Wextra""".split()
 API = 3
 MOST = 8 << 20
-LIMITS = {"name": 20, "version": 12, "title": 20, "category": 12,
+# What the demo has even if it cannot fetch anything.
+BUILT_IN = "blocks colors focus life merge mines units".split()
+
+SHELVES = ["Arcade", "Puzzles", "Cards and board", "Toys", "Create", "Music",
+           "Design", "Work", "Learn", "Every day"]
+LIMITS = {"name": 20, "shelf": 20, "version": 12, "title": 20, "category": 12,
           "summary": 60, "about": 400, "program": 200, "memory": 6,
           "flags": 200}
-NEEDED = ("name", "version", "title", "category", "summary", "about",
+NEEDED = ("name", "version", "title", "category", "shelf", "summary", "about",
           "program")
 
 
@@ -87,6 +94,8 @@ def manifest(folder):
         die(f"{path}: that will not do as a name, version or title")
     if one["category"] not in ("apps", "games", "system"):
         die(f"{path}: a category is apps, games or system")
+    if one["shelf"] not in SHELVES:
+        die(f"{path}: there is no such shelf")
     return one
 
 
@@ -113,6 +122,11 @@ def build(folder, one):
             die(f"{folder}: there is no {s}")
         sources += found
     sources += [os.path.join(SDK, s) for s in ("run.c", "lib.c")]
+    for s in sources[:-2]:
+        with open(s, encoding="ascii", errors="replace") as f:
+            if '#include "kit.h"' in f.read():
+                sources.append(os.path.join(SDK, "kit.c"))
+                break
     more = one.get("flags", "").split()
     with tempfile.TemporaryDirectory() as tmp:
         objs = [os.path.join(tmp, f"{i}.o") for i in range(len(sources))]
@@ -180,6 +194,9 @@ def listing(apps, place):
            "Orvix will\n * run, and what its file has to be. */\n"
            '#include "store.h"\n\n'
            "const char store_place[] =\n\t" + text(place) + ";\n\n"
+           "const char *const store_shelf[] = {\n" +
+           "".join(f"\t{text(s)},\n" for s in SHELVES) +
+           f"}};\nconst int store_shelves = {len(SHELVES)};\n\n"
            'const struct store_app store_apps[] = {\n']
     for folder, one, data in apps:
         with open(os.path.join(folder, "icon.svg"), encoding="ascii") as f:
@@ -192,7 +209,8 @@ def listing(apps, place):
         while about:
             parts.append("  " + text(about[:66]))
             about = about[66:]
-        out.append("\n".join(parts) + f",\n  {len(data)}, {{\n")
+        out.append("\n".join(parts) + f",\n  {SHELVES.index(one['shelf'])}, "
+                   f"{len(data)}, {{\n")
         for i in range(0, 32, 8):
             out.append("    " + " ".join(f"0x{b:02x}," for b in
                                          sha[i:i + 8]) + "\n")
@@ -237,9 +255,9 @@ def main():
             f.write(data)
         return
     if a.built_in:
-        # A big one would not fit in the kernel. Those are always fetched.
+        # All of them would not fit in the kernel. The rest are fetched.
         files = [out for _, _, out in every(a.apps)]
-        small = [os.path.getsize(f) < 100000 for f in files]
+        small = [one["name"] in BUILT_IN for _, one, _ in every(a.apps)]
         print('.section .rodata\n.globl store_built_in\n.align 4\n'
               'store_built_in:')
         print("".join(f".long f{i}\n" if s else ".long 0\n"
@@ -248,7 +266,7 @@ def main():
                       for i, f in enumerate(files) if small[i]))
         return
     os.makedirs(os.path.join(a.apps, "built"), exist_ok=True)
-    apps = []
+    apps, again = [], []
     for folder, one, out in every(a.apps):
         if not os.path.exists(out):
             if a.check:
@@ -259,12 +277,14 @@ def main():
             print(f"{os.path.relpath(out, ROOT)}: "
                   f"{os.path.getsize(out)} bytes")
         elif a.check:
-            build(folder, one)          # that it still can be
+            again.append((folder, one))     # that it still can be
         with open(out, "rb") as f:
             apps.append((folder, one, f.read()))
     new = listing(apps, a.place)
     old = open(a.list).read() if os.path.exists(a.list) else ""
     if a.check:
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            list(pool.map(lambda x: build(*x), again))
         if new != old:
             die("kernel/storelist.c is not what tools/mkpkg.py would make")
         print(f"{len(apps)} applications, all as listed")

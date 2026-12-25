@@ -1,0 +1,8 @@
+name     = habits
+version  = 1.0
+title    = Habits
+category = apps
+shelf    = Every day
+summary  = Small things, every day, in a row
+about    = Up to eight things you want to do every day. Click the square of today when you have done one; the last two weeks are there as well, and the number is how many days in a row it has been. Click a name to change it, and empty it to take it off the list.
+program  = habits.c

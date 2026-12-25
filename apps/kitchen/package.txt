@@ -1,0 +1,8 @@
+name     = kitchen
+version  = 1.0
+title    = Kitchen
+category = apps
+shelf    = Every day
+summary  = Four timers, and cups into grams
+about    = Four timers at once, with names: the eggs, the rice, the oven. Ready ones for a soft egg, pasta and tea. Below, it turns cups and spoons of flour, sugar, butter and more into grams, and one oven scale into the other.
+program  = kitchen.c

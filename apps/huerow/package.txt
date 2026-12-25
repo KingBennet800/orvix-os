@@ -1,0 +1,8 @@
+name     = huerow
+version  = 1.0
+title    = Hue Row
+category = games
+shelf    = Design
+summary  = Put the colors in order, by eye
+about    = Between the first color and the last lie some that have been mixed up. Drag them, or click two to swap them, until one runs into the next. Each level has more of them, and they are more alike. The first and the last stay where they are.
+program  = huerow.c

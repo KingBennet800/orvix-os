@@ -1,0 +1,8 @@
+name     = rounds
+version  = 1.0
+title    = Rounds
+category = apps
+shelf    = Every day
+summary  = Work, rest, and once more
+about    = A clock for exercise: so many seconds of work, so many of rest, so many rounds. The whole window changes color, so you can see it from the other end of the room, and it beeps for the last three seconds. It suggests what to do in each round, if you like.
+program  = rounds.c

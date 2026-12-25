@@ -1,0 +1,8 @@
+name     = hangman
+version  = 1.0
+title    = Hangman
+category = games
+shelf    = Puzzles
+summary  = Guess the word before the drawing is done
+about    = One line for each letter of the word. Guess letters: right ones appear, and with each wrong one the drawing gets a stroke more. Ten strokes and it is done, and so are you. Type, or click the letters.
+program  = hangman.c

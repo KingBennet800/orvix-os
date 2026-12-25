@@ -1,0 +1,8 @@
+name     = grids
+version  = 1.0
+title    = Grids
+category = apps
+shelf    = Design
+summary  = Columns, gutters and margins, worked out
+about    = Say how wide the page is, how many columns there are, and how large the gutters and margins should be: it tells you how wide a column gets, warns when that is not a whole pixel, and lists every span. The picture is to scale. Save writes it as CSS.
+program  = grids.c

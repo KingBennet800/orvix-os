@@ -1,0 +1,8 @@
+name     = easing
+version  = 1.0
+title    = Easing
+category = apps
+shelf    = Design
+summary  = Bend a curve, and see how it moves
+about    = A cubic-bezier editor. Drag the two handles and watch a ball, a box and a fade move the way the curve says, next to one that moves evenly. The usual ones, and some that overshoot, are a click away. Save writes the CSS into Files.
+program  = easing.c

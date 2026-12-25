@@ -1,0 +1,8 @@
+name     = moon
+version  = 1.0
+title    = Moon
+category = apps
+shelf    = Every day
+summary  = Tonight's moon, and the next full one
+about    = How the moon looks tonight: how much of it is lit, how old it is, and when it will be full and new. Left and Right turn the days, and below is the whole month. South turns it over, as it is seen from the other half of the Earth.
+program  = moon.c

@@ -66,7 +66,7 @@
     if (how && how.method && !/^get$/i.test(how.method)) return Promise.resolve(no('send'));
     if (u.indexOf(STORE) === 0) {
       if (/doom/.test(u)) say('Fetching Doom, 1.9 MB');
-      /* Small apps are in the demo already, and Doom is here as well, for where GitHub is kept out. Orvix checks what comes. */
+      /* This site has a copy of each, for where GitHub is kept out. Orvix checks what comes. */
       var here = function () { return fetch('machine/' + u.slice(STORE.length)); };
       return fetch(u, { credentials: 'omit' }).then(function (r) { return r.ok ? r : here(); }, here);
     }

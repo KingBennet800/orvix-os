@@ -1,0 +1,8 @@
+name     = regex
+version  = 1.0
+title    = Patterns
+category = apps
+shelf    = Work
+summary  = Try out a regular expression
+about    = Type a pattern above and a text below, and what it finds is colored as you type. It knows . * + ? [a-z] [^0-9] ( ) | ^ $ and \d \w \s \b, and says so when a pattern makes no sense. Six useful ones to begin with, for mails, dates, hex colors and more.
+program  = regex.c

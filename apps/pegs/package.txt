@@ -1,0 +1,8 @@
+name     = pegs
+version  = 1.0
+title    = Pegs
+category = games
+shelf    = Cards and board
+summary  = Jump until only one is left
+about    = Peg solitaire. A peg jumps over another into the empty hole behind it, and the one it jumped over is taken off. Click a peg and then the hole. One left is good, and one in the middle is perfect. S changes the board, U takes a jump back.
+program  = pegs.c

@@ -1,0 +1,8 @@
+name     = poker
+version  = 1.0
+title    = Draw Poker
+category = games
+shelf    = Cards and board
+summary  = Five cards, and one chance to change them
+about    = You get five cards. Click the ones to keep, or press 1 to 5, and Enter changes the rest. A pair of jacks or better pays, and the table shows how much. Up and Down change the bet. The chips are only for counting.
+program  = poker.c

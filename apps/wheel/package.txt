@@ -1,0 +1,8 @@
+name     = wheel
+version  = 1.0
+title    = Wheel
+category = apps
+shelf    = Toys
+summary  = Let it decide who washes up
+about    = Write down who or what there is to choose from, separated by commas, and spin. It slows down, clicks past the last ones, and stops at somebody. Remove takes the one it chose out of the wheel, for when the next prize is to be given to someone else.
+program  = wheel.c

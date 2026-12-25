@@ -1,0 +1,8 @@
+name     = loan
+version  = 1.0
+title    = Loan
+category = apps
+shelf    = Work
+summary  = What it costs in the end
+about    = How much, at what interest, for how many years: it works out the monthly payment and what all of it comes to. The picture shows, year by year, how much of what you pay is interest and how much goes off the loan. Drag along it to look at one year.
+program  = loan.c

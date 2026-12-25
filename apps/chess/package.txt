@@ -1,0 +1,8 @@
+name     = chess
+version  = 1.0
+title    = Chess
+category = games
+shelf    = Cards and board
+summary  = Against Orvix, at three strengths
+about    = You have the white pieces. Click a piece to see where it can go, and then the square. Castle by moving the king two squares; a pawn that gets across becomes a queen. U takes your last move back, L changes how hard Orvix thinks, and N begins again.
+program  = chess.c

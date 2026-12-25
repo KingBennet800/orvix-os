@@ -45,6 +45,9 @@ jobs:
       - name: Using every application
         run: python3 tools/app-test.py
 
+      - name: Everything in the App Store
+        run: python3 tools/store-test.py
+
       - name: Sound, on every card
         run: python3 tools/sound-test.py
 

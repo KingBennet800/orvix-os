@@ -1,77 +1,52 @@
 /* Orvix OS - the App Store's window
  *
- * A card for each application, a page about each, and a list of what is
- * built into Orvix and can be put on the dock or taken off it.
+ * The shelves are down the left. The first page has one of the applications
+ * large, a different one every day, and the beginning of each shelf; a shelf
+ * has all that is on it. Typing looks for something, wherever one is. Then
+ * there is a page about each, what is installed, and what is built into Orvix
+ * and can be put on the dock or taken off it.
  */
 #include "gui.h"
 #include "store.h"
 #include "icon.h"
 
-#define PAD     24
-#define TOP     92			/* the heading */
+#define SIDE    184			/* the shelves */
+#define SIDE_H  29
+#define TOP     64			/* the heading, beside them */
+#define PAD     22
 #define GAP     12
-#define CARD_H  92
-#define CARD_W  300			/* at least */
+#define CARD_H  88
+#define CARD_W  252			/* at least */
+#define HEAD_H  42
+#define BANNER  132
 #define ROW_H   52
-#define BTN_W   78
+#define BTN_W   72
 #define BTN_H   30
 
+/* What is shown: these, or a shelf. */
+enum { V_HOME, V_SHELF, V_MINE = 100, V_BUILT };
+
 struct sw {
-	int tab;			/* 0 the store, 1 what is built in */
+	int view;
 	int page;			/* the application it is about, or -1 */
 	int top;			/* scrolled down, in pixels */
-	int hot, sel;
+	int hot, sel;			/* of what is laid out */
+	char find[32];
 	char said[80];
 };
 
-/* ------------------------------------------------------------------ *
- * Where everything is, for drawing it and for clicking on it
- * ------------------------------------------------------------------ */
 struct box { int x, y, w, h; };
+
+/* Everything there is to see in the part that scrolls, for drawing it and
+ * for clicking on it. There is one window, so there is one of these. */
+enum { IT_BANNER, IT_CARD, IT_HEAD, IT_ROW, IT_NONE };
+static struct item { u8 kind; short id; struct box b; } item[STORE_MAX + 40];
+static int items, tall;
 
 static int in(const struct box *b, int x, int y)
 {
 	return ui_hit(x, y, b->x, b->y, b->w, b->h);
 }
-
-static struct box tab_box(const struct window *w, int i)
-{
-	return (struct box){ w->w - PAD - 2 * 84 + i * 84, 24, 84, 28 };
-}
-
-static struct box card_box(const struct window *w, const struct sw *s, int i)
-{
-	int room = w->w - PAD * 2 + GAP, n = room / (CARD_W + GAP);
-	struct box b;
-
-	if (n < 1)
-		n = 1;
-	b.w = room / n - GAP;
-	b.h = CARD_H;
-	b.x = PAD + i % n * (b.w + GAP);
-	b.y = TOP + i / n * (CARD_H + GAP) - s->top;
-	return b;
-}
-
-static struct box row_box(const struct window *w, const struct sw *s, int i)
-{
-	return (struct box){ PAD, TOP + i * ROW_H - s->top, w->w - PAD * 2,
-			     ROW_H };
-}
-
-static struct box button_box(struct box b)
-{
-	return (struct box){ b.x + b.w - BTN_W - 14, b.y + (b.h - BTN_H) / 2,
-			     BTN_W, BTN_H };
-}
-
-/* On the page about one: Open or Get, then Remove. */
-static struct box page_button(int i)
-{
-	return (struct box){ PAD + 108 + i * 104, TOP + 58, 96, 32 };
-}
-
-static const struct box back_box = { PAD - 8, 26, 104, 28 };
 
 /* What is built in, without what the dock never shows and those that
  * Orvix cannot be without. */
@@ -85,29 +60,228 @@ static int built_in(int *out, int max)
 	return n;
 }
 
-#define SHOWN 32
-
-static int height(const struct window *w, const struct sw *s)
+static int have(int i)
 {
-	int list[SHOWN];
-	struct box b;
-
-	if (s->page >= 0)
-		return 0;
-	if (s->tab)
-		return built_in(list, SHOWN) * ROW_H + PAD;
-	b = card_box(w, s, store_count - 1);
-	return b.y + s->top + CARD_H + PAD - TOP;
+	return store_state(i) == APP_HERE || store_state(i) == APP_OLD;
 }
 
-static void keep_in(const struct window *w, struct sw *s)
+/* How well one fits what was typed; 0 is not at all. */
+static int fits(int i, const char *find)
 {
-	int most = height(w, s) - (w->h - TOP);
+	const struct store_app *a = &store_apps[i];
+	const char *at;
+	char t[32];
+	int l;
 
+	strzcpy(t, find, sizeof(t));
+	for (l = (int)strlen(t); l && t[l - 1] == ' '; )
+		t[--l] = '\0';			/* a word is on its way */
+	at = strstr_ci(a->title, t);
+
+	if (at == a->title)
+		return 5;
+	if (at)
+		return 4;
+	if (strstr_ci(store_shelf[a->shelf], t))
+		return 3;
+	if (strstr_ci(a->summary, t))
+		return 2;
+	return strlen(t) > 2 && strstr_ci(a->about, t);
+}
+
+/* A different one every day, and never one that everybody has seen. */
+static int todays(void)
+{
+	struct rtc_time t;
+	int i, n;
+
+	rtc_read(&t);
+	n = (t.year * 372 + t.month * 31 + t.day) * 37 % store_count;
+	for (i = 0; i < store_count && have(n); i++)
+		n = (n + 1) % store_count;
+	return n;
+}
+
+static int lay_across(const struct window *w)
+{
+	int n = (w->w - SIDE - PAD * 2 + GAP) / (CARD_W + GAP);
+
+	return n < 1 ? 1 : n;
+}
+
+static struct item *lay_one(int kind, int id, int x, int y, int w, int h)
+{
+	static struct item none;
+	struct item *it = items < (int)(sizeof(item) / sizeof(item[0])) ?
+			  &item[items++] : &none;
+
+	it->kind = (u8)kind;
+	it->id = (short)id;
+	it->b = (struct box){ x, y, w, h };
+	return it;
+}
+
+static void lay_cards(const struct window *w, const short *list, int n, int *y)
+{
+	int cols = lay_across(w), i;
+	int wide = (w->w - SIDE - PAD * 2 + GAP) / cols - GAP;
+
+	for (i = 0; i < n; i++)
+		lay_one(IT_CARD, list[i], SIDE + PAD + i % cols * (wide + GAP),
+			*y + i / cols * (CARD_H + GAP), wide, CARD_H);
+	*y += (n + cols - 1) / cols * (CARD_H + GAP);
+}
+
+static void lay(const struct window *w, struct sw *s)
+{
+	int x = SIDE + PAD, wide = w->w - SIDE - PAD * 2, y = 0, i, k, n, most;
+	short list[STORE_MAX];
+	int own[32];
+
+	items = 0;
+	if (s->find[0]) {
+		for (n = 0, k = 5; k; k--)
+			for (i = 0; i < store_count; i++)
+				if (fits(i, s->find) == k)
+					list[n++] = (short)i;
+		lay_cards(w, list, n, &y);
+	} else if (s->view == V_HOME) {
+		lay_one(IT_BANNER, todays(), x, y, wide, BANNER);
+		y += BANNER + 6;
+		for (k = 0; k < store_shelves; k++) {
+			most = lay_across(w);
+			for (n = i = 0; i < store_count && n < most; i++)
+				if (store_apps[i].shelf == k && !have(i))
+					list[n++] = (short)i;
+			/* If there is nothing new on it, the first ones. */
+			for (i = 0; !n && i < store_count && n < most; i++)
+				if (store_apps[i].shelf == k)
+					list[n++] = (short)i;
+			if (!n)
+				continue;
+			lay_one(IT_HEAD, k, x, y, wide, HEAD_H);
+			y += HEAD_H;
+			lay_cards(w, list, n, &y);
+		}
+	} else if (s->view == V_BUILT) {
+		n = built_in(own, 32);
+		for (i = 0; i < n; i++, y += ROW_H)
+			lay_one(IT_ROW, own[i], x, y, wide, ROW_H);
+	} else {
+		for (n = i = 0; i < store_count; i++)
+			if (s->view == V_MINE ? store_state(i) != APP_ABSENT :
+			    store_apps[i].shelf == s->view - V_SHELF)
+				list[n++] = (short)i;
+		lay_cards(w, list, n, &y);
+	}
+	tall = y + PAD / 2;
+	most = tall - (w->h - TOP);
 	if (s->top > most)
 		s->top = most;
 	if (s->top < 0)
 		s->top = 0;
+	for (i = 0; i < items; i++)
+		item[i].b.y += TOP - s->top;
+	if (s->sel >= items)
+		s->sel = -1;
+}
+
+static struct box button_box(const struct item *it)
+{
+	const struct box *b = &it->b;
+
+	if (it->kind == IT_BANNER)
+		return (struct box){ b->x + 132, b->y + BANNER - 46, 88, 32 };
+	return (struct box){ b->x + b->w - BTN_W - 12,
+			     b->y + (b->h - BTN_H) / 2, BTN_W, BTN_H };
+}
+
+/* On the page about one: Open or Get, then Remove. */
+static struct box page_button(int i)
+{
+	return (struct box){ SIDE + PAD + 108 + i * 104, TOP + 58, 96, 32 };
+}
+
+static const struct box back_box = { SIDE + PAD - 10, 18, 84, 30 };
+
+static struct box find_box(const struct window *w)
+{
+	int wide = w->w - SIDE - PAD * 2 - 220;
+
+	wide = wide > 240 ? 240 : wide < 130 ? 130 : wide;
+	return (struct box){ w->w - PAD - wide, 16, wide, 34 };
+}
+
+/* "Get all", on a shelf that has something new. */
+static struct box all_box(const struct window *w)
+{
+	struct box f = find_box(w);
+
+	return (struct box){ f.x - 86, 18, 76, 30 };
+}
+
+static int missing(const struct sw *s)
+{
+	int i, n = 0;
+
+	if (s->find[0] || s->page >= 0 || s->view < V_SHELF || s->view >= V_MINE)
+		return 0;
+	for (i = 0; i < store_count; i++)
+		n += store_apps[i].shelf == s->view - V_SHELF &&
+		     store_state(i) == APP_ABSENT;
+	return n;
+}
+
+/* ------------------------------------------------------------------ *
+ * The shelves, down the left
+ * ------------------------------------------------------------------ */
+static int side_view(int i)
+{
+	return i <= store_shelves ? i : V_MINE + i - store_shelves - 1;
+}
+#define SIDES (store_shelves + 3)
+
+static struct box side_box(int i)
+{
+	return (struct box){ 8, TOP - 8 + i * SIDE_H +
+			     (i > store_shelves ? 13 : i ? 4 : 0), SIDE - 17,
+			     SIDE_H - 2 };
+}
+
+static const char *view_name(int v)
+{
+	return v == V_HOME ? "For you" : v == V_MINE ? "Installed" :
+	       v == V_BUILT ? "Built in" : store_shelf[v - V_SHELF];
+}
+
+static void draw_side(struct window *w, struct sw *s)
+{
+	int i, k, n;
+	char b[12];
+
+	fb_fill(w->x, w->y, SIDE, w->h, C_HEAD);
+	fb_vline(w->x + SIDE - 1, w->y, w->h, C_SEP);
+	fb_text_f(w->x + 20, w->y + 18, "App Store", FONT_TITLE, C_TEXT);
+	for (i = 0; i < SIDES; i++) {
+		struct box r = side_box(i);
+		int v = side_view(i), on = v == s->view && !s->find[0];
+		int x = w->x + r.x, y = w->y + r.y;
+
+		if (i == 1 || i == store_shelves + 1)
+			ui_hairline(x + 8, y - (i == 1 ? 3 : 7), SIDE - 32);
+		if (on)
+			fb_round_rect_aa(x, y, r.w, r.h, 8, C_CHIP, 255);
+		fb_text_f(x + 12, y + (r.h - UI_LINE) / 2, view_name(v),
+			  on ? FONT_UI_BOLD : FONT_UI, C_TEXT);
+		for (n = k = 0; k < store_count; k++)
+			n += v == V_HOME || (v == V_MINE ? have(k) :
+			     store_apps[k].shelf == v - V_SHELF);
+		if (v == V_BUILT)
+			continue;
+		snprintf(b, sizeof(b), "%d", n);
+		fb_text_f(x + r.w - 12 - fb_text_wf(b, FONT_UI),
+			  y + (r.h - UI_LINE) / 2, b, FONT_UI, C_TEXT_3);
+	}
 }
 
 /* ------------------------------------------------------------------ *
@@ -160,80 +334,129 @@ static void store_button(int wx, int wy, struct box b, int i)
 		  st == APP_HERE ? BTN_NORMAL : BTN_PRIMARY);
 }
 
-static void draw_cards(struct window *w, struct sw *s)
+static void draw_icon(int i, int cx, int cy, int size)
 {
-	int i;
-
-	for (i = 0; i < store_count; i++) {
-		const struct store_app *a = &store_apps[i];
-		struct box b = card_box(w, s, i), k = button_box(b);
-		int x = w->x + b.x, y = w->y + b.y, tw = k.x - b.x - 92;
-
-		if (b.y > w->h || b.y + b.h < 0)
-			continue;
-		fb_round_rect_aa(x, y, b.w, b.h, 14, s->hot == i ? C_CHIP :
-				 C_FIELD, 255);
-		fb_round_frame_aa(x, y, b.w, b.h, 14, s->sel == i ? C_ACCENT :
-				  C_SEP, 255, 1);
-		icon_draw(ICONS + i, x + 14 + 28, y + b.h / 2, 56,
-			  cfg(S_THEME) == 3 ? ICON_GREY : ICON_PLAIN);
-		ui_text_fit(x + 84, y + 15, tw, a->title, FONT_UI_BOLD, C_TEXT);
-		wrap(x + 84, y + 15 + UI_LINE, tw, store_trouble(i) ?
-		     store_trouble(i) : a->summary, FONT_UI,
-		     store_trouble(i) ? C_WARN : C_TEXT_2, 2);
-		store_button(w->x, w->y, k, i);
-	}
+	icon_draw(ICONS + i, cx, cy, size,
+		  cfg(S_THEME) == 3 ? ICON_GREY : ICON_PLAIN);
 }
 
-static void draw_rows(struct window *w, struct sw *s)
+static void draw_today(struct window *w, const struct item *it, int hot)
 {
-	int list[SHOWN], n = built_in(list, SHOWN), i;
+	const struct store_app *a = &store_apps[it->id];
+	int x = w->x + it->b.x, y = w->y + it->b.y;
 
-	for (i = 0; i < n; i++) {
-		struct box b = row_box(w, s, i);
-		int x = w->x + b.x, y = w->y + b.y, p = list[i];
-		int on = pkg_is_installed(p), tx = x + b.w - 46;
+	fb_round_gradient(x, y, it->b.w, it->b.h, 18,
+			  rgb_mix(C_CHIP, C_ACCENT, hot ? 26 : 16, 100),
+			  rgb_mix(C_CHIP, C_ACCENT, hot ? 44 : 34, 100));
+	draw_icon(it->id, x + 68, y + BANNER / 2, 92);
+	ui_eyebrow(x + 132, y + 14, "today", C_TEXT_2);
+	fb_text_f(x + 132, y + 32, a->title, FONT_TITLE, C_TEXT);
+	ui_text_fit(x + 132, y + 60, it->b.w - 150, store_trouble(it->id) ?
+		    store_trouble(it->id) : a->summary, FONT_UI,
+		    store_trouble(it->id) ? C_WARN : C_TEXT);
+}
 
-		if (s->hot == i || s->sel == i)
-			fb_round_rect_aa(x - 8, y + 2, b.w + 16, b.h - 4, 10,
-					 C_CHIP, s->hot == i ? 255 : 120);
-		fb_text_f(x, y + 8, apps_title(pkg_app(p)), FONT_UI_BOLD,
-			  C_TEXT);
-		ui_text_fit(x, y + 8 + UI_LINE, b.w - 70, pkg_summary(p),
-			    FONT_UI, C_TEXT_2);
-		fb_round_rect_aa(tx, y + 14, 46, 24, 12, on ? C_FILL : C_CHIP,
-				 255);
-		if (!on)
-			fb_round_frame_aa(tx, y + 14, 46, 24, 12, C_TEXT_3,
-					  255, 1);
-		if (!ui_glass(on ? tx + 17 : tx - 3, y + 12, 32, 28, BTN_QUIET,
-			      0, 1))
-			fb_circle(on ? tx + 34 : tx + 12, y + 26, 8,
-				  on ? C_WHITE : C_TEXT_3, 255);
-		if (i < n - 1 && s->hot != i && s->hot != i + 1)
-			ui_hairline(x, y + b.h - 1, b.w);
+static void draw_card(struct window *w, const struct item *it, int hot,
+		      int sel)
+{
+	const struct store_app *a = &store_apps[it->id];
+	const char *bad = store_trouble(it->id);
+	int x = w->x + it->b.x, y = w->y + it->b.y, tw = it->b.w - BTN_W - 100;
+
+	fb_round_rect_aa(x, y, it->b.w, it->b.h, 14, hot ? C_CHIP : C_FIELD,
+			 255);
+	fb_round_frame_aa(x, y, it->b.w, it->b.h, 14, sel ? C_ACCENT : C_SEP,
+			  255, 1);
+	draw_icon(it->id, x + 40, y + it->b.h / 2, 52);
+	ui_text_fit(x + 78, y + 14, tw, a->title, FONT_UI_BOLD, C_TEXT);
+	wrap(x + 78, y + 14 + UI_LINE, tw, bad ? bad : a->summary, FONT_UI,
+	     bad ? C_WARN : C_TEXT_2, 2);
+}
+
+static void draw_row(struct window *w, const struct item *it, int hot,
+		     int sel, int last)
+{
+	const struct box *b = &it->b;
+	int x = w->x + b->x, y = w->y + b->y, p = it->id;
+	int on = pkg_is_installed(p), tx = x + b->w - 46;
+
+	if (hot || sel)
+		fb_round_rect_aa(x - 8, y + 2, b->w + 16, b->h - 4, 10,
+				 C_CHIP, hot ? 255 : 120);
+	fb_text_f(x, y + 8, apps_title(pkg_app(p)), FONT_UI_BOLD, C_TEXT);
+	ui_text_fit(x, y + 8 + UI_LINE, b->w - 70, pkg_summary(p), FONT_UI,
+		    C_TEXT_2);
+	fb_round_rect_aa(tx, y + 14, 46, 24, 12, on ? C_FILL : C_CHIP, 255);
+	if (!on)
+		fb_round_frame_aa(tx, y + 14, 46, 24, 12, C_TEXT_3, 255, 1);
+	if (!ui_glass(on ? tx + 17 : tx - 3, y + 12, 32, 28, BTN_QUIET, 0, 1))
+		fb_circle(on ? tx + 34 : tx + 12, y + 26, 8,
+			  on ? C_WHITE : C_TEXT_3, 255);
+	if (!last && !hot)
+		ui_hairline(x, y + b->h - 1, b->w);
+}
+
+static void draw_items(struct window *w, struct sw *s)
+{
+	int i, n, k;
+	char b[24];
+
+	for (i = 0; i < items; i++) {
+		const struct item *it = &item[i];
+		int x = w->x + it->b.x, y = w->y + it->b.y;
+
+		if (it->b.y > w->h || it->b.y + it->b.h < TOP - 12)
+			continue;
+		switch (it->kind) {
+		case IT_BANNER:
+			draw_today(w, it, s->hot == i || s->sel == i);
+			store_button(w->x, w->y, button_box(it), it->id);
+			break;
+		case IT_CARD:
+			draw_card(w, it, s->hot == i, s->sel == i);
+			store_button(w->x, w->y, button_box(it), it->id);
+			break;
+		case IT_ROW:
+			draw_row(w, it, s->hot == i, s->sel == i,
+				 i == items - 1);
+			break;
+		case IT_HEAD:
+			fb_text_f(x, y + 14, store_shelf[it->id], FONT_UI_BOLD,
+				  C_TEXT);
+			for (n = k = 0; k < store_count; k++)
+				n += store_apps[k].shelf == it->id;
+			snprintf(b, sizeof(b), "See all %d  >", n);
+			fb_text_f(x + it->b.w - fb_text_wf(b, FONT_UI), y + 14,
+				  b, FONT_UI, s->hot == i || s->sel == i ?
+				  C_ACCENT_T : C_TEXT_3);
+			break;
+		}
 	}
+	if (!items)
+		fb_text_f(w->x + SIDE + PAD, w->y + TOP + 6, s->find[0] ?
+			  "There is no app like that." :
+			  "Nothing yet. What you get will be here.", FONT_UI,
+			  C_TEXT_2);
 }
 
 static void fact(struct window *w, int *y, const char *a, const char *b)
 {
-	int x = w->x + PAD;
+	int x = w->x + SIDE + PAD;
 
 	fb_text_f(x, *y, a, FONT_UI, C_TEXT_3);
-	*y += wrap(x + 108, *y, w->w - PAD * 2 - 108, b, FONT_UI, C_TEXT_2, 2)
+	*y += wrap(x + 108, *y, w->w - SIDE - PAD * 2 - 108, b, FONT_UI, C_TEXT_2, 2)
 	      + 7;
 }
 
 static void draw_page(struct window *w, struct sw *s)
 {
 	const struct store_app *a = &store_apps[s->page];
-	int st = store_state(s->page), x = w->x + PAD, y = w->y + TOP, i, n;
+	int st = store_state(s->page), x = w->x + SIDE + PAD, y = w->y + TOP, i, n;
 	char b[96];
 
-	icon_draw(ICONS + s->page, x + 44, y + 44, 88,
-		  cfg(S_THEME) == 3 ? ICON_GREY : ICON_PLAIN);
+	draw_icon(s->page, x + 44, y + 44, 88);
 	fb_text_f(x + 108, y - 2, a->title, FONT_TITLE, C_TEXT);
-	ui_text_fit(x + 108, y + 29, w->w - PAD * 2 - 108, a->summary,
+	ui_text_fit(x + 108, y + 29, w->w - SIDE - PAD * 2 - 108, a->summary,
 		    FONT_UI, C_TEXT_2);
 	store_button(w->x, w->y, page_button(0), s->page);
 	if (st == APP_HERE || st == APP_OLD)
@@ -245,8 +468,8 @@ static void draw_page(struct window *w, struct sw *s)
 		     page_button(st == APP_ABSENT ? 1 : 2).x,
 		     store_trouble(s->page), FONT_UI, C_WARN, 2);
 	y += 116;
-	y += wrap(x, y, w->w - PAD * 2, a->about, FONT_UI, C_TEXT, 5) + 14;
-	ui_hairline(x, y, w->w - PAD * 2);
+	y += wrap(x, y, w->w - SIDE - PAD * 2, a->about, FONT_UI, C_TEXT, 5) + 14;
+	ui_hairline(x, y, w->w - SIDE - PAD * 2);
 	y += 14;
 	fact(w, &y, "Can use", "its own window, and files of its own.");
 	fact(w, &y, "Cannot use", "the network, your files, or anything that "
@@ -264,49 +487,59 @@ static void draw_page(struct window *w, struct sw *s)
 
 static void sw_draw(struct window *w)
 {
-	static const char *const tabs[2] = { "Store", "Built in" };
 	struct sw *s = w->data;
-	int i;
+	struct box f = find_box(w), a = all_box(w);
+	int x = w->x + SIDE + PAD, n, caret;
+	char b[64];
 
-	keep_in(w, s);
+	lay(w, s);
 	if (s->page >= 0) {
 		draw_page(w, s);
 	} else {
-		if (s->tab)
-			draw_rows(w, s);
-		else
-			draw_cards(w, s);
-		ui_scrollbar(w->x + w->w - SCROLLBAR_W, w->y + TOP, w->h - TOP,
-			     s->top, height(w, s), w->h - TOP);
+		draw_items(w, s);
+		ui_scrollbar(w->x + w->w - SCROLLBAR_W, w->y + TOP,
+			     w->h - TOP, s->top, tall, w->h - TOP);
 	}
 
 	/* The heading goes over what is scrolled up under it. */
-	fb_fill(w->x, w->y, w->w, TOP - 10, C_WIN);
+	fb_fill(w->x + SIDE, w->y, w->w - SIDE, TOP - 8, C_WIN);
+	draw_side(w, s);
 	if (s->page >= 0) {
 		ui_button(w->x + back_box.x, w->y + back_box.y, back_box.w,
-			  back_box.h, "< All apps", 0, 1, BTN_QUIET);
+			  back_box.h, "< Back", 0, 1, BTN_QUIET);
+	} else {
+		n = missing(s);
+		if (s->said[0])
+			strzcpy(b, s->said, sizeof(b));
+		else if (s->find[0])
+			snprintf(b, sizeof(b), "%d found", items);
+		else
+			strzcpy(b, view_name(s->view), sizeof(b));
+		ui_text_fit(x, w->y + (s->said[0] ? 22 : 18), (n ? a.x : f.x) -
+			    SIDE - PAD - 12, b, s->said[0] ? FONT_UI :
+			    FONT_TITLE, s->said[0] ? C_WARN : C_TEXT);
+		if (n)
+			ui_button(w->x + a.x, w->y + a.y, a.w, a.h, "Get all",
+				  0, 1, BTN_NORMAL);
+	}
+	fb_round_rect_aa(w->x + f.x, w->y + f.y, f.w, f.h, 17, C_FIELD, 255);
+	fb_round_frame_aa(w->x + f.x, w->y + f.y, f.w, f.h, 17,
+			  s->find[0] ? C_ACCENT : C_SEP, 255, 1);
+	x = w->x + f.x + 12;
+	fb_round_frame_aa(x, w->y + f.y + 10, 11, 11, 5, C_TEXT_3, 255, 2);
+	fb_line(x + 9, w->y + f.y + 19, x + 13, w->y + f.y + 23, 2, C_TEXT_3,
+		255);
+	x += 22;
+	if (!s->find[0]) {
+		snprintf(b, sizeof(b), "Search %d apps", store_count);
+		ui_text_fit(x, w->y + f.y + (f.h - UI_LINE) / 2, f.w - 44, b,
+			    FONT_UI, C_TEXT_3);
 		return;
 	}
-	fb_text_f(w->x + PAD, w->y + 18, "App Store", FONT_TITLE, C_TEXT);
-	ui_text_fit(w->x + PAD, w->y + 50, w->w - PAD * 2 - 180, s->said[0] ?
-		    s->said : s->tab ? "Part of Orvix. Choose which of them "
-		    "you want." :
-		    "Made for Orvix, and checked before they run.", FONT_UI,
-		    C_TEXT_2);
-	fb_round_rect_aa(w->x + tab_box(w, 0).x, w->y + 24, 168, 28,
-			 LIQUID ? 14 : 8, C_CHIP, 255);
-	for (i = 0; i < 2; i++) {
-		struct box b = tab_box(w, i);
-		int on = s->tab == i;
-
-		if (on && !ui_glass(w->x + b.x, w->y + b.y, b.w, b.h,
-				    BTN_PRIMARY, 0, 1))
-			fb_round_rect_aa(w->x + b.x + 2, w->y + b.y + 2,
-					 b.w - 4, b.h - 4, 6, C_FILL, 255);
-		fb_text_f(w->x + b.x + (b.w - fb_text_wf(tabs[i], FONT_UI)) / 2,
-			  w->y + b.y + (b.h - UI_LINE) / 2, tabs[i], FONT_UI,
-			  on ? ui_primary_ink() : C_TEXT_2);
-	}
+	fb_text_f(x, w->y + f.y + (f.h - UI_LINE) / 2, s->find, FONT_UI,
+		  C_TEXT);
+	caret = x + fb_text_wf(s->find, FONT_UI) + 1;
+	fb_fill(caret, w->y + f.y + (f.h - UI_LINE) / 2, 2, UI_LINE, C_ACCENT);
 }
 
 /* ------------------------------------------------------------------ *
@@ -320,15 +553,12 @@ static void press(int i)
 		store_get(i);
 }
 
-static void flip(struct sw *s, int i)
+static void flip(struct sw *s, int p)
 {
-	int list[SHOWN], n = built_in(list, SHOWN), r;
-	const char *who = NULL, *name;
+	const char *who = NULL, *name = pkg_name(p);
+	int r;
 
-	if (i < 0 || i >= n)
-		return;
-	name = pkg_name(list[i]);
-	if (pkg_is_installed(list[i])) {
+	if (pkg_is_installed(p)) {
 		r = pkg_remove(name, &who);
 		if (r == PKG_EREQUIRED && who)
 			snprintf(s->said, sizeof(s->said), "%s is needed by %s",
@@ -343,38 +573,55 @@ static void flip(struct sw *s, int i)
 			 pkg_strerror(r));
 }
 
-static int count(const struct sw *s)
+static void go(struct sw *s, int view)
 {
-	int list[SHOWN];
-
-	return s->tab ? built_in(list, SHOWN) : store_count;
+	s->view = view;
+	s->page = s->sel = s->hot = -1;
+	s->top = 0;
+	s->find[0] = s->said[0] = '\0';
 }
 
-static int at(const struct window *w, const struct sw *s, int x, int y)
+static int at(int x, int y)
 {
-	int i, n = count(s);
+	int i;
 
-	if (y < TOP - 10 || s->page >= 0)
+	if (y < TOP - 8 || x < SIDE)
 		return -1;
-	for (i = 0; i < n; i++) {
-		struct box b = s->tab ? row_box(w, s, i) : card_box(w, s, i);
-
-		if (in(&b, x, y))
+	for (i = 0; i < items; i++)
+		if (in(&item[i].b, x, y))
 			return i;
-	}
 	return -1;
+}
+
+static void choose(struct sw *s, int i)
+{
+	int id = item[i].id;
+
+	switch (item[i].kind) {
+	case IT_ROW:  flip(s, id); break;
+	case IT_HEAD: go(s, V_SHELF + id); break;
+	default:      s->page = id;
+	}
 }
 
 static void sw_click(struct window *w, int x, int y, int down, int dbl)
 {
 	struct sw *s = w->data;
-	int i;
 	struct box b;
+	int i;
 
 	(void)dbl;
 	if (!down)
 		return;
 	gui_damage_body(w);
+	lay(w, s);
+	for (i = 0; i < SIDES; i++) {
+		b = side_box(i);
+		if (in(&b, x, y)) {
+			go(s, side_view(i));
+			return;
+		}
+	}
 	if (s->page >= 0) {
 		b = page_button(0);
 		if (in(&back_box, x, y)) {
@@ -388,36 +635,33 @@ static void sw_click(struct window *w, int x, int y, int down, int dbl)
 		}
 		return;
 	}
-	for (i = 0; i < 2; i++) {
-		b = tab_box(w, i);
-		if (in(&b, x, y)) {
-			s->tab = i;
-			s->top = 0;
-			s->sel = s->hot = -1;
-			s->said[0] = '\0';
-			return;
-		}
+	b = all_box(w);
+	if (missing(s) && in(&b, x, y)) {
+		for (i = 0; i < store_count; i++)
+			if (store_apps[i].shelf == s->view - V_SHELF)
+				store_get(i);
+		return;
 	}
-	i = at(w, s, x, y);
+	i = at(x, y);
 	if (i < 0)
 		return;
 	s->sel = i;
-	if (s->tab) {
-		flip(s, i);
-		return;
-	}
-	b = button_box(card_box(w, s, i));
-	if (in(&b, x, y))
-		press(i);
+	b = button_box(&item[i]);
+	if (item[i].kind <= IT_CARD && in(&b, x, y))
+		press(item[i].id);
 	else
-		s->page = i;
+		choose(s, i);
 }
 
 static void sw_hover(struct window *w, int x, int y)
 {
 	struct sw *s = w->data;
-	int i = at(w, s, x, y);
+	int i;
 
+	if (s->page >= 0)
+		return;
+	lay(w, s);
+	i = at(x, y);
 	if (i != s->hot) {
 		s->hot = i;
 		gui_damage_body(w);
@@ -433,56 +677,98 @@ static void sw_wheel(struct window *w, int n)
 	gui_damage_body(w);
 }
 
+/* The nearest one that way. */
+static int beside(int from, int k)
+{
+	const struct box *a = &item[from].b;
+	int i, best = from, least = 1 << 30, d;
+
+	for (i = 0; i < items; i++) {
+		int dx = item[i].b.x - a->x, dy = item[i].b.y - a->y;
+
+		if (k == KEY_UP ? dy >= 0 : k == KEY_DOWN ? dy <= 0 : dy)
+			continue;
+		if (k == KEY_LEFT ? dx >= 0 : k == KEY_RIGHT ? dx <= 0 : 0)
+			continue;
+		d = (dy < 0 ? -dy : dy) * 16 + (dx < 0 ? -dx : dx);
+		if (d < least)
+			least = d, best = i;
+	}
+	return best;
+}
+
 static void sw_key(struct window *w, int k)
 {
 	struct sw *s = w->data;
-	int n = count(s), across = 1;
-	struct box b;
+	int l = (int)strlen(s->find), i;
+	struct box *b;
 
 	gui_damage_body(w);
+	lay(w, s);
 	if (s->page >= 0) {
-		if (k == 27 || k == '\b' || k == KEY_LEFT)
+		if (k == '\b' || k == KEY_LEFT || k == 27) {
 			s->page = -1;
-		else if (k == '\n')
+			return;
+		}
+		if (k == '\n') {
 			press(s->page);
-		return;
+			return;
+		}
 	}
-	if (!s->tab)
-		while (across < n && card_box(w, s, across).y ==
-				     card_box(w, s, 0).y)
-			across++;
 	switch (k) {
-	case '\t':      s->tab = !s->tab; s->sel = s->top = 0; return;
-	case KEY_LEFT:  if (s->sel > 0) s->sel--; break;
-	case KEY_RIGHT: if (s->sel < n - 1) s->sel++; break;
-	case KEY_UP:    if (s->sel >= across) s->sel -= across; break;
+	case '\t':
+		for (i = 0; i < SIDES && side_view(i) != s->view; i++)
+			;
+		go(s, side_view((i + 1) % SIDES));
+		return;
+	case KEY_UP:
 	case KEY_DOWN:
-		if (s->sel < 0)
+	case KEY_LEFT:
+	case KEY_RIGHT:
+		if (!items)
+			return;
+		s->sel = s->sel < 0 ? 0 : beside(s->sel, k);
+		b = &item[s->sel].b;
+		if (b->y < TOP)
+			s->top -= TOP - b->y;
+		if (b->y + b->h > w->h - GAP)
+			s->top += b->y + b->h - (w->h - GAP);
+		return;
+	case '\n':
+		if (s->sel < 0 && s->find[0] && items)
 			s->sel = 0;
-		else if (s->sel + across < n)
-			s->sel += across;
+		if (s->sel >= 0)
+			choose(s, s->sel);
+		return;
+	case 27:
+		if (!l)
+			win_close(w);
+		else
+			go(s, s->view);
+		return;
+	case '\b':
+		if (l)
+			s->find[l - 1] = '\0';
 		break;
 	case ' ':
-	case '\n':
-		if (s->sel < 0)
+		if (s->sel >= 0) {	/* the arrows went there */
+			if (item[s->sel].kind <= IT_CARD)
+				press(item[s->sel].id);
+			else
+				choose(s, s->sel);
 			return;
-		if (s->tab)
-			flip(s, s->sel);
-		else if (k == ' ')
-			press(s->sel);
-		else
-			s->page = s->sel;
-		return;
-	case 27:        win_close(w); return;
-	default:        return;
+		}
+		/* fall through */
+	default:
+		if (k < ' ' || k > '~' || (k == ' ' && !l) ||
+		    l >= (int)sizeof(s->find) - 1)
+			return;
+		s->find[l] = (char)k;
+		s->find[l + 1] = '\0';
 	}
-	if (s->sel < 0)
-		return;
-	b = s->tab ? row_box(w, s, s->sel) : card_box(w, s, s->sel);
-	if (b.y < TOP)
-		s->top -= TOP - b.y;
-	if (b.y + b.h > w->h - GAP)
-		s->top += b.y + b.h - (w->h - GAP);
+	s->page = s->sel = s->hot = -1;
+	s->top = 0;
+	s->said[0] = '\0';
 }
 
 void app_store(void)
@@ -496,15 +782,15 @@ void app_store(void)
 		win_focus(w);
 		return;
 	}
-	w = win_open("App Store", 0, 0, 700, 520);
+	w = win_open("App Store", 0, 0, 880, 600);
 	s = w ? kcalloc(1, sizeof(*s)) : NULL;
 	if (!s) {
 		win_close(w);
 		return;
 	}
 	s->page = s->hot = s->sel = -1;
-	w->min_w = 400;
-	w->min_h = 380;
+	w->min_w = 580;
+	w->min_h = 460;
 	w->data = s;
 	w->draw = sw_draw;
 	w->click = sw_click;

@@ -1,0 +1,9 @@
+name     = sandbox
+version  = 1.0
+title    = Sandbox
+category = apps
+shelf    = Toys
+summary  = Sand, water, fire, and what they do
+about    = Paint with sand, water, stone, wood, oil, plants, fire and acid, and see what comes of it. Sand sinks in water, oil swims on it, plants drink it, fire likes wood and oil. The keys 1 to 9 choose, the wheel makes the brush larger, N empties the box.
+program  = sandbox.c
+memory   = 1024

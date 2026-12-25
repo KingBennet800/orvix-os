@@ -1,0 +1,8 @@
+name     = typescale
+version  = 1.0
+title    = Type Scale
+category = apps
+shelf    = Design
+summary  = Sizes that belong together
+about    = Pick a base size and a ratio, from a minor second to the golden section, and see every step, in pixels and in rem, with the line height that suits it. Up and Down change the base. Save writes the steps as CSS variables into Files.
+program  = typescale.c

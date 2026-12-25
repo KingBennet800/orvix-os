@@ -1,0 +1,8 @@
+name     = flood
+version  = 1.0
+title    = Flood
+category = games
+shelf    = Puzzles
+summary  = One color, in as few pours as you can
+about    = You have the corner at the top left. Pick a color and all of yours turns into it, and takes in whatever it touches that has that color already. Make the whole board one color before the pours run out. 1 to 6, or click any square of the color you want.
+program  = flood.c

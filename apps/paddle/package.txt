@@ -1,0 +1,8 @@
+name     = paddle
+version  = 1.0
+title    = Paddle
+category = games
+shelf    = Arcade
+summary  = The first game there was, more or less
+about    = Two bats and a ball. You are on the left: arrow keys, W and S, or drag the mouse. Orvix is on the right and gets better as you do. T lets a friend have the right side, with the arrow keys, while you use W and S. Eleven points win.
+program  = paddle.c

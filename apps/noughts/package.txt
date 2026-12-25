@@ -1,0 +1,8 @@
+name     = noughts
+version  = 1.0
+title    = Noughts
+category = games
+shelf    = Cards and board
+summary  = Noughts and crosses, by yourself or for two
+about    = Three in a row wins. Click a square or press its number. T changes who you play: Orvix, which can be beaten, Orvix, which cannot, or somebody beside you. The count of who won stays until you close it. N begins again.
+program  = noughts.c

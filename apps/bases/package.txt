@@ -1,0 +1,8 @@
+name     = bases
+version  = 1.0
+title    = Bases
+category = apps
+shelf    = Work
+summary  = Binary, hex, decimal, and what bits are
+about    = One number in every way a computer writes it: decimal, hex, binary, octal, with a sign, as a letter, as a color, and as a Roman numeral. Click the bits to flip them, type into any of the lines, and shift, turn and negate it with a key.
+program  = bases.c

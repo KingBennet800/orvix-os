@@ -1,0 +1,8 @@
+name     = wordsearch
+version  = 1.0
+title    = Word Search
+category = games
+shelf    = Puzzles
+summary  = Ten words, hidden in all directions
+about    = Ten words are hidden among the letters: across, down, aslant, and backwards too. Drag from the first letter of one to its last, or click the two. What you find is crossed off and colored in. N makes another.
+program  = wordsearch.c

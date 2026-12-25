@@ -1,0 +1,8 @@
+name     = oracle
+version  = 1.0
+title    = Oracle
+category = apps
+shelf    = Toys
+summary  = Ask it anything that has a yes or a no
+about    = Think of a question, one that can be answered with yes or no, and click the ball. It always has an answer. Whether it is the right one is another question, and you can ask that as well.
+program  = oracle.c

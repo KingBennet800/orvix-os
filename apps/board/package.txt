@@ -1,0 +1,8 @@
+name     = board
+version  = 1.0
+title    = Board
+category = apps
+shelf    = Work
+summary  = To do, doing, done
+about    = Three columns, and cards that go from one to the next. Type and press Enter to add a card, drag it to where it belongs, click its dot to give it another color, and drop it on Bin to be rid of it. Everything stays where you left it.
+program  = board.c

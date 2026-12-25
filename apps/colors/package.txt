@@ -2,6 +2,7 @@ name     = colors
 version  = 1.0
 title    = Colors
 category = apps
+shelf    = Design
 summary  = Can two colors be read together?
 about    = Pick a color for the words and one for what is behind them. Colors shows them on a small page, works out the contrast the way the web's accessibility rules do, and says which of them it passes. Fix changes the words just enough to pass. Type six digits to set a color, Tab for the other one. What you keep is in Apps/Colors.
 program  = colors.c

@@ -1,0 +1,8 @@
+name     = boxes
+version  = 1.0
+title    = Boxes
+category = games
+shelf    = Cards and board
+summary  = Dots, lines, and whose box it is
+about    = Take turns to draw a line between two dots. Whoever closes a box has it, and draws again. The trick is never to draw the third side. S changes the size of the board, and N begins again.
+program  = boxes.c

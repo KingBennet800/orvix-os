@@ -1,0 +1,8 @@
+name     = ledger
+version  = 1.0
+title    = Ledger
+category = apps
+shelf    = Work
+summary  = What comes in, what goes out, what is left
+about    = Type what it was and how much, press Enter, and it is in the book with today's date: lunch 12.50 goes out, +2000 salary comes in. The bars show where this month's money went. Save as table writes a file that a spreadsheet can open.
+program  = ledger.c

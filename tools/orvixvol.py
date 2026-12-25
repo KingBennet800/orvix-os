@@ -95,6 +95,8 @@ def write_v1(disk, files, blocks=4096, version=1):
     """Lay a version 1 volume into a bytearray, as last year's kernel did:
     one set of tables, data packed from block 0. With slot A in use, that
     is a version 2 volume as well."""
+    if len(files) > 64:
+        raise ValueError("version 1 had room for 64 files")
     fat, ents, b = [0] * (FAT_SECS * 256), b"", 0
     for name, data in files.items():
         n = (len(data) + BSIZE - 1) // BSIZE
@@ -111,3 +113,32 @@ def write_v1(disk, files, blocks=4096, version=1):
     struct.pack_into(SUPER, disk, BASE * 512, MAGIC, version, BSIZE, blocks,
                      3, 9, 0, 0)
     disk[BASE * 512 + 32:BASE * 512 + 37] = b"Orvix"
+
+
+def write_v3(disk, files, blocks=4096):
+    """The same as version 3 has it, for more files than that."""
+    fat, ents, b = [0] * (FAT_SECS * 256), [], 0
+
+    def put(data):
+        nonlocal b
+        n, first = (len(data) + BSIZE - 1) // BSIZE, b
+        for k in range(n):
+            fat[b + k] = b + k + 1 if k < n - 1 else 0xffff
+        at = (BASE + DATA) * 512 + b * BSIZE
+        disk[at:at + n * BSIZE] = data.ljust(n * BSIZE, b"\0")
+        b += n
+        return first if n else 0xffff
+
+    ups = {n[:i] for n in files for i, c in enumerate(n) if c == "/"}
+    for name in sorted(ups):
+        ents.append((name, 0, 0xffff, 3))
+    for name, data in files.items():
+        ents.append((name, len(data), put(data), 1))
+    start = put(b"".join(
+        struct.pack(ENTRY, name.encode(), b"", size, first, flags,
+                    0).ljust(256, b"\0") for name, size, first, flags in ents))
+    struct.pack_into(f"<{len(fat)}H", disk, layout(blocks, 0)[0], *fat)
+    struct.pack_into(SUPER, disk, BASE * 512, MAGIC, 3, BSIZE, blocks,
+                     3, 9, 0, 0)
+    disk[BASE * 512 + 32:BASE * 512 + 37] = b"Orvix"
+    struct.pack_into("<II", disk, BASE * 512 + 64, start, len(ents))

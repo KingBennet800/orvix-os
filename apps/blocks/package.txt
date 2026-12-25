@@ -2,6 +2,7 @@ name     = blocks
 version  = 1.0
 title    = Blocks
 category = games
+shelf    = Arcade
 summary  = Falling pieces, and rows to clear
 about    = Left and Right move the piece, Up turns it, Down hurries it, and Space drops it where the shadow is. A full row goes, and several at once are worth more. Every ten rows it gets quicker. P pauses, N begins again.
 program  = blocks.c

@@ -1,0 +1,8 @@
+name     = passwords
+version  = 1.0
+title    = Passwords
+category = apps
+shelf    = Work
+summary  = Long ones, made up on the spot
+about    = Makes a password out of letters, digits and signs, or out of ordinary words, which are easier to remember and just as good if there are enough of them. It says how long somebody would have to guess. It keeps none of them, and it cannot send them anywhere.
+program  = passwords.c

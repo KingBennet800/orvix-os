@@ -1,0 +1,9 @@
+name     = islands
+version  = 1.0
+title    = Islands
+category = apps
+shelf    = Toys
+summary  = Maps of places that are not there
+about    = Every number is an island, or a few, with mountains, woods, beaches and rivers of snow. N draws the next one. Higher and lower move the sea, L turns the light, and S writes down the number of one you like, to come back to it.
+program  = islands.c
+memory   = 1024

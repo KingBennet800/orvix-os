@@ -1,0 +1,8 @@
+name     = pairs
+version  = 1.0
+title    = Pairs
+category = games
+shelf    = Cards and board
+summary  = Turn two over. Remember them.
+about    = Eighteen pairs lie face down. Turn two over: if they are the same they stay open, and if not, remember where they were. The fewer turns, the better, and the best is kept. S changes how many there are, and N lays them out again.
+program  = pairs.c

@@ -1,0 +1,8 @@
+name     = theremin
+version  = 1.0
+title    = Theremin
+category = apps
+shelf    = Music
+summary  = An instrument that you do not touch
+about    = Hold the mouse button and move: from left to right it gets higher, from top to bottom quieter. It slides between the notes, as the real one does, or steps along a scale, if you find that easier on the ears of the others. V makes it tremble.
+program  = theremin.c

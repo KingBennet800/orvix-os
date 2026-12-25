@@ -1,0 +1,8 @@
+name     = shadows
+version  = 1.0
+title    = Shadows
+category = apps
+shelf    = Design
+summary  = Soft ones, in layers, as CSS
+about    = A box-shadow is best made of several thin ones. Choose how high the box floats, how soft and how dark its shadow is, how many layers it has and how round the corners are. The CSS is below, and Save writes it into Files.
+program  = shadows.c

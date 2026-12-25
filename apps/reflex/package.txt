@@ -1,0 +1,8 @@
+name     = reflex
+version  = 1.0
+title    = Reflex
+category = games
+shelf    = Arcade
+summary  = How long is your line, in thousandths?
+about    = Wait until the window turns green, and click as fast as you can, or press Space. Too early does not count. It does five in a row and tells you the average; the bars show how the last tries went. Most people take about a quarter of a second.
+program  = reflex.c

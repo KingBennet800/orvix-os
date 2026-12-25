@@ -1,0 +1,8 @@
+name     = water
+version  = 1.0
+title    = Water
+category = apps
+shelf    = Every day
+summary  = Have you had enough today?
+about    = A glass that fills up as you drink. Click it for every glass; the week is next to it, and it says when it is time for the next one. Choose how many you want a day and how large yours is.
+program  = water.c

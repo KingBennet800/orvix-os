@@ -9,7 +9,7 @@
 #define SE_ROW   40
 #define SE_WORDS 48
 
-enum { SE_APP, SE_SUM, SE_PKG, SE_FILE, SE_SETTING, SE_WEB };
+enum { SE_APP, SE_SUM, SE_PKG, SE_STORE, SE_FILE, SE_SETTING, SE_WEB };
 
 struct hit {
 	int  kind, id;

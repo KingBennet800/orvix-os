@@ -1,0 +1,8 @@
+name     = fireworks
+version  = 1.0
+title    = Fireworks
+category = apps
+shelf    = Toys
+summary  = Click, and up it goes
+about    = Click where one should burst. There are balls, rings, willows, crackers and hearts, and each comes in colors of its own. Left alone, it lets some up by itself. Space gives you a finale.
+program  = fireworks.c

@@ -1,0 +1,8 @@
+name     = gems
+version  = 1.0
+title    = Gems
+category = games
+shelf    = Puzzles
+summary  = Swap two, line up three
+about    = Swap two neighbors so that three or more of a kind stand in a line. They go, the rest falls, and what falls can make lines of its own, each worth more than the last. Click one gem and then the next, or drag. There are 30 moves, so look for the big ones.
+program  = gems.c

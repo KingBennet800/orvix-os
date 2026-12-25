@@ -1,0 +1,8 @@
+name     = starfield
+version  = 1.0
+title    = Starfield
+category = apps
+shelf    = Toys
+summary  = Sit back, and off you go
+about    = Stars that come towards you, for the moments in between. Up and Down change how fast you go, all the way to very fast; the mouse, with the button down, steers. T shows the time in the middle, so that it is good for something.
+program  = starfield.c

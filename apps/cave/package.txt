@@ -1,0 +1,8 @@
+name     = cave
+version  = 1.0
+title    = Cave
+category = games
+shelf    = Arcade
+summary  = Hold to rise, let go to fall
+about    = A small craft in a long cave. Hold Space or the mouse button to rise, let go to sink. The cave gets narrower as you go, and there are crystals to pick up on the way. Nothing in there is soft.
+program  = cave.c

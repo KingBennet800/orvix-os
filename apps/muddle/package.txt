@@ -1,0 +1,8 @@
+name     = muddle
+version  = 1.0
+title    = Muddle
+category = games
+shelf    = Puzzles
+summary  = Put the letters back in order
+about    = The letters of a word have been muddled. Type them in order, or click them, and you have a minute and a half for as many words as you can. Space muddles them again, Backspace takes one back, and Enter gives the word up for a few seconds.
+program  = muddle.c

@@ -1,0 +1,8 @@
+name     = dates
+version  = 1.0
+title    = Dates
+category = apps
+shelf    = Work
+summary  = How many days from here to there
+about    = Two days, and everything about what lies between them: days, weeks, working days, months, and which day of the week they are. Click the arrows above and below, or use the keys. Below, it counts from the first day on: what is 90 days later?
+program  = dates.c

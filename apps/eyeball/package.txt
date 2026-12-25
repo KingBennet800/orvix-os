@@ -1,0 +1,8 @@
+name     = eyeball
+version  = 1.0
+title    = Eyeball
+category = games
+shelf    = Design
+summary  = How good is your eye, in pixels?
+about    = Put a dot in the very middle, make a box exactly square, cut a line at a third, set text in the center of a button, find the right angle, make two grays the same. Ten tasks, no tools, and at the end it tells you by how much you were off.
+program  = eyeball.c

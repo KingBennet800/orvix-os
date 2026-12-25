@@ -1,0 +1,9 @@
+name     = ant
+version  = 1.0
+title    = Ant
+category = apps
+shelf    = Toys
+summary  = It turns left, it turns right, it builds
+about    = Langton's ant. On white it turns right, on color left, and it changes the square it leaves. For ten thousand steps it makes a mess, and then, all at once, it builds a road. Click to put more ants in; the letters choose what they do with more colors.
+program  = ant.c
+memory   = 1024

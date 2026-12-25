@@ -1,0 +1,8 @@
+name     = kaleido
+version  = 1.0
+title    = Kaleidoscope
+category = apps
+shelf    = Toys
+summary  = Draw one line, and get twelve
+about    = Draw with the mouse, and mirrors all around do the same. Choose how many mirrors there are and how thick the pen is; the color changes as you go. U takes the last line back, N clears it, and P lets it draw by itself.
+program  = kaleido.c

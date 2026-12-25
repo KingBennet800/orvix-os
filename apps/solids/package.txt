@@ -1,0 +1,8 @@
+name     = solids
+version  = 1.0
+title    = Solids
+category = apps
+shelf    = Create
+summary  = Turn a cube, a gem or a ring in your hand
+about    = Eleven bodies, from the five that Plato knew to a ring and a ball. Drag to turn one, the wheel makes it larger, and it goes on turning when you let go. Show it solid, as wire or as points, with a light that comes from the upper left.
+program  = solids.c

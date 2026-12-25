@@ -8,11 +8,13 @@
  * desktop shows between them.
  *
  * Every application is here, whether the dock keeps it or not. "Edit dock"
- * says which it keeps.
+ * says which it keeps. If they are too many for the screen, the slab scrolls,
+ * a row at a time.
  */
 #include "gui.h"
 #include "find.h"
 #include "start.h"
+#include "store.h"
 #include "update.h"
 
 #define ST_BAR   52			/* how high the long ones are */
@@ -22,7 +24,7 @@
 #define ST_PAD   10
 #define ST_LABEL 24
 #define ST_MS    190
-#define ST_MOST  48
+#define ST_MOST  (20 + STORE_MAX)
 
 static int is_open, editing;
 static int sel = -1;			/* an application, or after them a
@@ -33,6 +35,7 @@ static struct search s;
 
 static struct rect slab[3];
 static int cell_w, cell_h, cols, labels, n;
+static int roll, roll_most;		/* rows that are above the first shown */
 static struct { u8 id, col, row; int x, y; } cell[ST_MOST];
 
 static const char *const group_name[] = { "work", "play", "computer" };
@@ -67,10 +70,63 @@ static int place(int c, int with_labels)
 	return row + 1;
 }
 
+/* Is there room for a row this far down? Its name may be cut off no more
+ * than the application itself. */
+static int shows(int y)
+{
+	return y >= slab[1].y && y + cell_h <= slab[1].y + slab[1].h;
+}
+
+static int row_y(int row)		/* with its name, if it has one */
+{
+	int i;
+
+	for (i = 0; i < n && cell[i].row != row; i++)
+		;
+	return i == n ? 0 : cell[i].y - (!i || rail_group(cell[i].id) !=
+					 rail_group(cell[i - 1].id) ?
+					 ST_LABEL : 0);
+}
+
+/* Move all of them up, by as many rows as have been scrolled past. */
+static void scroll(int rows)
+{
+	int top = slab[1].y + ST_PAD, i, by;
+	int last = row_y(rows - 1);
+
+	for (roll_most = 0; roll_most < rows - 1 && last + cell_h + ST_LABEL -
+	     row_y(roll_most) > slab[1].h - ST_PAD * 2; roll_most++)
+		;
+	if (roll > roll_most)
+		roll = roll_most;
+	if (roll < 0)
+		roll = 0;
+	by = row_y(roll) - top;
+	for (i = 0; i < n; i++)
+		cell[i].y -= by;
+}
+
+static void layout(void);
+
+/* So that the chosen one can be seen. */
+static void follow(void)
+{
+	if (sel < 0 || sel >= n || !roll_most)
+		return;
+	while (roll > cell[sel].row)
+		roll--;
+	for (layout(); !shows(cell[sel].y) && roll < roll_most; layout())
+		roll++;
+}
+
 static void layout(void)
 {
-	int W = fb_width() - 24 < 620 ? fb_width() - 24 : 620;
-	int x = (fb_width() - W) / 2, i, c, l, rows = 1, room, last = -1, y;
+	int many = store_have() > 24;		/* they get a wider one */
+	int W = many ? 860 : 620, x, i, c, l, rows = 1, room, last = -1, y;
+
+	if (W > fb_width() - 24)
+		W = fb_width() - 24;
+	x = (fb_width() - W) / 2;
 
 	slab[2] = (struct rect){ x, DOCK_Y - ST_GAP - ST_BAR, W, ST_BAR };
 	room = slab[2].y - ST_GAP * 2 - ST_BAR - 12 - ST_PAD * 2;
@@ -78,17 +134,24 @@ static void layout(void)
 	/* The roomiest way that fits on this screen. */
 	cell_h = 0;
 	for (l = 1; l >= 0 && cell_h < 72; l--)
-		for (c = 6; c <= 8 && cell_h < 72; c++) {
+		for (c = many ? W / 90 : 6; c <= (many ? W / 78 : 8) &&
+		     cell_h < 72; c++) {
 			rows = place(c, l);
 			cell_h = (room - (l ? 3 * ST_LABEL : 0)) / rows;
 		}
 	if (cell_h > 84)
 		cell_h = 84;
-	if (cell_h < 44)
-		cell_h = 44;
+	roll_most = 0;
+	if (cell_h < 60) {			/* too many: it scrolls */
+		cell_h = 78;
+		rows = place(many ? W / 86 : 7, 1);
+		roll_most = 1;
+	}
 	cell_w = (W - ST_INSET * 2 - ST_PAD * 2) / cols;
 
 	i = rows * cell_h + ST_PAD * 2 + (labels ? 3 * ST_LABEL : 0);
+	if (roll_most)
+		i = room + ST_PAD * 2;
 	slab[1] = (struct rect){ x + ST_INSET, slab[2].y - ST_GAP - i,
 				 W - ST_INSET * 2, i };
 	slab[0] = (struct rect){ x, slab[1].y - ST_GAP - ST_BAR, W, ST_BAR };
@@ -103,6 +166,10 @@ static void layout(void)
 		cell[i].x = slab[1].x + ST_PAD + cell[i].col * cell_w;
 		cell[i].y = y + cell[i].row * cell_h;
 	}
+	if (roll_most)
+		scroll(rows);
+	else
+		roll = 0;
 }
 
 static int found_rows(void)
@@ -161,6 +228,7 @@ void start_show(void)
 	is_open = 1;
 	editing = 0;
 	sel = -1;
+	roll = 0;
 	s.text[0] = '\0';
 	s.n = 0;
 	unfolding = !cpu_light();
@@ -261,7 +329,7 @@ static void draw_badge(int x, int y, int on)
 
 static void draw_apps(void)
 {
-	int i, last = -1, size = cell_h - 32;
+	int i, last = -1, size = cell_h - 32, r;
 
 	if (size > 46)
 		size = 46;
@@ -273,11 +341,12 @@ static void draw_apps(void)
 		const char *name = rail_entry(id);
 		int gap = (cell_h - size - UI_LINE) / 2, w;
 
-		if (labels && g != last && g >= 0 && g < 3)
+		if (labels && g != last && g >= 0 && g < 3 &&
+		    (!roll_most || (y - ST_LABEL >= slab[1].y && shows(y))))
 			ui_eyebrow(slab[1].x + ST_PAD + 12, y - ST_LABEL + 8,
 				   group_name[g], C_TEXT_3);
 		last = g;
-		if (!name)
+		if (!name || (roll_most && !shows(y)))
 			continue;
 		if (i == sel)
 			fb_round_rect_aa(x + 2, y + 1, cell_w - 4, cell_h - 2,
@@ -291,6 +360,11 @@ static void draw_apps(void)
 		if (editing)
 			draw_badge(cx + size / 2, y + gap + 3,
 				   dock_keeps(id));
+	}
+	if (roll_most) {
+		r = cell[n - 1].row + 1;
+		ui_scrollbar(slab[1].x + slab[1].w - 15, slab[1].y + ST_PAD,
+			     slab[1].h - ST_PAD * 2, roll, r, r - roll_most);
 	}
 }
 
@@ -481,6 +555,8 @@ void start_key(int key)
 		sel = -1;
 		break;
 	}
+	if (!typing())
+		follow();
 	repaint();
 }
 
@@ -507,7 +583,8 @@ static int at(int mx, int my)
 		       s.top + i < s.n ? s.top + i : -1;
 	}
 	for (i = 0; i < n; i++)
-		if (ui_hit(mx, my, cell[i].x, cell[i].y, cell_w, cell_h))
+		if (ui_hit(mx, my, cell[i].x, cell[i].y, cell_w, cell_h) &&
+		    (!roll_most || shows(cell[i].y)))
 			return i;
 	return -1;
 }
@@ -561,8 +638,15 @@ void start_wheel(int notches)
 {
 	int most = s.n - found_rows();
 
-	if (!typing())
+	if (!typing()) {
+		if (!roll_most)
+			return;
+		roll -= notches;
+		sel = -1;
+		layout();
+		repaint();
 		return;
+	}
 	s.top -= notches;
 	if (s.top > most)
 		s.top = most;

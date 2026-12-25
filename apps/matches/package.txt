@@ -1,0 +1,8 @@
+name     = matches
+version  = 1.0
+title    = Matches
+category = games
+shelf    = Cards and board
+summary  = Do not take the last one
+about    = Rows of matches lie on the table. Take as many as you like, but from one row only, and whoever has to take the last one loses. Click the match from which on you want them. There is a way to win every time, if you begin right. Orvix knows it, mostly.
+program  = matches.c

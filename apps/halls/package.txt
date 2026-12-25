@@ -1,0 +1,9 @@
+name     = halls
+version  = 1.0
+title    = Halls
+category = games
+shelf    = Arcade
+summary  = Find the way out, seen from the inside
+about    = A maze again, but this time you are in it. Up and Down walk, Left and Right turn. Pick up the lights that lie around and find the green door. M shows the map of where you have been. Every maze is a new one, and larger.
+program  = halls.c
+memory   = 1024

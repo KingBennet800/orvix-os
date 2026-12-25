@@ -1,0 +1,8 @@
+name     = worldclock
+version  = 1.0
+title    = World Clock
+category = apps
+shelf    = Every day
+summary  = What time is it over there?
+about    = Thirty cities. Say which one you are in, and it shows the time in all those you have picked, whether it is day or night there, and if it is already tomorrow. Drag the line of hours to find a time that suits everybody. It knows about summer time.
+program  = worldclock.c

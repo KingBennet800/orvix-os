@@ -1,0 +1,8 @@
+name     = cannons
+version  = 1.0
+title    = Cannons
+category = games
+shelf    = Arcade
+summary  = Two cannons, a hill, and some wind
+about    = You and Orvix take turns over the hills. Left and Right turn the barrel, Up and Down set how hard, Space fires; or drag from the cannon. The wind is another one for each shot. Hitting the ground digs a hole in it. T is for a second player.
+program  = cannons.c

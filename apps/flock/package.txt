@@ -1,0 +1,8 @@
+name     = flock
+version  = 1.0
+title    = Flock
+category = apps
+shelf    = Toys
+summary  = Birds that only mind their neighbors
+about    = Every bird does three things: it keeps a little away from the others, flies where they fly, and stays with them. That is all, and it is a flock. Click to scare them, and turn each of the three rules up and down to see what becomes of it.
+program  = flock.c

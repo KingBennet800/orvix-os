@@ -2,6 +2,7 @@ name     = doom
 version  = 1.0
 title    = Doom
 category = games
+shelf    = Arcade
 summary  = The first episode of the 1993 classic
 about    = Knee-Deep in the Dead, nine levels, with sound and music. Arrow keys or W A S D to walk, F or Ctrl or the mouse button to shoot, Space or E to open doors, Shift to run, 1 to 7 for weapons, Tab for the map and Esc for the menu, where you can save. By id Software; the engine is free software and the episode is the shareware they gave away.
 program  = engine/*.c port.c snd.c libc.c wad.S

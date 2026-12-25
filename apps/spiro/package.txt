@@ -1,0 +1,8 @@
+name     = spiro
+version  = 1.0
+title    = Spiro
+category = apps
+shelf    = Toys
+summary  = Wheels in wheels, and a pen in one
+about    = A small wheel rolls inside a big one, with a pen in it, and draws a rosette. Change the size of the wheels and where the pen is, with the buttons or the arrow keys, and N picks something by itself. The colors go round with it.
+program  = spiro.c

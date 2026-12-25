@@ -1,0 +1,8 @@
+name     = breathe
+version  = 1.0
+title    = Breathe
+category = apps
+shelf    = Every day
+summary  = In, hold, out. A minute for yourself
+about    = A circle that grows and shrinks. Breathe in while it grows, hold, and breathe out while it shrinks. Three rhythms: even, square, and four, seven, eight to fall asleep. It counts your minutes, and plays a soft tone if you want to close your eyes.
+program  = breathe.c

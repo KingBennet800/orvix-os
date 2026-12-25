@@ -1,0 +1,9 @@
+name     = parking
+version  = 1.0
+title    = Parking
+category = games
+shelf    = Puzzles
+summary  = Let the red car out
+about    = The red car wants out on the right, and the others stand in its way. Each goes only forward and back. Drag them, or click one and use the arrow keys. Every level is made here and has been solved before you see it: the number says in how few moves.
+program  = parking.c
+memory   = 1400

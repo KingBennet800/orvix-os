@@ -1,0 +1,8 @@
+name     = hexes
+version  = 1.0
+title    = Hexes
+category = games
+shelf    = Design
+summary  = Which color is #d95f3a?
+about    = You see six digits and have to find the color they belong to. It begins with three that are far apart, and they get closer and more with every one you have right. How far do you get before the third mistake? You will read hex codes like words after a while.
+program  = hexes.c

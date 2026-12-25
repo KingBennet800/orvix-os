@@ -1,0 +1,9 @@
+name     = road
+version  = 1.0
+title    = Road
+category = games
+shelf    = Arcade
+summary  = Down the road, and past everybody
+about    = Up drives, Down brakes, Left and Right steer. Stay on the road, for the grass is slow, and mind the others, for they are not as fast as you. Every checkpoint gives some more seconds. How far do you get?
+program  = road.c
+memory   = 1024

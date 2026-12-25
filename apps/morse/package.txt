@@ -1,0 +1,8 @@
+name     = morse
+version  = 1.0
+title    = Morse
+category = apps
+shelf    = Learn
+summary  = Dots and dashes, both ways
+about    = Type, and hear it in Morse, as slowly as you like. Or turn it around: tap with the key that is drawn there, short and long, and see which letters come of it. Practice plays a letter and waits until you know it.
+program  = morse.c

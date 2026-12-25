@@ -1,0 +1,8 @@
+name     = pool
+version  = 1.0
+title    = Pool
+category = games
+shelf    = Arcade
+summary  = A table, ten balls, and a cue
+about    = Drag back from the white ball and let go; the line shows where it goes first. Put all nine into the pockets with as few shots as you can. If the white one goes in, it costs a shot and comes back to its spot.
+program  = pool.c

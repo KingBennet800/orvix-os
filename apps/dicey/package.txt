@@ -1,0 +1,8 @@
+name     = dicey
+version  = 1.0
+title    = Five Dice
+category = games
+shelf    = Cards and board
+summary  = Three throws for each of thirteen lines
+about    = Throw five dice up to three times, keeping the ones you click, and write the result in one of thirteen lines. Every line is used once, so choose well: it shows what each would give. 63 or more in the upper six earns 35 besides. Space throws, 1 to 5 keeps.
+program  = dicey.c
