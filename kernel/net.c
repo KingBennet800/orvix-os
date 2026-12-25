@@ -149,6 +149,11 @@ static void arp_in(const u8 *a, u32 n)
 	 * taking anybody's word unasked is how one machine on a network
 	 * impersonates another. */
 	e = from && get16(a + 6) == 2 ? arp_find(from) : NULL;
+	/* Somebody known stays who they are for as long as they answer, so
+	 * being quicker than the router at a later question gets nobody
+	 * anywhere. If it was replaced, arp_route() forgets the old one. */
+	if (e && e->known && memcmp(e->mac, a + 8, 6))
+		e = NULL;
 	if (e && e->asked && to == my_ip && !(a[8] & 1)) {
 		memcpy(e->mac, a + 8, 6);
 		e->known = 1;
@@ -192,14 +197,21 @@ static void arp_route(u32 ip, u32 n)
 		memset(e, 0, sizeof(*e));
 		e->ip = ip;
 	}
+	/* Check on it now and then, while still using it. After five questions
+	 * a second apart with no answer it is gone, and whoever has the
+	 * address now is asked for afresh. */
+	if (e->known && past(e->at + 60000)) {
+		if (e->tries >= 5) {
+			e->known = e->tries = 0;
+		} else {
+			e->tries++;
+			e->at = timer_ms() - 59000;
+			e->asked = 1;
+			arp_send(1, NULL, ip);
+		}
+	}
 	if (e->known) {
 		eth_send(pkt, e->mac, ETH_IP, n);
-		/* Check on it now and then, while still using it. */
-		if (!past(e->at + 60000))
-			return;
-		e->at = timer_ms() - 30000;
-		e->asked = 1;
-		arp_send(1, NULL, ip);
 		return;
 	}
 	memcpy(e->held, pkt, n);

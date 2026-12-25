@@ -211,12 +211,21 @@ static void tcp_say(struct tcb *t, u32 seq, u32 ack, int flags, u32 at, u32 n)
 	send_ip(t->ip, my_ip, 6, b, 20 + n);
 }
 
-/* The router answers at once, so that anybody else is too late. */
+/* When it is asked where the router is for the first time, the router is the
+ * quickest. When it is asked again a stranger may be quicker still. */
+static const u8 evil[6] = { 2, 6, 6, 6, 6, 6 }, new_mac[6] = { 2, 0, 0, 0, 0, 3 };
+static const u8 *router = its_mac;
 static void tick(u32 ms)
 {
+	struct arp *e;
 	clock_ms += ms;
+	if (asked && (e = arp_find(GW)) && !e->known) { asked = 0; arp_say(2, GW, router); }
 	net_poll();
-	if (asked) { asked = 0; arp_say(2, GW, its_mac); }
+	if (asked) {
+		asked = 0;
+		if ((e = arp_find(GW)) && e->known && odds(2)) arp_say(2, GW, evil);
+		arp_say(2, GW, router);
+	}
 }
 
 int main(int argc, char **argv)
@@ -289,7 +298,7 @@ int main(int argc, char **argv)
 			if (what == 5) tcp_say(t, t->rcv, t->nxt + 1 + rnd() % 100000, F_ACK, rnd(), 500);
 			if (what == 6) tcp_say(t, t->rcv, t->una - 20000 - rnd() % 100000, F_ACK, rnd(), 500);
 			if (what == 7) tcp_say(t, rnd() << 8, t->nxt, F_SYN, 0, 0);
-			if (what == 8) { u8 evil[6] = { 2, 6, 6, 6, 6, 6 }; arp_say(1 + (int)(rnd() % 2), GW, evil); }
+			if (what == 8) { arp_say(1 + (int)(rnd() % 2), GW, evil); }
 			if (what == 9) tcp_send(h, buf, rnd() % 3000);
 			if (what == 10) { u8 b[64]; for (k = 0; k < 64; k++) b[k] = (u8)rnd(); send_ip(FARM, US, 1, b, 8 + rnd() % 56); }
 			if (what == 11) { u8 b[64]; for (k = 0; k < 64; k++) b[k] = (u8)rnd(); send_raw(b, 60); }
@@ -312,6 +321,13 @@ int main(int argc, char **argv)
 		if (odds(2)) tcp_say(t, start + got, t->nxt, F_ACK | F_FIN, 0, 0);
 		tick(10);
 		if (odds(2)) tick(9000);
+	}
+	/* The router is changed for another one, with the same address. */
+	router = new_mac;
+	for (r = 0; r < 300; r++) { u32 ip; char name[40]; snprintf(name, sizeof(name), "n%d.example.test", r); dns_lookup(name, &ip); tick(700); }
+	{
+		struct arp *e = arp_find(GW);
+		if (!e || !e->known || memcmp(e->mac, new_mac, 6)) { printf("lost the router\n"); return 1; }
 	}
 	printf("ok %d KB, %d whole\n", moved, whole);
 	return 0;
