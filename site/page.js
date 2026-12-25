@@ -101,6 +101,8 @@
   var note = $('#note'), noteWas = note.innerHTML;
   M.onkept = function (app) { note.innerHTML = '<b></b> is locked in the demo. <a href="#install">Put Orvix on a computer</a> and it opens. It is free.'; $('b', note).textContent = app; };
   M.onfull = function () { note.textContent = 'Everything is unlocked, until it restarts.'; };
+  M.onplay = function (on) { note.innerHTML = on ? '<span class="mou"><b>Arrow keys</b> or <b>W A S D</b> to walk, <b>F</b> to shoot, <b>E</b> opens doors, <b>Esc</b> for the menu.</span><span class="tch">Full screen has the buttons to play it with.</span>' : noteWas; };
+  $('[data-doom]').addEventListener('click', M.play);
   $('#again').addEventListener('click', function () { note.innerHTML = noteWas; });
   $$('[data-type]').forEach(function (b) { b.addEventListener('click', function () { M.type(b.dataset.type); }); });
 
@@ -127,6 +129,55 @@
     }
     setColour(r.bottom < innerHeight * .5 ? 0 : seq[now]);
   }
+
+  /* ------------------------------------------------------------- Doom
+     Its own way from one picture to the next: 160 columns, each let go a little after its neighbour, falling
+     faster until they fall eight lines at a time. Here the scroll is the clock. */
+  var pit = $('#doom'), play = $('#play'), mc = $('#melt'), mg = mc.getContext('2d'), top2 = document.createElement('canvas'), desk, melted = -1, fall = [];
+  (function () {
+    var y = -Math.floor(Math.random() * 16), i, y0, r;
+    for (i = 0; i < 160; i++) {
+      if (i) y = Math.min(0, Math.max(-15, y + Math.floor(Math.random() * 3) - 1));
+      for (r = [], y0 = y; r.length < 46;) { r.push(Math.max(0, y0)); y0 += y0 < 0 ? 1 : y0 < 16 ? y0 + 1 : 8; }
+      fall.push(r);
+    }
+  })();
+  /* The desktop, and what is written on it, as one picture: it all has to melt. */
+  function desktop(w, h) {
+    var c = top2.getContext('2d'), d = w / mc.clientWidth, s = Math.max(w / desk.width, h * (phone ? .72 : 1) / desk.height), y = h - desk.height * s;
+    var css = getComputedStyle($('h2', pit)), size = parseFloat(css.fontSize) * d, copy = $('.doom__copy'), X = copy.offsetLeft * d, Y = copy.offsetTop * d;
+    var line = phone ? ['Everybody asks', 'the same thing.'] : ['Everybody', 'asks the', 'same thing.'], room = phone ? w - X * 2 : desk.width * s * .385 - X, wide = 0;
+    top2.width = w; top2.height = h;
+    c.fillStyle = '#82263e'; c.fillRect(0, 0, w, h); c.drawImage(desk, phone ? w * .1 - desk.width * s * .397 : 0, y, desk.width * s, desk.height * s);
+    if (y > 0) { var g2 = c.createLinearGradient(0, y - 1, 0, y + h * .09); g2.addColorStop(0, '#82263e'); g2.addColorStop(1, 'rgba(130,38,62,0)'); c.fillStyle = g2; c.fillRect(0, y - 1, w, h * .09 + 1); }
+    var set = function () { c.font = '800 ' + size + 'px ' + css.fontFamily; if ('letterSpacing' in c) c.letterSpacing = (-.042 * size) + 'px'; };
+    set(); line.forEach(function (l) { wide = Math.max(wide, c.measureText(l).width); });
+    size *= Math.min(1, room / wide); set();
+    c.fillStyle = '#f7f5f0'; c.textBaseline = 'top'; line.forEach(function (l, i) { c.fillText(l, X, Y + size * .98 * i); });
+  }
+  function melt() {
+    if (still) { mc.style.display = 'none'; return; }
+    if (near(pit, 1.2) && !desk) { desk = new Image(); desk.src = 'assets/theme/vermilion' + (phone ? '-m' : '') + '.webp?22'; }
+    if (!near(pit, 0)) { if (!play.paused) play.pause(); return; }
+    var p = P(pit), t = clamp((p - .2) / .44) * 45, d = Math.min(devicePixelRatio || 1, 2), w = Math.round(mc.clientWidth * d), h = Math.round(mc.clientHeight * d);
+    if (t > .5 && !play.src && !save) { play.src = 'assets/doom/play.' + (play.canPlayType('video/mp4; codecs="avc1.640016"') ? 'mp4' : 'webm'); }
+    if (play.src && play.paused && t > .5) { var going = play.play(); if (going) going.catch(function () {}); }
+    if (!desk || !desk.complete || !desk.width) return;
+    var sized = mc.width !== w || mc.height !== h, ok = document.fonts.status === 'loaded';
+    if (sized || !top2.done !== !ok) { mc.width = w; mc.height = h; desktop(w, h); top2.done = ok; melted = -1; }
+    if (t === melted) return; melted = t;
+    mg.clearRect(0, 0, w, h);
+    if (t >= 45) return;
+    if (!t) { mg.drawImage(top2, 0, 0); return; }
+    for (var i = 0, n = Math.floor(t), f = t - n; i < 160; i++) {
+      var y = (fall[i][n] + (fall[i][Math.min(45, n + 1)] - fall[i][n]) * f) * h / 200, x = Math.round(i * w / 160), x2 = Math.round((i + 1) * w / 160);
+      if (y < h) mg.drawImage(top2, x, 0, x2 - x, h - y, x, y, x2 - x, h - y);
+    }
+  }
+  $('#playdoom').addEventListener('click', function (e) {
+    e.preventDefault(); M.play();
+    scrollTo({ top: box.getBoundingClientRect().top + scrollY + (box.offsetHeight - innerHeight) * .82, behavior: 'instant' });
+  });
 
   /* ------------------------------------------------------------- the rail */
   var links = $$('.rail>a[href]:not(.rail__mark)'), here = $('.rail__here'), secs = links.map(function (a) { return $(a.getAttribute('href')); }), cur = -2;
@@ -182,7 +233,7 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (document.hidden) return;
-    folds(now); rail(); colours();
+    folds(now); rail(); colours(); melt();
     if (near(box, 1.1) && M.state === 'off' && !M.asked) { M.asked = true; if (phone || low || save || typeof DecompressionStream === 'undefined') { $('#power').hidden = false; $('#log').textContent = 'Off'; } else M.start(); }
     if (near(box, .1)) draw();
     var see = near(box, 0); if (see !== live) { live = see; M.visible(see); if (!see) M.release(); }

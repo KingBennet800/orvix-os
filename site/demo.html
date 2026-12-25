@@ -47,6 +47,7 @@
         <h1>Try Orvix.</h1>
         <p><span class="mou">Press the three lines on the dock. Drag a window.</span><span class="tch">Tap around. In full screen you can drag, too.</span> Or have a go at one of these:</p>
         <div class="tries">
+          <button type="button" class="tries__doom" data-doom><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.500v13l11-6.500z"/></svg>Play Doom</button>
           <button type="button" data-type="help">Type <code>help</code></button>
           <button type="button" data-type="set look.accent teal"><span class="mou">Turn it teal</span><span class="tch">Teal</span></button>
           <button type="button" data-type="set look.theme ink"><span class="mou">Dim the windows</span><span class="tch">Dark</span></button>
@@ -90,12 +91,15 @@
   var $ = function (s) { return document.querySelector(s); }, M = window.OrvixMachine, note = $('#note'), was = note.innerHTML;
   M.onkept = function (app) { note.innerHTML = '<b></b> is locked in the demo. <a href="/install">Put Orvix on a computer</a> and it opens. It is free.'; $('#note b').textContent = app; };
   M.onfull = function () { note.textContent = 'Everything is unlocked, until it restarts.'; };
+  M.onplay = function (on) { note.innerHTML = on ? '<span class="mou"><b>Arrow keys</b> or <b>W A S D</b> to walk, <b>F</b> to shoot, <b>E</b> opens doors, <b>1</b> to <b>7</b> for weapons, <b>Esc</b> for the menu.</span><span class="tch">Full screen has the buttons to play it with.</span>' : was; };
+  $('[data-doom]').addEventListener('click', M.play);
   $('#again').addEventListener('click', function () { note.innerHTML = was; });
   document.querySelectorAll('[data-type]').forEach(function (b) { b.addEventListener('click', function () { M.type(b.dataset.type); }); });
   document.addEventListener('visibilitychange', function () { M.visible(!document.hidden); });
   M.visible(!document.hidden);
   if (typeof DecompressionStream === 'undefined') { $('#log').textContent = 'This needs a newer browser'; note.textContent = 'The demo needs a newer browser than this one.'; }
   else if (navigator.connection && navigator.connection.saveData) $('#power').hidden = false;
+  else if (/^#doom$/.test(location.hash)) M.play();
   else M.start();
 })();
 </script>
