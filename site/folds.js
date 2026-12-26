@@ -47,7 +47,7 @@
     var u = {}; ['R', 'T', 'L', 'S0', 'S1', 'P', 'A', 'O'].forEach(function (n) { u[n] = gl.getUniformLocation(p, n); });
     return {
       draw: function (o) {
-        var d = Math.min(window.devicePixelRatio || 1, 1.5), w = Math.round(cv.clientWidth * d), h = Math.round(cv.clientHeight * d);
+        var d = Math.min(window.devicePixelRatio || 1, 1.5) * Folds.fine, w = Math.round(cv.clientWidth * d), h = Math.round(cv.clientHeight * d);
         if (!w || !h) return;
         if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; gl.viewport(0, 0, w, h); }
         /* A tall screen shows a slice of the picture, not a squeezed one. */
@@ -59,5 +59,6 @@
       }
     };
   }
+  Folds.fine = 1;
   window.OrvixFolds = Folds;
 })();
