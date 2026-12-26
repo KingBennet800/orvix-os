@@ -240,8 +240,7 @@ int  sheet_sum(const char *s, struct dec *out);	/* 1 if it was one */
 void clock_poll(void);			/* once a second, for the alarm */
 void clock_timer(u32 ms);
 
-/* gui.c: a word in the corner of the screen, with a ring or without */
-void gui_notice(const char *head, const char *body, int rings);
+/* gui.c: what is on the dock and in the Start menu */
 int         rail_entries(void);
 const char *rail_entry(int i);		/* NULL if it is not on the rail */
 void        rail_reveal(int i);

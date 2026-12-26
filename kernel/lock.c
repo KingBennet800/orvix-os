@@ -12,6 +12,7 @@
 #include "net.h"
 #include "lock.h"
 #include "start.h"
+#include "notes.h"
 
 #define CONF  "lock.conf"
 #define LONG  32			/* a password, at most */
@@ -527,7 +528,8 @@ static void finish(struct window *w, int remove)
 	else
 		gui_notice(remove ? "No password" : had ? "Password changed" :
 			   "Password set", remove ? "Orvix starts without one."
-			   : "Alt-L locks. So does starting Orvix.", 0);
+			   : "Alt-L locks. So does starting Orvix.", NOTE_PASSING,
+			   NULL);
 }
 
 static void making_click(struct window *w, int x, int y, int down, int dbl)

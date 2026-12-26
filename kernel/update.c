@@ -30,6 +30,7 @@
 #include "net.h"
 #include "gui.h"
 #include "update.h"
+#include "notes.h"
 
 #define DEFAULT_ADDRESS \
 	"https://raw.githubusercontent.com/KingBennet800/orvix-os/updates/" \
@@ -56,6 +57,7 @@
 enum { ST_IDLE, ST_ASK, ST_FETCH, ST_WRITE, ST_CHECK };
 
 static int  state, install, by_hand, pending, ready;
+static int  skipped;			/* the last one, since it failed */
 static u32  next_at, born;
 static int  polled;
 static int  on_trial, proven;
@@ -380,6 +382,7 @@ static void read_text(void)
 		snprintf(b, sizeof(b), "Version %s is available", version);
 		pending = 1;
 		done(b);
+		gui_notice("There is a new Orvix", b, NOTE_PLAIN, ":Updates");
 		return;
 	}
 	url_join(address, file, url, sizeof(url));
@@ -506,6 +509,7 @@ static void step_disk(void)
 	snprintf(b, sizeof(b), "Version %s is installed, and starts next time",
 		 version);
 	done(b);
+	gui_notice("Orvix is updated", b, NOTE_PLAIN, ":Updates");
 }
 
 static void step_web(void)
@@ -541,6 +545,9 @@ void update_poll(void)
 		polled = 1;
 		born = now;
 		next_at = now + FIRST_CHECK;
+		if (skipped)
+			gui_notice("The update did not work", line, NOTE_PLAIN,
+				   ":Updates");
 	}
 	if (!proven && now - born >= PROVEN)
 		update_settle();
@@ -581,7 +588,7 @@ void update_init(void)
 	serial_puts("[orvix] update: ");
 	serial_puts(line);
 	serial_puts("\n");
-	pending = 1;
+	pending = skipped = 1;
 }
 
 int update_from(const char *url)

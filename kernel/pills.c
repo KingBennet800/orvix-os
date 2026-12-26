@@ -14,13 +14,14 @@
 #include "start.h"
 #include "update.h"
 #include "desks.h"
+#include "notes.h"
 
 #define SIGN 24				/* each is as big as this */
 #define PAD  18
 #define GAP  12
 
 enum { SIGN_NET, SIGN_SOUND, SIGN_MOON, SIGN_DROP, SIGN_NEW, SIGN_CAPS,
-       SIGN_DESKS };
+       SIGN_DESKS, SIGN_BELL };
 
 /* ------------------------------------------------------------------ *
  * The signs
@@ -109,6 +110,23 @@ static int sign_at(int kind, int how, int x, int y)
 				return i == how ? 2 : 1;
 		}
 		return 0;
+	case SIGN_BELL:			/* how: struck out */
+		if (how) {
+			d = x - y;
+			if (d > -75 && d < 75 && x > 270 && x < 1170)
+				return 2;
+			if (d > -190 && d < 190)
+				return 0;
+		}
+		d = x < 720 ? 720 - x : x - 720;
+		if (ring(d, y - 1130, 0, 130) && y > 1130)
+			return 2;
+		if (ring(d, y - 300, 0, 85))
+			return 2;
+		if (y < 960)
+			return (y >= 640 ? d < 330 : ring(d, y - 640, 0, 330))
+			       ? 2 : 0;
+		return y < 1060 && d < 330 + (y - 960) * 13 / 10 ? 2 : 0;
 	default:			/* capitals */
 		d = x < 720 ? 720 - x : x - 720;
 		if (y >= 200 && y < 720)
@@ -153,6 +171,11 @@ static void sign(int kind, int how, int x, int y, u32 ink, u32 round)
 			p[i] >>= 24;
 	}
 	kfree(buf);
+}
+
+void pill_bell(int struck, int x, int y, u32 ink)
+{
+	sign(SIGN_BELL, struck, x, y, ink, 0);
 }
 
 /* ------------------------------------------------------------------ *
@@ -209,9 +232,12 @@ static int clock_w(int with_date)
 
 static int caps_shown(void) { return cfg(S_CAPS) && kbd_caps(); }
 
+static int bell_shown(void) { return notes_unread() || cfg(S_QUIET); }
+
 static int status_w(void)
 {
-	int n = 2 + !!update_pending() + caps_shown() + desks_in_use();
+	int n = 2 + !!update_pending() + caps_shown() + desks_in_use() +
+		bell_shown();
 
 	return PAD * 2 + n * SIGN + (n - 1) * GAP + 4;
 }
@@ -259,7 +285,8 @@ int pills_changed(void)
 	static int was = -1;
 	int is = net_state() | cfg(S_VOLUME) << 4 | !!update_pending() << 8 |
 		 kbd_caps() << 9 | !!update_busy() << 10 |
-		 gui_desk() << 11 | desks_in_use() << 13;
+		 gui_desk() << 11 | desks_in_use() << 13 |
+		 cfg(S_QUIET) << 14 | notes_unread() << 15;
 
 	if (is == was)
 		return 0;
@@ -309,6 +336,13 @@ void pills_draw(int hot)
 		sign(SIGN_DESKS, gui_desk(), x, y, ink, round);
 		x += SIGN + GAP;
 	}
+	if (bell_shown()) {
+		ink = glass_ink(x, y, SIGN, SIGN, C_TEXT, &round);
+		sign(SIGN_BELL, cfg(S_QUIET), x, y, ink, round);
+		if (notes_unread())
+			fb_circle(x + SIGN - 4, y + 5, 4, C_ACCENT, 255);
+		x += SIGN + GAP;
+	}
 	if (caps_shown()) {
 		ink = glass_ink(x, y, SIGN, SIGN, C_TEXT, &round);
 		sign(SIGN_CAPS, 0, x, y, ink, round);
@@ -342,7 +376,7 @@ void pills_draw(int hot)
 enum { Q_NET, Q_NEW, Q_DARK, Q_GLASS, Q_VOLUME, Q_MORE, Q_DESKS,
        Q_ALL };
 
-static int is_open, sel = -1, sliding, holding;
+static int is_open, sel = -1, sliding, holding, in_notes;
 static int hot_desk;			/* the pointer is on that */
 static int before_dark;			/* the theme to go back to */
 
@@ -368,6 +402,8 @@ void quick_show(void)
 {
 	start_hide();
 	is_open = 1;
+	notes_open(1);
+	in_notes = 0;
 	sel = -1;
 	sliding = 0;
 	gui_invalidate();
@@ -377,6 +413,8 @@ void quick_hide(void)
 {
 	if (is_open)
 		gui_invalidate();
+	notes_open(0);
+	in_notes = 0;
 	if (holding)
 		desks_press(0, 0, -99, -99);	/* lets go of it */
 	is_open = sliding = holding = 0;
@@ -448,6 +486,7 @@ void quick_draw(void)
 
 	if (!is_open)
 		return;
+	notes_draw();
 	quick_rect(&r);
 	if (cfg(S_SHADOWS))
 		fb_shadow(r.x, r.y, r.w, r.h, Q_R, 22, 8);
@@ -573,6 +612,8 @@ void quick_hover(int mx, int my)
 
 	struct rect r;
 
+	if (!sliding && !holding && notes_hover(mx, my))
+		return;
 	part(Q_DESKS, &r);
 	if (sliding) {
 		slide(mx);
@@ -597,6 +638,9 @@ int quick_press(int mx, int my)
 	struct rect r;
 	int i = at(mx, my);
 
+	in_notes = 0;
+	if (notes_press(mx, my))
+		return 1;
 	quick_rect(&r);
 	if (!ui_hit(mx, my, r.x, r.y, r.w, r.h))
 		return 0;
@@ -629,6 +673,14 @@ void quick_release(void)
 
 int quick_key(int key)
 {
+	if (in_notes && key != 27 && key != '\t') {
+		in_notes = notes_key(key);
+		return 1;
+	}
+	if (key == KEY_UP && sel == Q_DESKS && notes_enter()) {
+		in_notes = 1;
+		sel = -1;
+	}
 	switch (key) {
 	case 27:
 		quick_hide();
@@ -641,10 +693,11 @@ int quick_key(int key)
 		sel = (sel + 1) % Q_ALL;
 		break;
 	case KEY_UP:
-		if (sel == Q_DESKS)
+		if (in_notes)
 			break;
 		sel = sel < 0 || sel == Q_MORE ? sel < 0 ? Q_MORE : Q_VOLUME :
-		      sel == Q_VOLUME ? Q_DARK : sel >= 2 ? sel - 2 : Q_DESKS;
+		      sel == Q_VOLUME ? Q_DARK : sel == Q_DESKS ? Q_DESKS
+		      : sel >= 2 ? sel - 2 : Q_DESKS;
 		hot_desk = gui_desk();
 		break;
 	case KEY_DOWN:

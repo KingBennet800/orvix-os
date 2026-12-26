@@ -5,6 +5,7 @@
  */
 #include "include/orvix.h"
 #include "lock.h"
+#include "notes.h"
 #include "gui.h"
 #include "net.h"
 #include "store.h"
@@ -1500,6 +1501,12 @@ static void cmd_sync(int argc, char **argv)
 	kprintf("wrote %d file%s to %s\n", n, n == 1 ? "" : "s", vol_label());
 }
 
+static void cmd_notices(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	notes_print();
+}
+
 static void cmd_lock(int argc, char **argv)
 {
 	(void)argc; (void)argv;
@@ -1983,6 +1990,7 @@ static const struct cmd cmds[] = {
 	{ "meminfo", "raw BIOS E820 memory map",              cmd_meminfo },
 	{ "mkdir",   "make a folder",                         cmd_mkdir   },
 	{ "mv",      "rename or move a file or folder",       cmd_mv      },
+	{ "notices", "what has happened while it was on",    cmd_notices },
 	{ "net",     "the network card, and our address",    cmd_net     },
 	{ "open",    "open a file or folder in a window",     cmd_open    },
 	{ "ping",    "see if a machine answers",             cmd_ping    },

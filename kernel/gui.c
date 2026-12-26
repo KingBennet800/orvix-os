@@ -18,6 +18,7 @@
 #include "gui.h"
 #include "lock.h"
 #include "desks.h"
+#include "notes.h"
 #include "start.h"
 #include "pills.h"
 #include "icon.h"
@@ -315,7 +316,7 @@ static int waste(const struct rect *a, const struct rect *b)
 
 /* Several places at once, because the clock and a line of text are at
  * opposite ends of the screen and what lies between is most of it. */
-#define FROSTED 7
+#define FROSTED 8
 static void frosted(int i, struct rect *r);
 
 void gui_damage(int x, int y, int w, int h)
@@ -601,7 +602,8 @@ static void win_fill(struct window *w, int on)
 	if (on) {
 		w->was_x = w->x; w->was_y = w->y;
 		w->was_w = w->w; w->was_h = w->h;
-		gui_notice(w->title, "Alt and Enter leaves full screen.", 0);
+		gui_notice(w->title, "Alt and Enter leaves full screen.",
+			   NOTE_PASSING, NULL);
 	} else {
 		w->x = w->was_x; w->y = w->was_y;
 		w->w = w->was_w; w->h = w->was_h;
@@ -1247,7 +1249,7 @@ void dock_keep(int i, int on)
 	if (on && !p && (n + l + 2 >= (int)sizeof(dock_names) ||
 			 (dock_n + 1) * 26 > fb_width() - 420)) {
 		gui_notice("The dock is full", "Take something off it first.",
-			   0);
+			   NOTE_PASSING, NULL);
 		return;
 	}
 	if (on && !p) {
@@ -2902,109 +2904,6 @@ void rail_picture(int i, int cx, int cy, int size)
 		tile_picture(i, cx, cy, size, 0);
 }
 
-/* ------------------------------------------------------------------ *
- * Notices
- *
- * Something has happened that nobody was looking at: a timer is done, a
- * picture is saved. It comes up in the top corner, goes by itself, and one
- * that rings does so until it is clicked or half a minute has passed.
- * ------------------------------------------------------------------ */
-#define NOTE_W 320
-#define NOTE_H 62
-#define NOTE_X (fb_width() - NOTE_W - 24)
-#define NOTE_Y 24
-
-static char note_head[32], note_body[64];
-static u32 note_end, note_next;
-static int note_on, note_rings;
-
-static void note_damage(void)
-{
-	gui_damage(NOTE_X - 30, NOTE_Y - 20, NOTE_W + 60, NOTE_H + 60);
-}
-
-void gui_notice(const char *head, const char *body, int rings)
-{
-	serial_puts("[orvix] notice: ");
-	serial_puts(head);
-	serial_puts(": ");
-	serial_puts(body);
-	serial_putc('\n');
-	/* What rings is not to be pushed aside by what does not. */
-	if (note_on && note_rings && !rings)
-		return;
-	strzcpy(note_head, head, sizeof(note_head));
-	strzcpy(note_body, body, sizeof(note_body));
-	note_rings = rings;
-	note_on = 1;
-	if (!rings && strcmp(head, "Screenshot"))	/* that has clicked */
-		sound_play(SND_NOTICE);
-	note_next = timer_ms();
-	note_end = note_next + (rings ? 30000 : 4500);
-	note_damage();
-}
-
-static void notice_end(void)
-{
-	if (note_rings)
-		beep_off();
-	note_on = note_rings = 0;
-	note_damage();
-}
-
-/* Two short notes, then a rest. */
-static void notice_poll(void)
-{
-	static int step;
-	u32 now = timer_ms();
-
-	if (!note_on)
-		return;
-	if ((s32)(now - note_end) >= 0) {
-		notice_end();
-		return;
-	}
-	if (!note_rings || (s32)(now - note_next) < 0)
-		return;
-	if (sound_ready()) {
-		if (!(step & 1))
-			sound_note(step ? 1175 : 880, 0, 500, 45, 0);
-	} else if (step & 1)
-		beep_off();
-	else
-		beep_on(step ? 1175 : 880);
-	note_next = now + (step == 3 ? 700 : 120);
-	step = (step + 1) & 3;
-}
-
-static int notice_press(int mx, int my)
-{
-	if (!note_on || !ui_hit(mx, my, NOTE_X, NOTE_Y, NOTE_W, NOTE_H))
-		return 0;
-	notice_end();
-	return 1;
-}
-
-static void draw_notice(void)
-{
-	int x = NOTE_X, y = NOTE_Y;
-
-	if (!note_on)
-		return;
-	if (cfg(S_SHADOWS))
-		fb_shadow(x, y, NOTE_W, NOTE_H, 12, 20, 8);
-	if (NEW_LOOK)
-		fb_frost(x, y, NOTE_W, NOTE_H, 12, C_WIN, 205);
-	else
-		fb_round_rect_aa(x, y, NOTE_W, NOTE_H, 12, C_WIN, 255);
-	fb_round_frame_aa(x, y, NOTE_W, NOTE_H, 12, C_SEP, 255, 1);
-	fb_round_rect_aa(x + 12, y + 14, 4, NOTE_H - 28, 2, C_ACCENT, 255);
-	fb_text_f(x + 28, y + 11, note_head, FONT_UI_BOLD, C_TEXT);
-	/* Not everything is for whoever walks by. */
-	ui_text_fit(x + 28, y + 32, NOTE_W - 44, lock_on() && !note_rings ?
-		    "Unlock to read it" : note_body, FONT_UI, C_TEXT_2);
-}
-
 /* The window in front, or all of the screen if there is none, as a PNG. */
 static void screenshot(void)
 {
@@ -3015,7 +2914,7 @@ static void screenshot(void)
 	u8 *out;
 
 	sound_play(SND_SNAP);
-	note_on = 0;				/* not in the picture */
+	notice_off();				/* not in the picture */
 	gui_invalidate();
 	gui_pump();
 	if (w)
@@ -3049,7 +2948,8 @@ static void screenshot(void)
 		big_free(out, room);
 	gui_notice(ok ? "Screenshot" : "No screenshot",
 		   ok ? fs_base(name) : fs_full() ? "There is no room for another file."
-			     : "There is not enough memory for it.", 0);
+			     : "There is not enough memory for it.", NOTE_PLAIN,
+		   ok ? name : NULL);
 }
 
 /* ------------------------------------------------------------------ *
@@ -3105,8 +3005,8 @@ static void frosted(int i, struct rect *r)
 	if (lock_on()) {
 		if (!i)
 			lock_rect(r);
-		else if (i == 2 && note_on)
-			*r = (struct rect){ NOTE_X, NOTE_Y, NOTE_W, NOTE_H };
+		else if (i == 2)
+			notice_rect(r);
 		return;
 	}
 	if (i == 0 && !NEW_LOOK)
@@ -3117,14 +3017,16 @@ static void frosted(int i, struct rect *r)
 		return;
 	if (i == 1)
 		start_rect(r);
-	if (i == 2 && note_on)
-		*r = (struct rect){ NOTE_X, NOTE_Y, NOTE_W, NOTE_H };
+	if (i == 2)
+		notice_rect(r);
 	if (i == 3 || i == 4)
 		pill_rect(i - 3, r);
 	if (i == 5)
 		quick_rect(r);
 	if (i == 6)
 		desks_rect(r);
+	if (i == 7)
+		notes_rect(r);
 }
 
 static int meets(const struct rect *r, int x, int y, int w, int h)
@@ -3215,7 +3117,7 @@ static void compose(struct rect r)
 			fb_gradient_v(0, 0, fb_width(), fb_height(),
 				      C_TRACK_TOP, C_TRACK);
 		lock_draw();
-		draw_notice();
+		notice_draw();
 		return;
 	}
 	if (w && w->draw) {		/* and nothing else */
@@ -3225,7 +3127,7 @@ static void compose(struct rect r)
 		w->draw(w);
 		fb_clip_reset();
 		desks_draw_hud();
-		draw_notice();
+		notice_draw();
 		return;
 	}
 	paint_under(wcount, r, 2);
@@ -3241,7 +3143,7 @@ static void compose(struct rect r)
 	start_draw();
 	quick_draw();
 	desks_draw_hud();
-	draw_notice();
+	notice_draw();
 	draw_carry();
 }
 
@@ -3955,6 +3857,8 @@ void gui_run(void)
 
 			if (start_is_open())
 				start_wheel(wheel);
+			else if (quick_is_open())
+				notes_wheel(wheel);
 			else if (w && w->wheel)
 				w->wheel(w, wheel);
 		}
@@ -3962,7 +3866,7 @@ void gui_run(void)
 		/* Stepped here rather than on a window tick: the point is
 		 * to show whether THIS loop is still turning. */
 		lock_poll();
-		notice_poll();
+		notes_poll();
 		start_poll();
 		desks_poll();
 		if (logo_tick())
@@ -4044,6 +3948,7 @@ void gui_run(void)
 			/* Anything changed on the filesystem gets written
 			 * out here, once the changes have stopped coming. */
 			vol_tick();
+			notes_watch();
 		}
 
 		gui_pump();

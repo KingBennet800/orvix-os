@@ -1423,6 +1423,8 @@ def group_update_works():
     t = updates(m, url)
     ok = report(t == "Version 9.9.1 is installed, and starts next time",
                 "update", "fetched and installed", t)
+    ok &= report("notice: Orvix is updated: Version 9.9.1" in m.log(),
+                 "update", "and it says so in the corner")
     ok &= report(runs(m) == mine, "update", "this one goes on running")
     m.restart()
     ok &= report(runs(m) == "9.9.1", "update", "the next start is the new one",

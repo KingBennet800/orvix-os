@@ -1423,6 +1423,73 @@ def desktops(o):
                        "is there", sorted(got)[:40])
 
 
+def noticing(o):
+    """Notices come up, are kept, and lead somewhere."""
+    o.cmd("set look.new on", "look.new")
+    corner = lambda im: im.crop((o.w - 340, 28, o.w - 30, 84))
+    had = lambda: re.findall(r"\d\d:\d\d  (.*)", o.cmd("notices"))
+    ok = report("nothing has happened" in o.cmd("notices"),
+                "Notices: none yet")
+    bare = corner(o.shot())
+    window = lambda: o.shot().getpixel((o.w // 2 - 100, 500))
+
+    def on_it():
+        o.click(o.w - 150, 50)
+        o.to(o.w // 2, o.h - 200)
+        time.sleep(.6)
+
+    o.cmd("timer 2s", "ring in")
+    time.sleep(3)
+    ok &= report(corner(o.shot()).tobytes() != bare.tobytes(),
+                 "Notices: a timer")
+    on_it()
+    a = window()
+    ok &= report(corner(o.shot()).tobytes() == bare.tobytes(),
+                 "Notices: a click makes it quiet")
+    time.sleep(4)                   # and only that
+    o.key("alt-p")
+    time.sleep(1)
+    on_it()
+    ok &= report(not near(a, window(), 60),
+                 "Notices: a click opens the picture")
+    o.key("alt-w")
+    got = had()
+    ok &= report(got == ["Screenshot: screenshot1.png",
+                         "Timer: Time is up."], "Notices: both are kept", got)
+
+    o.cmd("set system.quiet on", "system.quiet")
+    o.key("alt-p")
+    time.sleep(.8)
+    ok &= report(corner(o.shot()).tobytes() == bare.tobytes() and
+                 had()[0] == "Screenshot: screenshot2.png",
+                 "Notices: do not disturb", had())
+    o.cmd("timer 1s", "ring in")
+    time.sleep(2)
+    ok &= report(corner(o.shot()).tobytes() != bare.tobytes(),
+                 "Notices: but an alarm may")
+    on_it()
+    ok &= report(had()[0] == "Timer: Time is up." and len(had()) == 3,
+                 "Notices: the same one is there once", had())
+
+    # In the list, by the keys to the oldest, and then all of them away.
+    a = window()
+    o.key("alt-q", "up", "up", "up", "up", "up", "up", "ret")
+    time.sleep(.6)
+    ok &= report(not near(a, window(), 60), "Notices: one from the list")
+    said = o.log()
+    o.click(o.w - 60, o.h - 40)
+    time.sleep(.5)
+    x, y = o.w - 76, o.h - 578 - 3 * 58 + 145
+    o.click(x, y)
+    time.sleep(.5)
+    if os.environ.get("KEEP"):
+        o.shot().save(os.path.join(os.environ["KEEP"], "notes.png"))
+    o.key("esc")
+    ok &= report("nothing has happened" in o.cmd("notices"),
+                 "Notices: Clear", o.log()[len(said):])
+    return ok
+
+
 def older(o):
     """With the settings of 1.9, which knew the new look as a beta."""
     said = o.cmd("set", "Security")
@@ -1445,7 +1512,7 @@ def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
                         drawing, looking, new_look, glass, start, beside, older, doom, locked,
-                        desktops)
+                        desktops, noticing)
             if not want or j.__name__ in want]
 
     def run(job, work):

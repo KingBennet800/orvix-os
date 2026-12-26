@@ -5,6 +5,7 @@
  * own loop: closing the window does not stop the eggs from being ready.
  */
 #include "gui.h"
+#include "notes.h"
 
 #define CL_FOOT 98
 #define CL_TABS 48			/* the row of them at the top */
@@ -97,7 +98,7 @@ void clock_poll(void)
 	if (timer_runs && (s32)(timer_ms() - timer_end) >= 0) {
 		timer_runs = 0;
 		timer_left = timer_set;
-		gui_notice("Timer", "Time is up.", 1);
+		gui_notice("Timer", "Time is up.", NOTE_RINGS, ":Clock");
 	}
 	if (!alarm_on)
 		return;
@@ -108,7 +109,7 @@ void clock_poll(void)
 		alarm_said = t.min;
 		snprintf(buf, sizeof(buf), "It is %d:%02d.", alarm_h,
 			 alarm_m);
-		gui_notice("Alarm", buf, 1);
+		gui_notice("Alarm", buf, NOTE_RINGS, ":Clock");
 	}
 }
 

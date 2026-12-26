@@ -211,6 +211,11 @@ def pulled(work, tag, ctl):
         time.sleep(4)
         assert list(orvixvol.read(stick)) == ["theirs.txt"], \
             "wrote over what another machine had saved"
+        for what, n in (("The USB stick is out:", 4),
+                        ("The USB stick is back: Everything", 3),
+                        ("The USB stick is back: It was changed", 1)):
+            assert m.log().count("notice: " + what) == n, \
+                f"{what} was not said {n} times\n" + m.log()[-1500:]
         assert "PANIC" not in m.log() and m.p.poll() is None
     finally:
         m.stop()
