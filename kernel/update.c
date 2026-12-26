@@ -44,6 +44,7 @@
 
 #define SEC_SLOT   404			/* offsets in sector 0 */
 #define SEC_TRIAL  408
+#define SEC_HOME   409			/* three bytes: see home() */
 #define SEC_LBA    420
 #define SEC_KEEP   446			/* the partitions, not ours to alter */
 
@@ -156,16 +157,38 @@ static int compare(const char *a, const char *b)
  * ------------------------------------------------------------------ */
 static u32 lba_in(const u8 *s) { return *(const u32 *)(s + SEC_LBA); }
 
+/* The first slot is at SLOT_A, or where sector 0 says. On a stick that
+ * orvix.iso was written to, it is the floppy image in there. */
+static u32 home(const u8 *s)
+{
+	u32 at = s[SEC_HOME] | (u32)s[SEC_HOME + 1] << 8 |
+		 (u32)s[SEC_HOME + 2] << 16;
+
+	return at ? at : SLOT_A;
+}
+
 static int is_sector0(const u8 *s)
 {
 	return memcmp(s + SEC_SLOT, "SLT1", 4) == 0 && s[510] == 0x55 &&
-	       s[511] == 0xaa &&
-	       (lba_in(s) == SLOT_A || lba_in(s) == SLOT_B);
+	       s[511] == 0xaa && home(s) < PREV_LBA - KERNEL_OFF - KERNEL_MAX &&
+	       (lba_in(s) == home(s) || lba_in(s) == SLOT_B);
 }
 
-static u32 our_slot(void)
+static u32 our_slot(void) { return g_boot->slot_lba; }
+
+/* Where it is, for Disk Sectors. */
+u32 update_first(void)
 {
-	return g_boot->loader == BOOT_BIOS ? g_boot->slot_lba : 0;
+	return disk_present() && disk_read(0, 1, prev) == 0 &&
+	       is_sector0(prev) ? home(prev) : SLOT_A;
+}
+
+/* One of the two sectors that everything hangs on: after all that has been
+ * written, and before anything that will be. */
+static int put(u32 lba, const u8 *s)
+{
+	return disk_flush() < 0 || disk_write(lba, 1, s) < 0 ||
+	       disk_flush() < 0 ? -1 : 0;
 }
 
 /* Why this machine cannot be updated, or NULL. The disk the driver found
@@ -175,13 +198,15 @@ static const char *hopeless(void)
 {
 	u32 slot = our_slot();
 
-	if (g_boot->loader == BOOT_UEFI)
-		return "Started by UEFI, Orvix cannot update itself yet";
-	if (!ata_present() || (slot != SLOT_A && slot != SLOT_B) ||
-	    !vol_disk_is_ours())
+	if (disk_lost())
+		return "The USB stick is not in";
+	if (!disk_present() || !vol_disk_is_ours())
 		return "Orvix did not start from a disk it can write to";
-	if (ata_read(0, 1, sec) < 0 || !is_sector0(sec) ||
-	    ata_read(slot + KERNEL_OFF, 1, prev) < 0 ||
+	if (g_boot->loader == BOOT_UEFI && !slot)
+		return "To get updates, write orvix.iso to the disk once more";
+	if (disk_read(0, 1, sec) < 0 || !is_sector0(sec) ||
+	    (slot != home(sec) && slot != SLOT_B) ||
+	    disk_read(slot + KERNEL_OFF, 1, prev) < 0 ||
 	    memcmp(prev, (const void *)0x100000, 512))
 		return "Orvix did not start from the disk in this machine";
 	return NULL;
@@ -193,14 +218,14 @@ static void settle_disk(void)
 		return;
 	if (sec[SEC_TRIAL]) {		/* the loader could not change them */
 		sec[SEC_TRIAL] = 0;
-		if (ata_write(0, 1, sec) < 0)
+		if (put(0, sec) < 0)
 			return;
 	} else {
-		if (ata_read(PREV_LBA, 1, prev) < 0 || !is_sector0(prev) ||
+		if (disk_read(PREV_LBA, 1, prev) < 0 || !is_sector0(prev) ||
 		    lba_in(prev) != our_slot())
 			return;
 		prev[SEC_TRIAL] = 0;
-		if (ata_write(0, 1, prev) < 0 || ata_write(PREV_LBA, 1, sec) < 0)
+		if (put(0, prev) < 0 || put(PREV_LBA, sec) < 0)
 			return;
 	}
 	on_trial = 0;
@@ -227,10 +252,10 @@ void update_settle(void)
 int update_back(void)
 {
 	if (state != ST_IDLE || hopeless() || on_trial ||
-	    ata_read(PREV_LBA, 1, prev) < 0 || !is_sector0(prev) ||
+	    disk_read(PREV_LBA, 1, prev) < 0 || !is_sector0(prev) ||
 	    prev[SEC_TRIAL] || lba_in(prev) == lba_in(sec))
 		return -1;
-	if (ata_write(0, 1, prev) < 0 || ata_write(PREV_LBA, 1, sec) < 0)
+	if (put(0, prev) < 0 || put(PREV_LBA, sec) < 0)
 		return -1;
 	/* Or it would be back within the hour. */
 	strzcpy(skip, ORVIX_VERSION, sizeof(skip));
@@ -390,12 +415,17 @@ static int looks_right(void)
 	       is_sector0(data + 512) && lba_in(data + 512) == SLOT_A;
 }
 
+static u32 other_slot(void)
+{
+	return our_slot() == SLOT_B ? home(sec) : SLOT_B;
+}
+
 /* One piece of what goes on the disk: where in `data`, and where to. */
 #define PIECE 64u			/* sectors */
 
 static u32 piece(u32 off, u32 *lba, u8 **p)
 {
-	u32 slot = our_slot() == SLOT_A ? SLOT_B : SLOT_A, left;
+	u32 slot = other_slot(), left;
 
 	if (off < stage2_len) {
 		*lba = slot + off / 512;
@@ -422,7 +452,7 @@ static void begin_writing(void)
 		return;
 	}
 	sec[SEC_TRIAL] = 0;
-	if (ata_write(PREV_LBA, 1, sec) < 0) {
+	if (put(PREV_LBA, sec) < 0) {
 		failed("The disk could not be written");
 		return;
 	}
@@ -436,11 +466,11 @@ static void step_disk(void)
 	static u8 back[PIECE * 512];
 	char b[112];
 	u32 lba, n;
-	u8 *p;
+	u8 *p, was[3];
 
 	n = piece(at, &lba, &p);
-	if (state == ST_WRITE ? ata_write(lba, n, p) < 0 :
-	    ata_read(lba, n, back) < 0 || memcmp(back, p, n * 512)) {
+	if (state == ST_WRITE ? disk_write(lba, n, p) < 0 :
+	    disk_read(lba, n, back) < 0 || memcmp(back, p, n * 512)) {
 		failed("The disk could not be written. Nothing has changed");
 		return;
 	}
@@ -458,14 +488,17 @@ static void step_disk(void)
 	strzcpy(trying, version, sizeof(trying));
 	conf_save();
 	vol_flush();
-	if (ata_read(0, 1, sec) < 0) {
+	if (disk_read(0, 1, sec) < 0) {
 		failed("The disk could not be read. Nothing has changed");
 		return;
 	}
+	lba = other_slot();
+	memcpy(was, sec + SEC_HOME, 3);
 	memcpy(sec, data + 512, SEC_KEEP);
-	*(u32 *)(sec + SEC_LBA) = our_slot() == SLOT_A ? SLOT_B : SLOT_A;
+	memcpy(sec + SEC_HOME, was, 3);
+	*(u32 *)(sec + SEC_LBA) = lba;
 	sec[SEC_TRIAL] = 1;
-	if (ata_write(0, 1, sec) < 0) {
+	if (put(0, sec) < 0) {
 		failed("The disk could not be written. Nothing has changed");
 		return;
 	}
@@ -533,10 +566,10 @@ void update_init(void)
 	vol_hold(on_trial);
 	if (!on_trial && vol_version() < 3)
 		fs_home();
-	if (on_trial || ata_read(PREV_LBA, 1, prev) < 0 ||
+	if (on_trial || disk_read(PREV_LBA, 1, prev) < 0 ||
 	    !is_sector0(prev) || !prev[SEC_TRIAL])
 		return;
-	ata_write(PREV_LBA, 1, sec);
+	put(PREV_LBA, sec);
 	if (lba_in(prev) == lba_in(sec))
 		return;			/* cut off just as it was settled */
 	/* A trial that nobody ended: it did not get far enough. */

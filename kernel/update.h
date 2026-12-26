@@ -15,6 +15,7 @@ const char *update_note(void);		/* what the new one brings */
 int         update_percent(void);	/* 0 to 100, or -1 */
 int         update_from(const char *url);	/* and remember it */
 const char *update_address(void);
+u32 update_first(void);			/* the sector its first place starts at */
 int         update_back(void);		/* 0, or -1: there is none */
 void        app_updates(void);		/* the window */
 

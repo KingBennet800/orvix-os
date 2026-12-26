@@ -82,13 +82,11 @@ case("CD-ROM", lambda i: [
     "-cdrom", i, "-m", "256M", "-boot", "d"], "cd.iso", img("orvix.iso"),
      storage="RAM only")
 
-# A USB stick is reached through the BIOS, not the IDE ports, so the
-# volume cannot be found on it -- RAM only is the expected answer here.
+# More about sticks in tools/stick-test.py.
 case("USB stick", lambda i: [
     "-usb", "-drive", f"file={i},format=raw,if=none,id=stk",
     "-device", "usb-storage,drive=stk",
-    "-m", "256M", "-boot", "c"], "usb.img", img("orvix.img"),
-     storage="RAM only")
+    "-m", "256M", "-boot", "c"], "usb.img", img("orvix.img"))
 
 case("Multiboot", lambda i: [
     "-kernel", i, "-m", "256M"], "kernel.elf", img("kernel.elf"),
@@ -192,9 +190,9 @@ case("UEFI + xHCI HID", uefi("vars4.fd", "256M", (
     qemu="qemu-system-x86_64")
 
 # Booted from a USB stick with somebody else's disk in the machine: the
-# interlock has to leave that disk alone.
+# files go on the stick, and that disk is left alone.
 case("UEFI + foreign disk", None, "uefi3.img", img("orvix.img"),
-     qemu="qemu-system-x86_64", storage="left alone")
+     qemu="qemu-system-x86_64")
 
 
 def make_foreign():

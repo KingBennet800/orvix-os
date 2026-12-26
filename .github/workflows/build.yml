@@ -11,7 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
 
@@ -53,6 +53,9 @@ jobs:
 
       - name: Boot every supported way
         run: python3 tools/boot-matrix.py
+
+      - name: From a USB stick, and pulling it out
+        run: python3 tools/stick-test.py
 
       - name: Network, browser, App Store and rogue applications
         run: python3 tools/net-test.py

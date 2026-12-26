@@ -101,8 +101,8 @@ static const char data_pattern[] =
 static const char doc_volume[] =
 	"The Orvix Volume\n"
 	"\n"
-	"Files are kept on a filesystem written to the boot disk itself,\n"
-	"34 MiB in, past the kernel and the EFI partition.\n"
+	"Files are kept on a filesystem on the disk or USB stick that\n"
+	"Orvix started from, 34 MiB in, past the kernel and the EFI partition.\n"
 	"\n"
 	"  sector  0       superblock: magic, size, label, sync count\n"
 	"  sectors 1-16    allocation table, one 16-bit entry per block\n"

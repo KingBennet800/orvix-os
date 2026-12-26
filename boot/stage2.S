@@ -54,6 +54,8 @@
 #define BI_FONT		(BOOTINFO + 40)
 #define BI_SLOT		(BOOTINFO + 56)
 #define BI_TRIAL	(BOOTINFO + 60)
+#define BI_DISK		(BOOTINFO + 64)
+#define DISK_INFO	0x3400		/* what the BIOS says of the disk */
 
 _stage2:
 	cli
@@ -200,6 +202,24 @@ e820_done:
 	stosl
 	movzbl	swapped, %eax
 	stosl
+	xorl	%eax, %eax
+	stosl
+	stosl
+
+	/* How long the disk is, by which the kernel knows it from another
+	 * (disk.c). A floppy does not say, and neither does an old BIOS. */
+	cmpb	$0, have_ext
+	je	1f
+	movw	$DISK_INFO, %si
+	movw	$26, (%si)
+	movw	$0, 2(%si)
+	movb	$0x48, %ah
+	movb	boot_drive, %dl
+	int	$0x13
+	jc	1f
+	movl	DISK_INFO+16, %eax
+	movl	%eax, BI_DISK
+1:
 
 /* ------------------------------------------------------------------ *
  * A20, then unreal mode.

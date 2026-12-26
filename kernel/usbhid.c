@@ -19,7 +19,7 @@
  */
 #include "include/orvix.h"
 
-#define HID_SLOTS 24
+#define HID_SLOTS 28
 
 /* HID usage ID -> the character the PS/2 driver would have produced.
  * Index is the usage code; two columns, unshifted and shifted. */
@@ -422,6 +422,18 @@ int usbhid_report(int slot, int proto, const u8 *buf, int len)
 	else if (proto == 2)
 		hid_mouse(buf, len);
 	return proto;
+}
+
+/* Whatever was here has been pulled out: it lets go of its keys, and what
+ * comes next may be something else. */
+void usbhid_forget(int slot)
+{
+	static const u8 nothing[8];
+
+	if (slot < 0 || slot >= HID_SLOTS)
+		return;
+	hid_keyboard(slot, nothing, 8);
+	memset(&layout[slot], 0, sizeof(layout[slot]));
 }
 
 /* ------------------------------------------------------------------ *

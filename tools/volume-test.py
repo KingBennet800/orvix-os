@@ -35,21 +35,50 @@ int budget = -1;		/* sectors that will still reach the disk */
 int written;
 u32 now;
 void t_disk(u8 *d, u32 n) { disk = d; total = n; }
-int ata_present(void) { return 1; }
-u32 ata_sectors(void) { return total; }
-int ata_read(u32 lba, u32 n, void *b)
+int pull;			/* the budget ends with the stick pulled out */
+int lost;			/* until it is looked for, and is back */
+int back;
+int usbdisk_locked(void) { return 0; }
+int disk_usb(void) { return 1; }
+int disk_lost(void) { return lost; }
+int disk_again(void)
 {
+	if (back)
+		lost = back = 0;
+	return !lost;
+}
+int disk_flush(void) { return lost ? -1 : 0; }
+int disk_present(void) { return !lost; }
+u32 disk_sectors(void) { return total; }
+int disk_has_mark(const u8 *s)
+{
+	return !memcmp(s + 430, "ORVIX-VOLUME-1", 14) && s[510] == 0x55 &&
+	       s[511] == 0xaa;
+}
+int disk_read(u32 lba, u32 n, void *b)
+{
+	if (lost)
+		return -1;
 	if (lba + n > total)
 		return -1;
 	memcpy(b, disk + (size_t)lba * 512, (size_t)n * 512);
 	return 0;
 }
-int ata_write(u32 lba, u32 n, const void *b)
+int disk_write(u32 lba, u32 n, const void *b)
 {
 	const u8 *p = b;
 
 	if (lba + n > total)
 		return -1;
+	if (pull) {
+		/* What the last command wrote may be there, though nobody
+		 * was left to say so. */
+		for (; n && !lost; n--, lba++, p += 512, written++) {
+			memcpy(disk + (size_t)lba * 512, p, 512);
+			lost = budget > 0 && !--budget;
+		}
+		return lost ? -1 : 0;
+	}
 	/* The kernel goes on believing in a disk that has lost power, as
 	 * it would for the few microseconds it has left. */
 	for (; n; n--, lba++, p += 512, written++)
@@ -71,6 +100,7 @@ void big_free(void *p, u32 n) { free(p); }
 void kfree(void *p) { free(p); }
 u32 timer_ms(void) { return now; }
 void rtc_read(struct rtc_time *t) { memset(t, 0, sizeof(*t)); }
+void serial_puts(const char *s) { }
 char *strzcpy(char *d, const char *s, size_t n)
 {
 	size_t i;
@@ -111,6 +141,10 @@ def compile_kernel():
 K = compile_kernel()
 budget = ctypes.c_int.in_dll(K, "budget")
 written = ctypes.c_int.in_dll(K, "written")
+pull = ctypes.c_int.in_dll(K, "pull")
+lost = ctypes.c_int.in_dll(K, "lost")
+back = ctypes.c_int.in_dll(K, "back")
+now = ctypes.c_uint32.in_dll(K, "now")
 
 
 class Disk:
@@ -123,6 +157,7 @@ class Disk:
 
     def use(self):
         budget.value = -1
+        pull.value = lost.value = back.value = 0
         K.t_disk(self.c, len(self.raw) // 512)
 
     def boot(self):
@@ -231,6 +266,63 @@ def test_power_cuts():
         image, n = cut_everywhere(image, with_dirs(files), f"save {i}")
         cuts += n
     return f"{cuts} cuts across 4 saves"
+
+
+def tick(ms):
+    now.value += ms
+    K.vol_tick()
+
+
+def test_pulled_out():
+    """A stick that is pulled out at every possible sector of a save, and put
+    back in; and one that another machine wrote to in between."""
+    d = Disk()
+    d.boot()
+    first = with_dirs(some(6, 20000))
+    put(first)
+    assert K.vol_sync() >= 0
+    before = bytes(d.raw)
+    new = with_dirs(dict(some(5, 20000), **{"stays.txt": b"here"}))
+    put(new)
+    written.value = 0
+    assert K.vol_sync() >= 0
+    total = written.value
+    lo, hi = orvixvol.BASE * 512, 104448 * 512
+    landed = 0
+    for n in range(1, total + 1):
+        what = f"pulled out after {n} of {total} sectors"
+        d.raw[lo:hi] = before[lo:hi]
+        d.boot()
+        put(new)
+        pull.value, budget.value = 1, n
+        assert K.vol_sync() < 0, what
+        got = orvixvol.parse(d.raw)
+        assert got in (first, new), f"{what}: damaged"
+        landed += got == new
+        tick(60000)
+        assert orvixvol.parse(d.raw) == got, what
+        late = dict(new, **{"late.txt": b"%d" % n})
+        put(late)
+        back.value = 1
+        tick(1)
+        for _ in range(3):
+            tick(60000)
+        assert K.vol_mounted(), f"{what}: {K.vol_status()}"
+        assert both(d, what) == late, f"{what}: not all there afterwards"
+    assert landed, "never with everything written"
+
+    d.raw[lo:hi] = before[lo:hi]
+    d.boot()
+    lost.value = 1
+    tick(1)
+    orvixvol.write_v3(d.raw, {"theirs.txt": b"theirs"})
+    back.value = 1
+    put(new)
+    for _ in range(3):
+        tick(60000)
+    assert orvixvol.parse(d.raw) == {"theirs.txt": b"theirs"}, "written over"
+    assert not K.vol_mounted() and K.vol_sync() < 0
+    return f"{total} times, {landed} with all of it already written"
 
 
 def test_old_volume():

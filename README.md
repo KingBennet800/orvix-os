@@ -35,8 +35,8 @@ anything](#building-without-losing-anything).
 | Memory | BIOS E820 parsing, 4 KiB physical frame bitmap, `kmalloc`/`kfree` heap; code cannot be written to, and data cannot be run |
 | Paging | Identity-mapped, PAE with NX where there is one, or 4 MiB PSE or 4 KiB pages; a space of its own for each store application |
 | Interrupts | Own IDT, all 32 exceptions, 8259 PIC remapped to `0x20`–`0x2f` |
-| Drivers | VGA text 80×25, PS/2 keyboard and mouse, ATA disk, PIT timer, CMOS RTC, 16550 UART |
-| USB | PCI enumeration, xHCI, EHCI and UHCI host controllers, keyboards, mice and touch tablets |
+| Drivers | VGA text 80×25, PS/2 keyboard and mouse, ATA disk, USB sticks, PIT timer, CMOS RTC, 16550 UART |
+| USB | PCI enumeration, xHCI, EHCI and UHCI host controllers, keyboards, mice, touch tablets, and the stick Orvix is on |
 | Graphics | Linear framebuffer from VESA or UEFI GOP, up to 2560×1600, double-buffered |
 | Input | PS/2 keyboard and mouse (IRQ12, IntelliMouse wheel), and USB |
 | Desktop | Window manager with resizing and snapping, anti-aliased text, themes, display scaling to 200% |
@@ -44,7 +44,7 @@ anything](#building-without-losing-anything).
 | Browser (beta) | Text, pictures, links, tables and forms, over HTTPS |
 | Preview | PNG, JPEG, GIF, WebP, TIFF, BMP, ICO, QOI, PNM, SVG and PDF, each with a decoder written here |
 | App Store | 135 applications from this repository, checked against a list inside Orvix, and sealed off from everything else |
-| Storage | ATA PIO disk driver and its own on-disk filesystem, with folders; files, settings and applications survive a reboot |
+| Storage | Its own filesystem on the disk or USB stick Orvix started from, with folders; files, settings and applications survive a reboot |
 | Sound | Intel HD Audio, AC'97 and Sound Blaster 16, through a mixer of its own; the PC speaker without them |
 | Userland | A shell with history, cursor editing and tab completion |
 
@@ -465,8 +465,9 @@ Two things follow. The branch has to be public to be of any use. And whoever
 can push to it decides what runs on every machine that updates itself:
 updates are protected by HTTPS, and are not signed separately.
 
-It works on machines that start Orvix from an ATA disk by way of the BIOS,
-which includes UTM. Not from a USB stick or a CD, and not yet by way of UEFI.
+It works from an ATA disk and from a USB stick, by way of the BIOS and of UEFI,
+and in UTM. A CD cannot be written to. A stick that was written before 2.6 and is
+started by UEFI has to be written once more.
 
 ## The web page
 
@@ -495,14 +496,17 @@ limited.
 
 ## Storage
 
-Files, settings and the installed package set are kept on the disk the
-machine booted from, and come back on their own at the next boot. Nothing
+Files, settings and the installed package set are kept on the disk or USB
+stick the machine booted from, and come back on their own at the next boot. Nothing
 needs telling to write to the disk: applications write to files, and the
 volume decides when those files reach it.
 
 ![Disks](docs/disks.png)
 
-### The driver
+### The drivers
+
+`kernel/disk.c` knows which disk it is, and passes everything on to one of two
+drivers.
 
 `kernel/ata.c` is an ATA driver in the dullest style available: 28-bit
 LBA, polled PIO, one command per run of sectors, no DMA and no interrupts.
@@ -580,28 +584,45 @@ sector N  hex dump one sector
 format    lay the volume down afresh ('format confirm' does it)
 ```
 
+`kernel/usbdisk.c` is the one for USB sticks, over any of the three USB drivers.
+Sticks are all alike: they take SCSI commands in small envelopes, and say
+afterwards how it went. Orvix reads and writes with those, and asks for a flush
+wherever the order matters.
+
+### A stick can be pulled out
+
+Everything is in memory as well, so nothing stops when it is. Disks says that the
+stick is not in, and once it is back, everything is saved that has changed since.
+
+Unless the stick is not what it was. If another machine has saved something on it
+in the meantime, Orvix does not write over that. It stops saving until the next
+start and says so.
+
 ### It will not write to a disk that is not its own
 
-The driver talks to the IDE ports directly, and on a real machine those
-lead to whatever disk is bolted inside it — not necessarily the one the
-BIOS booted from. Boot Orvix off a USB stick on a laptop and the first
-ATA disk is the laptop's own; laying a filesystem into the middle of that
-would land on somebody's data.
+The drivers find whatever is in the machine, and that is also the disk bolted
+inside it, and any other stick. Laying a filesystem into the middle of one of
+those would land on somebody's data.
 
 So the boot sector carries a signature, pinned by the linker at offset
 430 in the dead space before the partition table, and nothing is mounted
-or formatted unless sector 0 of the ATA disk carries it. A disk Orvix was
-never installed on is left alone:
+or formatted unless sector 0 carries it. If there are two such disks, what the
+firmware said about the one Orvix started from decides. A disk without it is left
+alone:
 
 ```
 [orvix] ATA disk: QEMU HARDDISK, 64 MiB
 [orvix] no Orvix volume (not an Orvix disk): files are kept in RAM
 ```
 
-That is also why booting the stick on a real machine usually gives you no
-persistence: a USB stick is reached through the BIOS, not through the IDE
-ports, so Orvix cannot see the disk it booted from. Written to an actual
-IDE or legacy-mode SATA disk, it saves.
+### orvix.iso on a stick
+
+A CD starts from what its boot catalog names, and a stick from its first sector,
+which an ISO leaves free. `tools/mkstick.py` puts the boot sector of an Orvix disk
+there. It starts the system inside the floppy image that is in the ISO for the
+CD's sake, and its partition table has the volume, behind the ISO. So the same
+file is a CD and a disk, and on a stick it keeps files and updates itself. Writing
+a newer one to the stick leaves the files there.
 
 A disk that is ours but has no volume yet is formatted on first boot.
 With no disk at all everything still works — files live in RAM and the
@@ -732,12 +753,11 @@ record the transitions while the software is elsewhere.
 
 ### What is not here
 
-Only keyboards and things that point. Keyboards have to speak the HID boot
+Only keyboards, things that point, and sticks. Keyboards have to speak the HID boot
 protocol. A tablet or a touch screen has none, so its report descriptor is
-read, but only to find the position, the buttons and the wheel. Not USB mass
-storage, which is why a stick has no persistence. Not hubs on xHCI: a device
-behind an external hub is only found on the older controllers. Nothing is
-found that is plugged in after a USB 1 controller has started. And not OHCI,
+read, but only to find the position, the buttons and the wheel. Of sticks, only
+the one Orvix is on: others are recognised and left alone. Not hubs on xHCI: a
+device behind an external hub is only found on the older controllers. And not OHCI,
 the USB 1 controller of machines without an Intel or VIA chipset; firmware
 PS/2 emulation is reliable on those anyway.
 
@@ -870,7 +890,7 @@ cpu       CPU vendor, model and feature flags
 crash     fault on purpose: crash [page|opcode]
 date      read the hardware clock
 df        how full the on-disk volume is
-disk      the ATA disk the volume lives on
+disk      the disk or stick the volume lives on
 doom      play Doom, and get it from the App Store first if need be
 echo      print the arguments
 edit      open a file in Notepad, or a new one
@@ -1006,6 +1026,7 @@ python3 tools/picture-test.py      # every kind of picture and gzip, against Pil
 python3 tools/preview-test.py      # PDF and SVG, by their pixels, and against poppler
 python3 tools/wire-test.py         # what an attacker could send: packets, TLS and HTTP
 python3 tools/relay-test.py        # that the demo's relay is not a way out for others
+python3 tools/stick-test.py        # starting from a USB stick, saving to it, pulling it out
 python3 tools/hid-test.py          # USB tablets and mice that describe themselves
 python3 tools/dec-test.py          # the numbers in Calculator and Sheet
 python3 tools/opk-test.py          # broken application files
@@ -1040,9 +1061,8 @@ make verify-usb           # read it back and boot the copy in QEMU
 disk (`/dev/sdb`), not a partition (`/dev/sdb1`).
 
 The stick starts on both BIOS and UEFI machines. Under UEFI, turn Secure
-Boot off, since the loader is not signed. Files saved while running from a
-stick stay in memory only; see [It will not write to a disk that is not its
-own](#it-will-not-write-to-a-disk-that-is-not-its-own).
+Boot off, since the loader is not signed. What you save is kept on the stick, and
+nothing is written to the disk in the machine.
 
 If graphics fail on a BIOS machine, `make TEXTMODE=1` builds an image that
 skips them entirely.
@@ -1152,7 +1172,9 @@ kernel/preview.c   the Preview window; co.c, work done a bit at a time
 kernel/html.c      reads a page and lays it out
 kernel/browser.c   the Browser window
 
+kernel/disk.c      which disk files are kept on
 kernel/ata.c       ATA PIO disk driver
+kernel/usbdisk.c   USB stick driver
 kernel/vol.c       the on-disk volume
 kernel/ramfs.c     the working copy of its files, in memory
 kernel/pci.c       PCI enumeration
@@ -1203,12 +1225,11 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
   time in turn, but the desktop is a single event loop, so a shell command
   that blocks also blocks the UI until it returns.
 - **Small storage.** Up to 2048 files in 16 MiB, held in memory while the
-  machine runs, on ATA disks only. No SATA in AHCI mode, no NVMe, no USB
-  sticks.
+  machine runs, on ATA disks and USB sticks only. No SATA in AHCI mode, no NVMe.
 - **No SMP, no ACPI.** PCI is enumerated, but only to find the USB
   controllers, the network card and the sound card.
 - **Wired network only**, IPv4 only, and only Intel cards of one family.
-- **USB is keyboards, mice and tablets only.**
+- **USB is keyboards, mice, tablets and the stick Orvix is on.**
 - **No graphics driver.** The framebuffer comes from firmware and its
   size is fixed at boot.
 - **No demand paging.** Paging is there for protection; everything is in

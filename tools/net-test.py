@@ -468,6 +468,11 @@ class Cable:
         self.net.close()
 
 
+OVMF = next((c for c in ("/usr/share/OVMF/OVMF_CODE_4M.fd",
+                         "/usr/share/OVMF/OVMF_CODE.fd")
+             if os.path.exists(c)), None)
+
+
 # ---- the machine ------------------------------------------------------
 KEYS = {" ": "spc", ".": "dot", "-": "minus", "/": "slash", "\n": "ret",
         ":": "shift-semicolon", "=": "equal", "?": "shift-slash",
@@ -475,9 +480,27 @@ KEYS = {" ": "spc", ".": "dot", "-": "minus", "/": "slash", "\n": "ret",
 
 
 class Machine:
-    def __init__(self, tag, model="e1000", faults=False, seed=1, extra=()):
+    def __init__(self, tag, model="e1000", faults=False, seed=1, extra=(),
+                 stick=None, uefi=False):
+        """`stick`: orvix.iso or orvix.img on a USB stick, on that kind of
+        controller."""
         self.path = lambda e: os.path.join(WORK, tag + e)
-        shutil.copy(os.path.join(WORK, "orvix.img"), self.path(".img"))
+        shutil.copy(os.path.join(WORK, stick[0] if stick else "orvix.img"),
+                    self.path(".img"))
+        self.start = ["qemu-system-i386", "-m", "64M", "-drive",
+                      f"file={self.path('.img')},format=raw,if=ide"]
+        if stick:
+            os.truncate(self.path(".img"), 100 << 20)
+            self.start = [
+                "qemu-system-x86_64" if uefi else "qemu-system-i386",
+                "-m", "256M", "-device", f"{stick[1]},id=u",
+                "-drive", f"file={self.path('.img')},format=raw,if=none,id=s",
+                "-device", "usb-storage,bus=u.0,drive=s,bootindex=0"]
+        if uefi:
+            shutil.copy(OVMF.replace("CODE", "VARS"), self.path(".vars"))
+            self.start += [
+                "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF}",
+                "-drive", f"if=pflash,format=raw,file={self.path('.vars')}"]
         self.cable = Cable(faults, seed)
         self.extra = [*self.cable.args(model), *extra]
         self.m = None
@@ -489,9 +512,7 @@ class Machine:
             if os.path.exists(self.path(e)):
                 os.remove(self.path(e))
         self.p = subprocess.Popen(
-            ["qemu-system-i386", "-drive",
-             f"file={self.path('.img')},format=raw,if=ide", "-m", "64M",
-             "-rtc", "base=2026-06-15T12:00:00", "-display", "none",
+            [*self.start, "-rtc", "base=2026-06-15T12:00:00", "-display", "none",
              "-serial", f"file:{self.path('.log')}",
              "-monitor", f"unix:{self.path('.sock')},server=on,wait=off",
              *self.extra],
@@ -1434,9 +1455,12 @@ def group_update_works():
     return ok & report(m.close(), "update", "still running")
 
 
+def dead(k):
+    return b"\xfa\xf4\xeb\xfd" + k[4:]          # cli, hlt, and again
+
+
 def group_update_broken():
     mine = mkupdate.version()
-    dead = lambda k: b"\xfa\xf4\xeb\xfd" + k[4:]
     m = Machine("upd-broken")
     m.cmd("set system.updates off")
     t = updates(m, publish("dead", "9.9.1", edition("9.9.1", dead)))
@@ -1502,6 +1526,60 @@ def group_update_refused():
     m.restart()
     ok &= report(runs(m) == mine, "update", "and still starts")
     return ok & report(m.close(), "update", "still running")
+
+
+def on_a_stick(what, image, ctl, uefi):
+    """Twice, so into either place, and back; and one that does not work."""
+    mine = mkupdate.version()
+    m = Machine("upd-" + ctl + image[-3:], stick=(image, ctl), uefi=uefi)
+    m.cmd("set system.updates off")
+    m.cmd("write mine.txt still here")
+    t = updates(m, publish(f"s1-{ctl}{image[-3:]}", "9.9.1",
+                           edition("9.9.1")))
+    m.restart()
+    ok = report(runs(m) == "9.9.1", "update", f"{what}: the new one starts",
+                t + m.log()[-600:])
+    time.sleep(9)
+    m.restart()
+    ok &= report(runs(m) == "9.9.1", "update", f"{what}: and stays")
+    t = updates(m, publish(f"s2-{ctl}{image[-3:]}", "9.9.2",
+                           edition("9.9.2")))
+    m.restart()
+    time.sleep(9)
+    m.restart()
+    ok &= report(runs(m) == "9.9.2", "update", f"{what}: a second one", t)
+    t = m.cmd("update back")
+    m.restart()
+    ok &= report(runs(m) == "9.9.1" and
+                 (m.file("mine.txt") or b"").strip() == b"still here",
+                 "update", f"{what}: back to the one before, with your files",
+                 t)
+    t = updates(m, publish(f"s3-{ctl}{image[-3:]}", "9.9.3",
+                           edition("9.9.3", dead)))
+    at = len(m.log())
+    m.m.sendall(b"system_reset\n")
+    time.sleep(25 if uefi else 10)
+    ok &= report("desktop" not in m.log()[at:], "update",
+                 f"{what}: one that cannot start", t)
+    m.restart()
+    ok &= report(runs(m) == "9.9.1", "update", f"{what}: is taken back")
+    return ok & report(m.close(), "update", f"{what}: still running")
+
+
+def group_update_stick_iso():
+    return on_a_stick("a stick", "orvix.iso", "usb-ehci", False)
+
+
+def group_update_stick_uefi():
+    if not OVMF:
+        return True
+    return on_a_stick("UEFI", "orvix.img", "qemu-xhci", True)
+
+
+def group_update_stick_uefi_iso():
+    if not OVMF:
+        return True
+    return on_a_stick("UEFI, from the iso", "orvix.iso", "qemu-xhci", True)
 
 
 def group_update_cut():

@@ -43,11 +43,17 @@ struct boot_info {
 	u32 font_addr;		/* 40  8x16 VGA ROM font, 4096 bytes */
 	u32 loader;		/* 44  BOOT_BIOS or BOOT_UEFI */
 	u32 unused[2];		/* 48  the game data, until 2.4 */
-	/* From stage 2 only, so look at `loader` first: where on the disk
-	 * it was, and whether this start is a trial (update.c). */
+	/* Where on the disk the kernel was, or 0 if that was in a file, and
+	 * whether this start is a trial (update.c). */
 	u32 slot_lba;		/* 56 */
 	u32 trial;		/* 60 */
+	/* Which disk that was: how long it is, if the BIOS said, or which
+	 * kind, if UEFI did. */
+	u32 disk_sectors;	/* 64 */
+	u32 disk_kind;		/* 68 */
 } __attribute__((packed));
+
+enum { DISK_UNKNOWN, DISK_USB, DISK_OTHER };
 
 enum { BOOT_BIOS = 0, BOOT_UEFI = 1 };
 
@@ -726,6 +732,62 @@ int         ata_read(u32 lba, u32 count, void *buf);
 int         ata_write(u32 lba, u32 count, const void *buf);
 
 /* ------------------------------------------------------------------ *
+ * usbdisk.c - USB sticks, by way of whichever controller has them
+ * ------------------------------------------------------------------ */
+#define USB_HALTED (-2)			/* it said no; see unhalt */
+
+struct usb_host {
+	int  (*control)(void *dev, u8 type, u8 req, u16 value, u16 index,
+			void *data, int len);		/* below 0: no */
+	/* As many bytes as went, USB_HALTED, or -1. */
+	int  (*bulk)(void *dev, int in, void *buf, u32 len, u32 ms);
+	/* After the device was told: both count from the start again. */
+	void (*unhalt)(void *dev, int in);
+	int  (*gone)(void *dev);	/* no longer plugged in */
+};
+
+struct usb_bulk {			/* the two pipes of a stick */
+	u8  iface, in, out;
+	u8  in_burst, out_burst;
+	u16 in_max, out_max;
+};
+
+int         usbdisk_find(const u8 *config, int len, struct usb_bulk *b);
+int         usbdisk_attach(const struct usb_host *h, void *dev,
+			   const struct usb_bulk *b);
+void        usbdisk_detach(void *dev);
+int         usbdisk_count(void);
+int         usbdisk_pick(u32 sectors);
+int         usbdisk_here(void);
+int         usbdisk_locked(void);	/* it cannot be written */
+u32         usbdisk_sectors(void);
+u32         usbdisk_reads(void);
+u32         usbdisk_writes(void);
+u32         usbdisk_errors(void);
+const char *usbdisk_model(void);
+int         usbdisk_read(u32 lba, u32 count, void *buf);
+int         usbdisk_write(u32 lba, u32 count, const void *buf);
+int         usbdisk_flush(void);
+
+/* ------------------------------------------------------------------ *
+ * disk.c - the disk Orvix was started from, whichever that is
+ * ------------------------------------------------------------------ */
+int         disk_init(void);
+int         disk_has_mark(const u8 *sector0);
+int         disk_usb(void);
+int         disk_present(void);
+int         disk_lost(void);		/* pulled out */
+int         disk_again(void);		/* 1 if it is back */
+u32         disk_sectors(void);
+const char *disk_model(void);
+u32         disk_reads(void);
+u32         disk_writes(void);
+u32         disk_errors(void);
+int         disk_read(u32 lba, u32 count, void *buf);
+int         disk_write(u32 lba, u32 count, const void *buf);
+int         disk_flush(void);		/* wait until it is all there */
+
+/* ------------------------------------------------------------------ *
  * vol.c - the persistent Orvix Volume on the boot disk
  * ------------------------------------------------------------------ */
 extern int   first_run;			/* that was the first time here */
@@ -739,6 +801,7 @@ void        vol_touch(void);		/* something changed */
 int         vol_dirty(void);
 u32         vol_changes(void);		/* goes up with every change */
 int         vol_mounted(void);
+int         vol_away(void);		/* the stick it is on is out */
 int         vol_disk_is_ours(void);
 u32         vol_blocks(void);
 u32         vol_blocks_used(void);
@@ -792,6 +855,7 @@ int         usbhid_report(int slot, int proto, const u8 *buf, int len);
  * as usbhid_report() would say, or 0 for nothing Orvix has a use for. */
 #define HID_TABLET 3
 int         usbhid_describe(int slot, const u8 *desc, int len);
+void        usbhid_forget(int slot);	/* it has been pulled out */
 
 /* uhci.c - USB 1.1 */
 int         uhci_init(void);			/* and find the devices */
