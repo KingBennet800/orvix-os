@@ -95,7 +95,7 @@ int fs_is_system(const char *path)
 {
 	static const char *const own[] = {
 		"settings.conf", "update.conf", "pkg.state", "clock.state",
-		"snake.score", "tones.seq", "motd.txt",
+		"snake.score", "tones.seq", "motd.txt", "lock.conf",
 	};
 	u32 i;
 

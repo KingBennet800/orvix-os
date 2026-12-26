@@ -8,6 +8,7 @@ which prints to the serial port.
 
 Needs qemu-system-x86 and Pillow. Takes about a minute.
 """
+import hashlib
 import io
 import json
 import os
@@ -1247,6 +1248,113 @@ def doom(o):
                        "Doom: the game was saved", saved)
 
 
+def locked(o):
+    """The lock screen: nobody past it without the password, and nobody
+    who reads the disk knows what that is."""
+    word = "Pass word-9"
+
+    def says(what, since=0, secs=6):
+        end = time.time() + secs
+        while time.time() < end:
+            if what in o.log()[since:]:
+                return True
+            time.sleep(.1)
+        return False
+
+    def make(*words):
+        o.key("alt-l")
+        time.sleep(.5)
+        for i, w in enumerate(words):
+            o.type(w)
+            o.key("tab" if i < len(words) - 1 else "ret")
+        time.sleep(.8)
+
+    make("abc", "abc")
+    ok = report("Password set" not in o.log(), "Lock: three letters are few")
+    o.key("esc")
+    make(word, "Pass word-8")
+    ok &= report("Password set" not in o.log(), "Lock: a slip is noticed")
+    o.key("esc")
+    make(word, word)
+    ok &= report(says("Password set"), "Lock: a password is made")
+    got = o.files().get("lock.conf", b"").split()
+    good = len(got) == 4 and int(got[1]) >= 4096 and hashlib.pbkdf2_hmac(
+        "sha256", word.encode(), bytes.fromhex(got[2].decode()),
+        int(got[1])).hex().encode() == got[3]
+    ok &= report(good, "Lock: and kept as PBKDF2", got)
+    with open(o.path(".img"), "rb") as f:
+        ok &= report(word.encode() not in f.read(),
+                     "Lock: the word itself is nowhere on the disk")
+
+    # With a command half typed, and then everything tried at it.
+    o.key("alt-1")
+    o.type("write in.txt ")
+    o.key("alt-l")
+    ok &= report(says("[orvix] locked"), "Lock: Alt-L locks")
+    a = o.shot()
+    o.key("x", "ret", "alt-1", "alt-w", "alt-spc", "alt-f", "alt-q", "alt-t",
+          "alt-tab", "alt-p", "print", "ret", "f1", "ctrl-v", "esc")
+    for x, y in ((60, 60), (o.w // 2, o.h - 40), (o.w - 60, o.h - 40),
+                 (60, o.h - 40), (300, 300)):
+        o.click(x, y, 2)
+    o.to(o.w // 2, o.h // 2)
+    time.sleep(1.5)
+    ok &= report("unlocked" not in o.log() and
+                 near(a.getpixel((200, 200)), o.shot().getpixel((200, 200)),
+                      12), "Lock: nothing gets through")
+    at = len(o.log())
+    time.sleep(5)                       # some of those were tries
+    o.type(word)
+    o.key("ret")
+    ok &= report(says("[orvix] unlocked", at), "Lock: the password does")
+    o.key("ret")
+    time.sleep(.5)
+    got = o.files()
+    ok &= report("in.txt" in got and not any("screenshot" in f for f in got),
+                 "Lock: all is as it was", sorted(got)[:40])
+
+    o.key("alt-l")
+    for i in range(5):
+        at = len(o.log())
+        o.type("guess%d" % i)
+        o.key("ret")
+        ok &= says("wrong password", at) or report(False, "Lock: a guess")
+    at = len(o.log())
+    o.type(word)                        # too soon now, even that
+    o.key("ret")
+    time.sleep(1.5)
+    ok &= report("unlocked" not in o.log()[at:], "Lock: guessing gets slow")
+    time.sleep(5)
+    o.type(word)
+    o.key("ret")
+    ok &= report(says("unlocked", at), "Lock: and that passes")
+    o.files()
+
+    # Another start, with this disk.
+    b = Orvix(os.path.dirname(o.path("")), "again", image=o.path(".img"))
+    try:
+        b.key("alt-1")
+        b.type("write out.txt no")
+        b.key("ret")
+        time.sleep(1.5)
+        at = len(b.log())
+        ok &= report("unlocked" not in b.log(), "Lock: starts locked")
+        b.type(word)
+        b.key("ret")
+        time.sleep(1.5)
+        ok &= report("unlocked" in b.log()[at:], "Lock: and lets in")
+        b.cmd("rm lock.conf")           # that alone does not take it off
+        b.key("alt-l")
+        time.sleep(1)
+        b.type(word)
+        b.key("ret")
+        ok &= report("out.txt" not in b.files(),
+                     "Lock: what was typed went nowhere")
+    finally:
+        ok &= report(b.close(), "Lock: no faults the second time")
+    return ok
+
+
 def older(o):
     """With the settings of 1.9, which knew the new look as a beta."""
     said = o.cmd("set", "Security")
@@ -1268,7 +1376,7 @@ def in_store(name):
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
-                          drawing, looking, new_look, glass, start, beside, older, doom)
+                          drawing, looking, new_look, glass, start, beside, older, doom, locked)
             if not want or j.__name__ in want]
 
     def run(job, work):

@@ -1340,6 +1340,52 @@ void fb_text_fa(int x, int y, const char *s, int f, u32 color, u8 alpha)
 	}
 }
 
+/* The same `by` times as big. Between the pixels of a letter the edge is
+ * where half of one is covered, so it comes out sharp, not blurred. */
+void fb_text_big(int x, int y, const char *s, int f, int by, u32 color)
+{
+	const struct font *fn = &fonts[sc2 - 2][f];
+	int px = P(x), py = P(y);
+
+	for (; ready && *s; s++) {
+		const struct glyph *g = glyph_of(fn, *s);
+		const u8 *in = fn->bits + g->off;
+		int gx = px + (g->left - 1) * by, gy = py + (g->top - 1) * by;
+		int row, col, x0, y0, x1, y1;
+
+		visible(gx, gy, (g->w + 2) * by, (g->h + 2) * by, &x0, &y0,
+			&x1, &y1);
+		for (row = y0; row < y1; row++)
+			for (col = x0; col < x1; col++) {
+				/* in halves of a new pixel, from its middle */
+				int u = (col - gx) * 2 + 1 - by;
+				int v = (row - gy) * 2 + 1 - by;
+				int d = by * 2, a = u < 0 ? -1 : u / d;
+				int b = v < 0 ? -1 : v / d, i, sum = 0;
+				u32 *to = back + row * width + col;
+
+				u -= a * d;
+				v -= b * d;
+				for (i = 0; i < 4; i++) {
+					int c = a + (i & 1) - 1;
+					int e = b + (i >> 1) - 1;
+
+					if (c < 0 || e < 0 || c >= g->w ||
+					    e >= g->h)
+						continue;
+					sum += in[e * g->w + c] *
+					       (i & 1 ? u : d - u) *
+					       (i >> 1 ? v : d - v);
+				}
+				sum = (sum / (d * d) - 128) * by + 128;
+				if (sum > 0)
+					*to = over(*to, color, full((u32)
+						   (sum > 255 ? 255 : sum)));
+			}
+		px += g->advance * by;
+	}
+}
+
 void fb_text_f(int x, int y, const char *s, int f, u32 color)
 {
 	fb_text_fa(x, y, s, f, color, 255);

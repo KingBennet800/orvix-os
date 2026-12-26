@@ -1,5 +1,6 @@
 /* Orvix OS - kernel bring-up */
 #include "include/orvix.h"
+#include "lock.h"
 #include "net.h"
 #include "store.h"
 #include "update.h"
@@ -391,6 +392,7 @@ void kmain(u32 magic, u32 info)
 
 	settings_init();
 	update_init();
+	lock_init();
 	note("settings loaded");
 
 	pkg_init();
@@ -513,6 +515,7 @@ void kmain(u32 magic, u32 info)
 		gui_run();
 	}
 
+	lock_text();
 	serial_puts("[orvix] entering text shell\n");
 	shell_run();
 

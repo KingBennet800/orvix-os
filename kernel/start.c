@@ -12,6 +12,7 @@
  * a row at a time.
  */
 #include "gui.h"
+#include "lock.h"
 #include "find.h"
 #include "start.h"
 #include "store.h"
@@ -40,9 +41,9 @@ static struct { u8 id, col, row; int x, y; } cell[ST_MOST];
 
 static const char *const group_name[] = { "work", "play", "computer" };
 
-static const char *const words[] = { "Edit dock", "Tidy up", "Updates",
+static const char *const words[] = { "Edit dock", "Lock", "Tidy up", "Updates",
 				     "Restart", "Shut down" };
-#define BUTTONS (editing ? 1 : 5)
+#define BUTTONS (editing ? 1 : 6)
 
 int start_is_open(void) { return is_open; }
 
@@ -193,9 +194,9 @@ static void button_rect(int i, struct rect *r)
 		r->x = editing ? r->x - r->w : b->x + ST_PAD;
 		return;
 	}
-	for (k = 4; k >= i; k--) {
+	for (k = 5; k >= i; k--) {
 		r->w = fb_text_wf(words[k], FONT_UI) + 28;
-		r->x -= r->w + (k < 4 ? 6 : 0);
+		r->x -= r->w + (k < 5 ? 6 : 0);
 	}
 }
 
@@ -397,7 +398,7 @@ static void draw_bottom(void)
 		button_rect(i, &r);
 		ui_button(r.x, r.y, r.w, r.h, editing ? "Done" : words[i],
 			  0, 1, editing || on ? BTN_PRIMARY : BTN_NORMAL);
-		if (!editing && i == 2 && update_pending())
+		if (!editing && i == 3 && update_pending())
 			fb_circle(r.x + r.w - 8, r.y + 7, 4, C_ACCENT, 255);
 	}
 }
@@ -465,10 +466,11 @@ static void choose(int i)
 	}
 	start_hide();
 	switch (i) {
-	case 1: gui_tidy();     break;
-	case 2: app_updates();  break;
-	case 3: sys_restart();  break;
-	case 4: sys_shutdown(); break;
+	case 1: lock_now();     break;
+	case 2: gui_tidy();     break;
+	case 3: app_updates();  break;
+	case 4: sys_restart();  break;
+	case 5: sys_shutdown(); break;
 	}
 }
 

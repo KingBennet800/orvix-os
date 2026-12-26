@@ -164,7 +164,7 @@ same window, and it can make a folder on the way.
 Orvix plays through Intel HD Audio, AC'97 or a Sound Blaster 16, whichever it
 finds, and falls back to beeps from the PC speaker. Up to 24 notes sound at
 once. *Volume* and *System sounds* are in Settings, System. Player opens
-WAV files of 8 to 32 bits. There is no MP3.
+MP3, and WAV files of 8 to 32 bits.
 
 ### Preview
 

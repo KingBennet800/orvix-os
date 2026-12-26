@@ -519,6 +519,7 @@ extern const u8 rom8x16[4096];
 
 /* Anti-aliased text. y is the top of the line box. */
 void fb_text_f(int x, int y, const char *s, int font, u32 color);
+void fb_text_big(int x, int y, const char *s, int f, int by, u32 color);
 void fb_text_fa(int x, int y, const char *s, int font, u32 color, u8 alpha);
 int  fb_text_wf(const char *s, int font);
 int  fb_font_line(int font);
@@ -600,7 +601,7 @@ enum {					/* setting ids */
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
 	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE,
-	S_VOLUME, S_SOUNDS,
+	S_VOLUME, S_SOUNDS, S_LOCK,
 	S_COUNT
 };
 

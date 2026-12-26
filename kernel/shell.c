@@ -4,6 +4,7 @@
  * and tab completion over the builtin table.
  */
 #include "include/orvix.h"
+#include "lock.h"
 #include "gui.h"
 #include "net.h"
 #include "store.h"
@@ -1499,6 +1500,12 @@ static void cmd_sync(int argc, char **argv)
 	kprintf("wrote %d file%s to %s\n", n, n == 1 ? "" : "s", vol_label());
 }
 
+static void cmd_lock(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	lock_now();
+}
+
 /* Destructive, and the second word is the whole safety mechanism: a
  * mistyped `format` has to be inert, so the bare command only explains
  * itself. */
@@ -1892,6 +1899,7 @@ static void cmd_keys(int argc, char **argv)
 		{ "Alt-Enter",    "only that window, on all of the screen" },
 		{ "Alt-H",        "hide the front window" },
 		{ "Alt-W",        "close the front window" },
+		{ "Alt-L",        "lock the screen, or make a password for that" },
 		{ "Alt-T",        "restore and cascade every window" },
 		{ "Ctrl-Alt-Del", "restart" },
 
@@ -1965,6 +1973,7 @@ static const struct cmd cmds[] = {
 	{ "hexdump", "dump memory at an address",             cmd_hexdump },
 	{ "history", "show the command history",              cmd_history },
 	{ "keys",    "keyboard shortcuts and editing keys",   cmd_keys    },
+	{ "lock",    "lock the screen, with a password",    cmd_lock    },
 	{ "ls",      "list what is in this folder, or that one", cmd_ls   },
 	{ "lspci",   "list the devices on the PCI bus",       cmd_lspci   },
 	{ "mem",     "physical and heap memory usage",        cmd_mem     },

@@ -16,6 +16,7 @@
  * that rectangle.
  */
 #include "gui.h"
+#include "lock.h"
 #include "start.h"
 #include "pills.h"
 #include "icon.h"
@@ -409,6 +410,8 @@ static int cursor_now(void)
 {
 	struct window *w = filling();
 
+	if (lock_on())
+		return CUR_ARROW;
 	return w && w->press ? CUR_NONE : cursor_want;
 }
 
@@ -2465,6 +2468,7 @@ static const struct sheet_item sheet[] = {
 	{ "App Store",    "more applications, made for Orvix", sh_pkg },
 	{ "Updates",      NULL,				 sh_updates },
 	{ "About Orvix",  "version and hardware",        sh_about   },
+	{ "Lock",         "with a password: Alt-L",	 lock_now },
 	{ "Tidy up",      "restore and cascade every window", sh_tidy },
 	{ "Restart",      "saves first",                 sys_restart },
 	{ "Shut down",    "saves first",                 sys_shutdown },
@@ -2650,6 +2654,9 @@ static void gui_shortcut(int c)
 	case 'q':
 		if (NEW_LOOK && !quick_was)
 			quick_show();
+		return;
+	case 'l':
+		lock_now();
 		return;
 	case 't':
 		sh_tidy();
@@ -2917,7 +2924,9 @@ static void draw_notice(void)
 	fb_round_frame_aa(x, y, NOTE_W, NOTE_H, 12, C_SEP, 255, 1);
 	fb_round_rect_aa(x + 12, y + 14, 4, NOTE_H - 28, 2, C_ACCENT, 255);
 	fb_text_f(x + 28, y + 11, note_head, FONT_UI_BOLD, C_TEXT);
-	ui_text_fit(x + 28, y + 32, NOTE_W - 44, note_body, FONT_UI, C_TEXT_2);
+	/* Not everything is for whoever walks by. */
+	ui_text_fit(x + 28, y + 32, NOTE_W - 44, lock_on() && !note_rings ?
+		    "Unlock to read it" : note_body, FONT_UI, C_TEXT_2);
 }
 
 /* The window in front, or all of the screen if there is none, as a PNG. */
@@ -3017,6 +3026,13 @@ static void draw_carry(void)
 static void frosted(int i, struct rect *r)
 {
 	r->x = r->y = r->w = r->h = 0;
+	if (lock_on()) {
+		if (!i)
+			lock_rect(r);
+		else if (i == 2 && note_on)
+			*r = (struct rect){ NOTE_X, NOTE_Y, NOTE_W, NOTE_H };
+		return;
+	}
 	if (i == 0 && !NEW_LOOK)
 		*r = (struct rect){ RAIL_X, RAIL_Y, RAIL_W, RAIL_H };
 	else if (i == 0 && dock_w)
@@ -3115,6 +3131,15 @@ static void compose(struct rect r)
 {
 	struct window *w = filling();
 
+	if (lock_on()) {
+		fb_bounds_set(r.x, r.y, r.w, r.h);
+		if (!wall_paint())
+			fb_gradient_v(0, 0, fb_width(), fb_height(),
+				      C_TRACK_TOP, C_TRACK);
+		lock_draw();
+		draw_notice();
+		return;
+	}
 	if (w && w->draw) {		/* and nothing else */
 		fb_bounds_set(r.x, r.y, r.w, r.h);
 		fb_fill(0, 0, w->w, w->h, w->dark ? C_DWIN : C_WIN);
@@ -3702,8 +3727,8 @@ void gui_pump(void)
 static void presses(void)
 {
 	static struct window *had;
-	struct window *w = start_is_open() || quick_is_open() || sheet_open ?
-			   NULL : win_front();
+	struct window *w = start_is_open() || quick_is_open() || sheet_open ||
+			   lock_on() ? NULL : win_front();
 	int k, down;
 
 	if (had != w) {
@@ -3716,6 +3741,20 @@ static void presses(void)
 		if (w && w->press && !(down && kbd_alt_held() &&
 				       k != KEY_P_ALT))
 			w->press(w, k, down);
+}
+
+/* The menus go, and so does whatever the pointer was holding. */
+void gui_put_down(void)
+{
+	start_hide();
+	quick_hide();
+	sheet_open = 0;
+	gui_carry(NULL, 0);
+	snap_zone = SNAP_NONE;
+	drag_mode = DRAG_NONE;
+	drag_win = bare_win = held = NULL;
+	let_go = 0;
+	cursor_want = CUR_ARROW;
 }
 
 void gui_run(void)
@@ -3773,6 +3812,11 @@ void gui_run(void)
 		while ((key = kbd_poll()) != 0) {
 			struct window *w = win_front();
 
+			lock_touch();
+			if (lock_on()) {
+				lock_key(key);
+				continue;
+			}
 			if (key & KEY_ALT) {
 				gui_shortcut(key & ~KEY_ALT);
 				continue;
@@ -3798,6 +3842,16 @@ void gui_run(void)
 			u8 pressed  = (u8)(ebtn & ~last_btn);
 			u8 released = (u8)(last_btn & ~ebtn);
 
+			lock_touch();
+			if (lock_on()) {
+				if (pressed & MOUSE_LEFT &&
+				    !notice_press(ex, ey))
+					lock_press(ex, ey);
+				last_btn = ebtn;
+				last_mx = ex;
+				last_my = ey;
+				continue;
+			}
 			if (ex != last_mx || ey != last_my)
 				handle_motion(ex, ey);
 			if (pressed & MOUSE_LEFT)
@@ -3813,7 +3867,9 @@ void gui_run(void)
 		}
 
 		wheel = mouse_take_wheel();
-		if (wheel) {
+		if (wheel)
+			lock_touch();
+		if (wheel && !lock_on()) {
 			struct window *w = win_front();
 
 			if (start_is_open())
@@ -3824,6 +3880,7 @@ void gui_run(void)
 
 		/* Stepped here rather than on a window tick: the point is
 		 * to show whether THIS loop is still turning. */
+		lock_poll();
 		notice_poll();
 		start_poll();
 		if (logo_tick())
