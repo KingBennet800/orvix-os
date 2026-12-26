@@ -46,6 +46,8 @@ struct node {
 	struct node *next_foc;
 };
 
+void text_plain(char *out, int size, const char *utf8);
+
 struct box {
 	int x, y;
 	s16 w, h;

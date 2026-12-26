@@ -123,7 +123,7 @@ application's color along the top.
 | Calculator | Decimals to twelve digits, mouse or keyboard |
 | Disks | The volume, the drive under it, and what is stored |
 | Disk Sectors | Any sector of the disk, in hex |
-| Player | WAV files, with a scrubber |
+| Player | MP3 and WAV files, with a scrubber |
 | Welcome | The first time only: the look, the theme and the accent. `welcome` brings it back |
 | About | Live memory bars, CPU, display and pointer |
 | Settings | Appearance, layout, behavior, updates, and how safe it is |
@@ -1027,6 +1027,7 @@ python3 tools/preview-test.py      # PDF and SVG, by their pixels, and against p
 python3 tools/wire-test.py         # what an attacker could send: packets, TLS and HTTP
 python3 tools/relay-test.py        # that the demo's relay is not a way out for others
 python3 tools/stick-test.py        # starting from a USB stick, saving to it, pulling it out
+python3 tools/mp3-test.py          # MP3 beside ffmpeg, and damaged
 python3 tools/hid-test.py          # USB tablets and mice that describe themselves
 python3 tools/dec-test.py          # the numbers in Calculator and Sheet
 python3 tools/opk-test.py          # broken application files
@@ -1186,6 +1187,7 @@ kernel/keyboard.c  PS/2 scancode set 1
 kernel/mouse.c     PS/2 mouse on IRQ12, IntelliMouse wheel
 kernel/sound.c     the mixer, HD Audio, AC'97 and Sound Blaster 16
 kernel/player.c    Player
+kernel/mp3.c       MP3 decoder; its tables are made by tools/mkmp3.py
 kernel/speaker.c   PC speaker, when there is nothing better
 kernel/timer.c     PIT
 kernel/rtc.c       CMOS clock

@@ -12,6 +12,10 @@ struct sound_wave {
 	volatile u32 at;		/* the frame it is at */
 	volatile int playing;
 	u32 part, step, whole;		/* the mixer's */
+	/* If it is made while it plays: `data` has room for `ring` frames, a
+	 * power of two, and goes round. Those before `ready` are there. */
+	u32 ring;
+	volatile u32 ready;
 };
 
 enum { SND_HELLO, SND_NOTICE, SND_ERROR, SND_SNAP, SND_TRASH, SND_TICK };

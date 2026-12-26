@@ -180,6 +180,33 @@ static const char *spell(u32 cp, char *one)
 	return one[0] > ' ' ? one : NULL;
 }
 
+/* UTF-8 in letters that the fonts have. Empty if that is hardly any of it. */
+void text_plain(char *out, int size, const char *s)
+{
+	int n = 0, had = 0, lost = 0;
+	char one[2];
+
+	while (*s && n < size - 1) {
+		u32 c = (u8)*s++;
+		int more = c >= 0xf0 ? 3 : c >= 0xe0 ? 2 : c >= 0xc0 ? 1 : 0;
+		const char *t;
+
+		if (more)
+			c &= 0x3fu >> more;
+		for (; more && (*s & 0xc0) == 0x80; more--)
+			c = c << 6 | (*s++ & 0x3f);
+		t = more ? NULL : spell(c, one);
+		if (!t) {
+			lost++;
+			t = "?";
+		}
+		for (; *t && n < size - 1; t++, had++)
+			out[n++] = *t == NBSP || *t == '\1' || *t == '\n' ||
+				   *t == '\t' ? ' ' : *t;
+	}
+	out[lost * 3 > had ? 0 : n] = '\0';
+}
+
 static const struct { const char *name; u16 cp; } ents[] = {
 	{ "amp", '&' }, { "lt", '<' }, { "gt", '>' }, { "quot", '"' },
 	{ "apos", '\'' }, { "nbsp", 0xA0 }, { "copy", 0xA9 }, { "reg", 0xAE },

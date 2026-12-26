@@ -21,7 +21,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             build-essential dosfstools mtools xorriso qemu-system-x86 ovmf \
             gcc-multilib python3-cryptography python3-pil \
-            php-cli php-curl
+            php-cli php-curl ffmpeg
 
       - name: Build
         run: make
@@ -38,6 +38,7 @@ jobs:
           python3 tools/preview-test.py
           python3 tools/hid-test.py
           python3 tools/dec-test.py
+          python3 tools/mp3-test.py
 
       - name: Saving, and losing power while saving
         run: python3 tools/volume-test.py
