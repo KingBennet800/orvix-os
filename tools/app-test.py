@@ -1355,6 +1355,74 @@ def locked(o):
     return ok
 
 
+def desktops(o):
+    """Four of them, by the keys and with the mouse."""
+    o.cmd("set look.new on", "look.new")
+    o.cmd("rm nothing")
+    seen = lambda: re.findall(r"\[orvix\] desktop (\d)", o.log())
+    quiet = lambda: time.sleep(.5)
+    here = o.shot().getpixel((300, 300))
+    o.key("ctrl-alt-right")
+    quiet()
+    ok = report(seen() == ["2"] and
+                not near(here, o.shot().getpixel((300, 300)), 60),
+                "Desktops: the second is empty", seen())
+    o.type("write lost.txt x")
+    o.key("ret", "alt-tab")
+    quiet()
+    ok &= report(seen() == ["2"], "Desktops: Alt-Tab stays on it", seen())
+    o.key("alt-1")
+    quiet()
+    ok &= report(seen() == ["2", "1"] and
+                 near(here, o.shot().getpixel((300, 300)), 12),
+                 "Desktops: the dock goes to where a window is", seen())
+    o.key("ctrl-alt-shift-right")
+    quiet()
+    o.type("write with.txt x")
+    o.key("ret")
+    quiet()
+    ok &= report(seen() == ["2", "1", "2"], "Desktops: with a window", seen())
+
+    # The quick settings have all four. The Terminal goes to the last.
+    x, y = o.w - 345, o.h - 382
+    o.key("alt-q")
+    quiet()
+    o.drag((x + 82 + 18, y + 14), (x + 246 + 36, y + 25))
+    quiet()
+    ok &= report(seen() == ["2", "1", "2"] and
+                 not near(here, o.shot().getpixel((300, 300)), 60),
+                 "Desktops: a window dragged to another", seen())
+    o.click(x + 246 + 60, y + 38)
+    quiet()
+    o.key("esc")
+    o.type("write there.txt x")
+    o.key("ret")
+    quiet()
+    ok &= report(seen()[-1] == "4", "Desktops: a click goes to one", seen())
+
+    # Something not saved, on one that is not to be seen.
+    o.key("ctrl-alt-3")
+    quiet()
+    o.type("lost again")
+    o.key("alt-4")
+    quiet()
+    o.type("words nobody has saved")
+    o.key("ctrl-alt-1")
+    quiet()
+    o.key("ctrl-alt-delete")
+    time.sleep(1)
+    ok &= report(seen()[-2:] == ["1", "3"] and
+                 o.log().count("starting desktop") == 1,
+                 "Desktops: restarting asks about what is on another", seen())
+    o.key("esc")
+    o.key("alt-1")
+    quiet()
+    got = o.files()
+    return ok & report("lost.txt" not in got and "with.txt" in got and
+                       "there.txt" in got, "Desktops: typing goes to what "
+                       "is there", sorted(got)[:40])
+
+
 def older(o):
     """With the settings of 1.9, which knew the new look as a beta."""
     said = o.cmd("set", "Security")
@@ -1376,7 +1444,8 @@ def in_store(name):
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
-                          drawing, looking, new_look, glass, start, beside, older, doom, locked)
+                        drawing, looking, new_look, glass, start, beside, older, doom, locked,
+                        desktops)
             if not want or j.__name__ in want]
 
     def run(job, work):

@@ -1899,6 +1899,9 @@ static void cmd_keys(int argc, char **argv)
 		{ "Alt-Enter",    "only that window, on all of the screen" },
 		{ "Alt-H",        "hide the front window" },
 		{ "Alt-W",        "close the front window" },
+		{ "Ctrl-Alt-Left", "the desktop before this; Right: the next" },
+		{ "Ctrl-Alt-1..4", "that desktop. With Shift and an arrow, the"
+				  " window comes along" },
 		{ "Alt-L",        "lock the screen, or make a password for that" },
 		{ "Alt-T",        "restore and cascade every window" },
 		{ "Ctrl-Alt-Del", "restart" },

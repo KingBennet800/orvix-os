@@ -237,6 +237,7 @@ void sleep_ms(u32 ms);
  * the key that closes it. Above every KEY_* above so the two never
  * collide. */
 #define KEY_ALT    0x200
+#define KEY_CTRL   0x800	/* with KEY_ALT; see kbd_ctrled() */
 #define KEY_SHIFT  0x400	/* on the cursor keys; see kbd_shifted() */
 
 void keyboard_init(void);
@@ -250,6 +251,7 @@ int  kbd_shift_held(void);	/* and Shift, to select as far as here */
 int  kbd_ctrl_held(void);	/* and Ctrl, for one more */
 int  kbd_poll(void);		/* non-blocking, 0 if nothing ready */
 int  kbd_shifted(void);	/* Shift was down for the last kbd_poll() key */
+int  kbd_ctrled(void);	/* and Ctrl, for one with Alt */
 int  kbd_caps(void);		/* caps lock currently engaged */
 void kbd_logo(int down);	/* the Windows or Command key */
 void kbd_logo_off(void);	/* another key came with it */

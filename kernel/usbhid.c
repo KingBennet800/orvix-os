@@ -183,7 +183,8 @@ static void hid_keyboard(int slot, const u8 *r, int len)
 			/* The arrows carry the Alt flag too, so the desktop
 			 * can claim Alt-Left from a USB keyboard exactly as
 			 * it does from a PS/2 one. */
-			key |= KEY_ALT;
+			key |= KEY_ALT | (ctrl ? KEY_CTRL : 0) |
+			       (shift ? KEY_SHIFT : 0);
 		} else if (key && shift) {
 			key |= KEY_SHIFT;
 		} else if (!key && u < 104) {
@@ -197,7 +198,7 @@ static void hid_keyboard(int slot, const u8 *r, int len)
 			if (alt && key) {
 				if (key >= 'A' && key <= 'Z')
 					key = key - 'A' + 'a';
-				key |= KEY_ALT;
+				key |= KEY_ALT | (ctrl ? KEY_CTRL : 0);
 			} else if (ctrl && key >= 'a' && key <= 'z')
 				key = key - 'a' + 1;
 			else if (ctrl && key >= 'A' && key <= 'Z')

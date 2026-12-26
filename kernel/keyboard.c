@@ -20,7 +20,7 @@ static u8   rawbuf[BUF_SIZE];
 static volatile u32 rawhead, rawtail;
 
 static void push_key(int k);
-static int shifted;		/* KEY_SHIFT, from the last key read */
+static int shifted, ctrled;		/* KEY_SHIFT, from the last key read */
 static int shift, ctrl, alt, caps, num, scroll, extended;
 static volatile int leds_dirty;
 
@@ -187,7 +187,8 @@ static void on_key(struct regs *r)
 	sc &= 0x7f;
 
 	if (extended) {
-		int mods = (alt ? KEY_ALT : 0) | (shift ? KEY_SHIFT : 0);
+		int mods = (alt ? KEY_ALT : 0) | (shift ? KEY_SHIFT : 0) |
+			   (alt && ctrl ? KEY_CTRL : 0);
 
 		extended = 0;
 		if (sc == 0x5b || sc == 0x5c) {
@@ -291,7 +292,7 @@ static void on_key(struct regs *r)
 	if (alt) {
 		if (c >= 'A' && c <= 'Z')
 			c = (char)(c - 'A' + 'a');
-		push_key((int)(u8)c | KEY_ALT);
+		push_key((int)(u8)c | KEY_ALT | (ctrl ? KEY_CTRL : 0));
 		return;
 	}
 
@@ -305,6 +306,7 @@ static void on_key(struct regs *r)
 }
 
 int kbd_shifted(void) { return shifted; }
+int kbd_ctrled(void) { return ctrled; }
 
 int kbd_caps(void) { return caps; }
 
@@ -369,7 +371,8 @@ int kbd_poll(void)
 	/* Most of what reads keys has no use for Shift on an arrow, so
 	 * the flag comes off here and is there for whoever asks. */
 	shifted = (k & KEY_SHIFT) != 0;
-	k &= ~KEY_SHIFT;
+	ctrled = (k & KEY_CTRL) != 0;
+	k &= ~(KEY_SHIFT | KEY_CTRL);
 
 	/* Taken here, where the key is read rather than where it arrives,
 	 * so that it works in the desktop and the text shell alike and the

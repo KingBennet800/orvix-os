@@ -13,12 +13,14 @@
 #include "sound.h"
 #include "start.h"
 #include "update.h"
+#include "desks.h"
 
 #define SIGN 24				/* each is as big as this */
 #define PAD  18
 #define GAP  12
 
-enum { SIGN_NET, SIGN_SOUND, SIGN_MOON, SIGN_DROP, SIGN_NEW, SIGN_CAPS };
+enum { SIGN_NET, SIGN_SOUND, SIGN_MOON, SIGN_DROP, SIGN_NEW, SIGN_CAPS,
+       SIGN_DESKS };
 
 /* ------------------------------------------------------------------ *
  * The signs
@@ -99,6 +101,14 @@ static int sign_at(int kind, int how, int x, int y)
 		    (y < 760 ? d > 760 - y : 1) && d + y > 800)
 			return 2;
 		return bar(x, y, 300, 1080, 1140, 1200) ? 2 : 0;
+	case SIGN_DESKS:		/* how: the one that is shown */
+		for (i = 0; i < DESKS; i++) {
+			int x0 = 210 + (i & 1) * 550, y0 = 300 + (i >> 1) * 450;
+
+			if (bar(x, y, x0, y0, x0 + 470, y0 + 370))
+				return i == how ? 2 : 1;
+		}
+		return 0;
 	default:			/* capitals */
 		d = x < 720 ? 720 - x : x - 720;
 		if (y >= 200 && y < 720)
@@ -201,7 +211,7 @@ static int caps_shown(void) { return cfg(S_CAPS) && kbd_caps(); }
 
 static int status_w(void)
 {
-	int n = 2 + !!update_pending() + caps_shown();
+	int n = 2 + !!update_pending() + caps_shown() + desks_in_use();
 
 	return PAD * 2 + n * SIGN + (n - 1) * GAP + 4;
 }
@@ -248,7 +258,8 @@ int pills_changed(void)
 {
 	static int was = -1;
 	int is = net_state() | cfg(S_VOLUME) << 4 | !!update_pending() << 8 |
-		 kbd_caps() << 9 | !!update_busy() << 10;
+		 kbd_caps() << 9 | !!update_busy() << 10 |
+		 gui_desk() << 11 | desks_in_use() << 13;
 
 	if (is == was)
 		return 0;
@@ -293,6 +304,11 @@ void pills_draw(int hot)
 
 	pill_rect(PILL_STATUS, &r);
 	x = r.x + PAD + 2;
+	if (desks_in_use()) {
+		ink = glass_ink(x, y, SIGN, SIGN, C_TEXT, &round);
+		sign(SIGN_DESKS, gui_desk(), x, y, ink, round);
+		x += SIGN + GAP;
+	}
 	if (caps_shown()) {
 		ink = glass_ink(x, y, SIGN, SIGN, C_TEXT, &round);
 		sign(SIGN_CAPS, 0, x, y, ink, round);
@@ -314,17 +330,20 @@ void pills_draw(int hot)
  * Quick settings
  * ------------------------------------------------------------------ */
 #define QW   348
-#define QH   (Q_IN * 2 + TILE_H * 2 + Q_GAP * 3 + VOL_H + FOOT_H)
+#define QH   (Q_IN * 2 + ROW_H + TILE_H * 2 + Q_GAP * 4 + VOL_H + FOOT_H)
 #define Q_IN 14
 #define Q_GAP 10
 #define Q_R  20
 #define TILE_H 58
 #define VOL_H  44
+#define ROW_H (MINI_H + 6)
 #define FOOT_H 32
 
-enum { Q_NET, Q_NEW, Q_DARK, Q_GLASS, Q_VOLUME, Q_MORE, Q_ALL };
+enum { Q_NET, Q_NEW, Q_DARK, Q_GLASS, Q_VOLUME, Q_MORE, Q_DESKS,
+       Q_ALL };
 
-static int is_open, sel = -1, sliding;
+static int is_open, sel = -1, sliding, holding;
+static int hot_desk;			/* the pointer is on that */
 static int before_dark;			/* the theme to go back to */
 
 int quick_is_open(void) { return is_open; }
@@ -358,7 +377,9 @@ void quick_hide(void)
 {
 	if (is_open)
 		gui_invalidate();
-	is_open = sliding = 0;
+	if (holding)
+		desks_press(0, 0, -99, -99);	/* lets go of it */
+	is_open = sliding = holding = 0;
 }
 
 static void part(int i, struct rect *r)
@@ -369,6 +390,13 @@ static void part(int i, struct rect *r)
 	r->x += Q_IN;
 	r->y += Q_IN;
 	r->w = QW - Q_IN * 2;
+	if (i == Q_DESKS) {
+		r->x += 1;
+		r->y += 3;
+		r->h = MINI_H;
+		return;
+	}
+	r->y += ROW_H + Q_GAP;
 	if (i < Q_VOLUME) {
 		r->x += (i & 1) * (tw + Q_GAP);
 		r->y += (i >> 1) * (TILE_H + Q_GAP);
@@ -426,6 +454,8 @@ void quick_draw(void)
 	fb_frost(r.x, r.y, r.w, r.h, Q_R, C_WIN, 215);
 	fb_round_frame_aa(r.x, r.y, r.w, r.h, Q_R, C_SEP, 255, 1);
 
+	part(Q_DESKS, &r);
+	desks_draw(r.x, r.y, sel == Q_DESKS ? hot_desk : -1);
 	draw_tile(Q_NET, SIGN_NET, up, up == NET_UP, "Network",
 		  up == NET_UP ? "Connected" : up == NET_ASKING ?
 		  "Connecting" : up == NET_NOLINK ? "No cable" : "None");
@@ -496,6 +526,9 @@ static void choose(int i)
 	case Q_VOLUME:
 		cfg_set(S_VOLUME, (cfg(S_VOLUME) + 1) % 4);
 		break;
+	case Q_DESKS:
+		gui_desk_go(hot_desk);
+		break;
 	case Q_MORE:
 		quick_hide();
 		app_settings();
@@ -538,8 +571,21 @@ void quick_hover(int mx, int my)
 {
 	int i = at(mx, my);
 
+	struct rect r;
+
+	part(Q_DESKS, &r);
 	if (sliding) {
 		slide(mx);
+	} else if (holding) {
+		if (desks_drag(mx, my)) {
+			hot_desk = desks_at(r.x, r.y, mx, my);
+			repaint();
+		}
+	} else if (i == Q_DESKS && (sel != i ||
+			hot_desk != desks_at(r.x, r.y, mx, my))) {
+		sel = i;
+		hot_desk = desks_at(r.x, r.y, mx, my);
+		repaint();
 	} else if (i >= 0 && i != sel) {
 		sel = i;
 		repaint();
@@ -554,7 +600,11 @@ int quick_press(int mx, int my)
 	quick_rect(&r);
 	if (!ui_hit(mx, my, r.x, r.y, r.w, r.h))
 		return 0;
-	if (i == Q_VOLUME && mx >= (part(i, &r), r.x + 48)) {
+	if (i == Q_DESKS) {
+		holding = 1;
+		part(i, &r);
+		desks_press(r.x, r.y, mx, my);
+	} else if (i == Q_VOLUME && mx >= (part(i, &r), r.x + 48)) {
 		sliding = 1;
 		slide(mx);
 	} else if (i == Q_VOLUME) {	/* the sign: silence, or not */
@@ -565,7 +615,17 @@ int quick_press(int mx, int my)
 	return 1;
 }
 
-void quick_release(void) { sliding = 0; }
+void quick_release(void)
+{
+	struct rect r;
+
+	part(Q_DESKS, &r);
+	if (holding)
+		desks_release(r.x, r.y);
+	if (holding && is_open)
+		repaint();
+	sliding = holding = 0;
+}
 
 int quick_key(int key)
 {
@@ -581,16 +641,23 @@ int quick_key(int key)
 		sel = (sel + 1) % Q_ALL;
 		break;
 	case KEY_UP:
+		if (sel == Q_DESKS)
+			break;
 		sel = sel < 0 || sel == Q_MORE ? sel < 0 ? Q_MORE : Q_VOLUME :
-		      sel == Q_VOLUME ? Q_DARK : sel >= 2 ? sel - 2 : sel;
+		      sel == Q_VOLUME ? Q_DARK : sel >= 2 ? sel - 2 : Q_DESKS;
+		hot_desk = gui_desk();
 		break;
 	case KEY_DOWN:
-		sel = sel < 0 ? 0 : sel < 2 ? sel + 2 : sel < Q_VOLUME ?
+		sel = sel < 0 || sel == Q_DESKS ? 0 : sel < 2 ? sel + 2 : sel < Q_VOLUME ?
 		      Q_VOLUME : Q_MORE;
 		break;
 	case KEY_LEFT:
 	case KEY_RIGHT:
-		if (sel == Q_VOLUME)
+		if (sel == Q_DESKS) {
+			hot_desk += key == KEY_LEFT ? -1 : 1;
+			hot_desk = hot_desk < 0 ? 0 : hot_desk >= DESKS ?
+				   DESKS - 1 : hot_desk;
+		} else if (sel == Q_VOLUME)
 			cfg_set(S_VOLUME, cfg(S_VOLUME) +
 				(key == KEY_LEFT ? -1 : 1));
 		else if (sel < Q_VOLUME)

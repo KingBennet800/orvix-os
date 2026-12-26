@@ -17,6 +17,7 @@
  */
 #include "gui.h"
 #include "lock.h"
+#include "desks.h"
 #include "start.h"
 #include "pills.h"
 #include "icon.h"
@@ -232,6 +233,13 @@ static void cursor_hide(void)
 static struct window wins[WIN_MAX];
 static struct window *zorder[WIN_MAX];	/* back to front */
 static int wcount;
+static int desk;			/* the desktop that is shown */
+
+/* There to be seen, if nothing is in front of it. */
+static int in_sight(const struct window *w)
+{
+	return w->visible && !w->minimised && w->desk == desk;
+}
 static int dirty = 1;
 
 static int hot_win = -1, hot_ctl;
@@ -307,7 +315,7 @@ static int waste(const struct rect *a, const struct rect *b)
 
 /* Several places at once, because the clock and a line of text are at
  * opposite ends of the screen and what lies between is most of it. */
-#define FROSTED 6
+#define FROSTED 7
 static void frosted(int i, struct rect *r);
 
 void gui_damage(int x, int y, int w, int h)
@@ -369,6 +377,8 @@ void gui_damage_win(struct window *w)
 {
 	int pad = cfg(S_SHADOWS) && !(w && w == bare_win) ? 40 : 8;
 
+	if (w && w->used && w->desk != desk)
+		return;
 	if (!w || !w->visible || w->minimised) {
 		gui_invalidate();
 		return;
@@ -380,7 +390,7 @@ void gui_damage_win(struct window *w)
 /* Only what the application itself draws. */
 void gui_damage_body(struct window *w)
 {
-	if (w && w->visible && !w->minimised)
+	if (w && in_sight(w))
 		gui_damage(w->x, w->y, w->w, w->h);
 }
 
@@ -391,7 +401,7 @@ struct window *win_front(void)
 	int i;
 
 	for (i = wcount - 1; i >= 0; i--)
-		if (zorder[i]->visible && !zorder[i]->minimised)
+		if (in_sight(zorder[i]))
 			return zorder[i];
 	return NULL;
 }
@@ -480,6 +490,7 @@ struct window *win_open(const char *title, int x, int y, int w, int h)
 
 	memset(p, 0, sizeof(*p));
 	p->used = p->visible = 1;
+	p->desk = desk;
 	strzcpy(p->title, title, sizeof(p->title));
 
 	work_area(&ax, &ay, &aw, &ah);
@@ -558,10 +569,11 @@ void win_focus(struct window *w)
 	if (!w)
 		return;
 	w->minimised = 0;
+	gui_desk_go(w->desk);
 
 	if (cfg(S_SOLO)) {		/* minimise everything else */
 		for (j = 0; j < wcount; j++)
-			if (zorder[j] != w)
+			if (zorder[j] != w && zorder[j]->desk == desk)
 				zorder[j]->minimised = 1;
 		gui_invalidate();
 	}
@@ -671,12 +683,17 @@ static int snap_at(int mx, int my)
 
 struct window *win_named(const char *title)
 {
+	struct window *w = NULL;
 	int i;
 
 	for (i = 0; i < wcount; i++)
-		if (zorder[i]->used && strcmp(zorder[i]->title, title) == 0)
-			return zorder[i];
-	return NULL;
+		if (zorder[i]->used && strcmp(zorder[i]->title, title) == 0) {
+			if (zorder[i]->desk == desk)
+				return zorder[i];
+			if (!w)
+				w = zorder[i];
+		}
+	return w;
 }
 
 struct window *win_with(int app, const char *path)
@@ -1280,10 +1297,16 @@ struct window *app_window(int app)
 {
 	int k;
 
+	struct window *w = NULL;
+
 	for (k = wcount - 1; k >= 0; k--)
-		if (zorder[k]->app == app)
-			return zorder[k];
-	return NULL;
+		if (zorder[k]->app == app) {
+			if (zorder[k]->desk == desk)
+				return zorder[k];
+			if (!w)			/* better than none */
+				w = zorder[k];
+		}
+	return w;
 }
 
 /* The front window belonging to a tile. Notepad and Sheet name theirs
@@ -2378,6 +2401,8 @@ static void sh_tidy(void)
 	for (i = 0; i < wcount; i++) {
 		struct window *w = zorder[i];
 
+		if (w->desk != desk)
+			continue;
 		w->minimised = 0;
 		win_fill(w, 0);
 		if (w->maximised)
@@ -2580,6 +2605,44 @@ static int usb_input_missing(void)
  * ------------------------------------------------------------------ */
 static void screenshot(void);
 
+/* ------------------------------------------------------------------ *
+ * Several desktops: which of them is shown (desks.c shows them small)
+ * ------------------------------------------------------------------ */
+int gui_desk(void) { return desk; }
+
+void gui_desk_go(int n)
+{
+	int was = desk;
+
+	if (n == desk || n < 0 || n >= DESKS)
+		return;
+	desk = n;
+	if (drag_mode == DRAG_MOVE && drag_win) {
+		drag_win->desk = n;	/* it is being held: it comes along */
+		win_focus(drag_win);
+	} else {
+		drag_mode = DRAG_NONE;
+		drag_win = bare_win = held = NULL;
+	}
+	hot_win = -1;
+	hot_ctl = 0;
+	if (!quick_is_open())
+		desks_show(was);
+	serial_puts("[orvix] desktop ");
+	serial_putc((char)('1' + n));
+	serial_putc('\n');
+	gui_invalidate();
+}
+
+void gui_desk_send(struct window *w, int n)
+{
+	if (!w || n < 0 || n >= DESKS)
+		return;
+	w->desk = n;
+	hot_win = -1;
+	gui_invalidate();
+}
+
 static void focus_cycle(int back)
 {
 	int at = -1, i, n;
@@ -2599,7 +2662,7 @@ static void focus_cycle(int back)
 	for (n = 1; n <= WIN_MAX; n++) {
 		i = back ? (at - n + 2 * WIN_MAX) % WIN_MAX
 			 : (at + n) % WIN_MAX;
-		if (wins[i].used) {
+		if (wins[i].used && wins[i].desk == desk) {
 			win_focus(&wins[i]);
 			return;
 		}
@@ -2618,6 +2681,19 @@ static void gui_shortcut(int c)
 
 	/* `c` is the whole key with the Alt flag taken off, not a byte:
 	 * masking it to eight bits turned every arrow key into zero. */
+	if (kbd_ctrled()) {
+		int to = c == KEY_LEFT ? desk - 1 : c == KEY_RIGHT ? desk + 1 :
+			 c >= '1' && c < '1' + DESKS ? c - '1' : -1;
+
+		if (to < 0 || to >= DESKS)
+			return;
+		if (kbd_shifted() && w) {	/* and what is in front */
+			gui_desk_send(w, to);
+			win_focus(w);
+		}
+		gui_desk_go(to);
+		return;
+	}
 	if (c >= '1' && c <= '9') {
 		rail_activate(rail_nth_visible(c - '1'));
 		return;
@@ -3047,6 +3123,8 @@ static void frosted(int i, struct rect *r)
 		pill_rect(i - 3, r);
 	if (i == 5)
 		quick_rect(r);
+	if (i == 6)
+		desks_rect(r);
 }
 
 static int meets(const struct rect *r, int x, int y, int w, int h)
@@ -3070,7 +3148,7 @@ static void paint_under(int top, struct rect r, int depth)
 		struct window *w = zorder[i];
 		int fx, fy, fw, fh, cx2, cy2;
 
-		if (!w->visible || w->minimised)
+		if (!in_sight(w))
 			continue;
 		frame_of(w, &fx, &fy, &fw, &fh);
 		fy += WIN_RADIUS + 2;
@@ -3117,7 +3195,7 @@ static void paint_under(int top, struct rect r, int depth)
 	for (; i < top; i++) {
 		struct window *w = zorder[i];
 
-		if (!w->visible || w->minimised ||
+		if (!in_sight(w) ||
 		    !meets(&r, w->x - 40, w->y - HEADER_H - 40, w->w + 80,
 			   w->h + HEADER_H + 80))
 			continue;
@@ -3146,6 +3224,7 @@ static void compose(struct rect r)
 		fb_clip_set(0, 0, w->w, w->h);
 		w->draw(w);
 		fb_clip_reset();
+		desks_draw_hud();
 		draw_notice();
 		return;
 	}
@@ -3161,6 +3240,7 @@ static void compose(struct rect r)
 	draw_sheet();
 	start_draw();
 	quick_draw();
+	desks_draw_hud();
 	draw_notice();
 	draw_carry();
 }
@@ -3176,7 +3256,7 @@ static int win_index_at(int mx, int my)
 		struct window *w = zorder[i];
 		int fx, fy, fw, fh;
 
-		if (!w->visible || w->minimised)
+		if (!in_sight(w))
 			continue;
 		frame_of(w, &fx, &fy, &fw, &fh);
 		if (ui_hit(mx, my, fx, fy, fw, fh + GRIP))
@@ -3748,6 +3828,7 @@ void gui_put_down(void)
 {
 	start_hide();
 	quick_hide();
+	desks_hide();
 	sheet_open = 0;
 	gui_carry(NULL, 0);
 	snap_zone = SNAP_NONE;
@@ -3883,6 +3964,7 @@ void gui_run(void)
 		lock_poll();
 		notice_poll();
 		start_poll();
+		desks_poll();
 		if (logo_tick())
 			damage_mark();
 
@@ -3907,7 +3989,8 @@ void gui_run(void)
 
 				if (!w->used || !w->tick || !w->tick_ms)
 					continue;
-				if (w->minimised && !w->background)
+				if ((w->minimised || w->desk != desk) &&
+				    !w->background)
 					continue;
 				if ((s32)(now - w->tick_at) < 0)
 					continue;

@@ -149,28 +149,33 @@ static int inside(int x, int y, int r)
  * again whenever the pointer moves over it. */
 void wall_sample(int which, int x, int y, int w, int h, int r)
 {
-	static u8 *kept;
-	static int kw, kh, have;
+	/* Two sizes: the ones in Settings, and the little screens */
+	static struct { u8 *kept; int kw, kh, have; } two[2];
+	static int last;
 	int s = fb_scale(), pw = w * s / 100, ph = h * s / 100, xx, yy;
 	u32 lut[256], c[3], *px;
 	const u8 *a;
 
-	if (pw != kw || ph != kh || !kept) {
-		kfree(kept);
-		kept = kmalloc((u32)(pw * ph * WALL_PLAIN));
-		kw = pw;
-		kh = ph;
-		have = 0;
+	if (pw != two[last].kw || ph != two[last].kh || !two[last].kept) {
+		last ^= 1;
+		if (pw != two[last].kw || ph != two[last].kh ||
+		    !two[last].kept) {
+			kfree(two[last].kept);
+			two[last].kept = kmalloc((u32)(pw * ph * WALL_PLAIN));
+			two[last].kw = pw;
+			two[last].kh = ph;
+			two[last].have = 0;
+		}
 	}
 	px = kmalloc((u32)(pw * ph) * 4);
-	if (!kept || !px) {
+	if (!two[last].kept || !px) {
 		kfree(px);
 		fb_round_rect_aa(x, y, w, h, r, C_TRACK, 255);
 		return;
 	}
-	a = kept + pw * ph * which;
-	if (which < WALL_PLAIN && !(have & 1 << which)) {
-		u8 *d = kept + pw * ph * which;
+	a = two[last].kept + pw * ph * which;
+	if (which < WALL_PLAIN && !(two[last].have & 1 << which)) {
+		u8 *d = two[last].kept + pw * ph * which;
 		u8 *b = (u8 *)px;	/* there is room: twice the size */
 
 		wall_make(which, b, pw * 2, ph * 2);
@@ -178,7 +183,7 @@ void wall_sample(int which, int x, int y, int w, int h, int r)
 			for (xx = 0; xx < pw; xx++, b += 2)
 				*d++ = (u8)((b[0] + b[1] + b[pw * 2] +
 					     b[pw * 2 + 1] + 2) >> 2);
-		have |= 1 << which;
+		two[last].have |= 1 << which;
 	}
 	table(lut, c, colours(c));
 	r = r * s / 100;
