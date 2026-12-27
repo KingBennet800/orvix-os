@@ -1,6 +1,6 @@
 orvix-update 1
-version 2.5.0
-file orvix-2.5.0.bin
-size 676864
-sha256 70f5463631cab7987a0cabd19abac4690a36993b470c03164e207ce10db1f60c
-notes 127 new applications in the App Store, which now has shelves and a search
+version 2.6.0
+file orvix-2.6.0.bin
+size 728576
+sha256 9237774641f8199e5fca7863bf54192506341207a3d1fc92703d33ef91dba70f
+notes It keeps files on a USB stick, plays MP3, locks, and has four desktops, notices and a battery
