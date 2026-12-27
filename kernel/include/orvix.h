@@ -13,11 +13,11 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "2.5.0"
+#define ORVIX_VERSION "2.6.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one: 95
  * letters at most. */
-#define ORVIX_NEWS "127 new applications in the App Store, which now has shelves and a search"
+#define ORVIX_NEWS "It keeps files on a USB stick, plays MP3, locks, and has four desktops, notices and a battery"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -42,12 +42,19 @@ struct boot_info {
 	u8  pad;		/* 39 */
 	u32 font_addr;		/* 40  8x16 VGA ROM font, 4096 bytes */
 	u32 loader;		/* 44  BOOT_BIOS or BOOT_UEFI */
-	u32 unused[2];		/* 48  the game data, until 2.4 */
-	/* From stage 2 only, so look at `loader` first: where on the disk
-	 * it was, and whether this start is a trial (update.c). */
+	u32 acpi;		/* 48  where UEFI has its tables, or 0 */
+	u32 unused;		/* 52 */
+	/* Where on the disk the kernel was, or 0 if that was in a file, and
+	 * whether this start is a trial (update.c). */
 	u32 slot_lba;		/* 56 */
 	u32 trial;		/* 60 */
+	/* Which disk that was: how long it is, if the BIOS said, or which
+	 * kind, if UEFI did. */
+	u32 disk_sectors;	/* 64 */
+	u32 disk_kind;		/* 68 */
 } __attribute__((packed));
+
+enum { DISK_UNKNOWN, DISK_USB, DISK_OTHER };
 
 enum { BOOT_BIOS = 0, BOOT_UEFI = 1 };
 
@@ -231,6 +238,7 @@ void sleep_ms(u32 ms);
  * the key that closes it. Above every KEY_* above so the two never
  * collide. */
 #define KEY_ALT    0x200
+#define KEY_CTRL   0x800	/* with KEY_ALT; see kbd_ctrled() */
 #define KEY_SHIFT  0x400	/* on the cursor keys; see kbd_shifted() */
 
 void keyboard_init(void);
@@ -244,6 +252,7 @@ int  kbd_shift_held(void);	/* and Shift, to select as far as here */
 int  kbd_ctrl_held(void);	/* and Ctrl, for one more */
 int  kbd_poll(void);		/* non-blocking, 0 if nothing ready */
 int  kbd_shifted(void);	/* Shift was down for the last kbd_poll() key */
+int  kbd_ctrled(void);	/* and Ctrl, for one with Alt */
 int  kbd_caps(void);		/* caps lock currently engaged */
 void kbd_logo(int down);	/* the Windows or Command key */
 void kbd_logo_off(void);	/* another key came with it */
@@ -308,6 +317,7 @@ u32    mem_limit(void);		/* one past the highest usable byte */
 u32    heap_used(void);
 u32    heap_total(void);
 void   mem_dump_map(void);
+int    mem_is_ours(u64 at, u32 n);	/* RAM that is not the firmware's */
 void   pfree_contig(void *p, u32 frames);
 void  *palloc_contig(u32 frames);	/* contiguous physical run */
 void  *big_alloc(u32 bytes);	/* the same, for whoever counts in bytes */
@@ -513,6 +523,7 @@ extern const u8 rom8x16[4096];
 
 /* Anti-aliased text. y is the top of the line box. */
 void fb_text_f(int x, int y, const char *s, int font, u32 color);
+void fb_text_big(int x, int y, const char *s, int f, int by, u32 color);
 void fb_text_fa(int x, int y, const char *s, int font, u32 color, u8 alpha);
 int  fb_text_wf(const char *s, int font);
 int  fb_font_line(int font);
@@ -594,7 +605,7 @@ enum {					/* setting ids */
 	S_CLOCK24, S_SECONDS, S_CAPS,
 	S_DEF_WIDTH, S_FOCUS_FOLLOW, S_DBLCLICK, S_WHEEL, S_PTR_SPEED,
 	S_SOLO, S_OPEN_SIDE, S_SERIAL, S_SPEED, S_UPDATE,
-	S_VOLUME, S_SOUNDS,
+	S_VOLUME, S_SOUNDS, S_LOCK, S_QUIET,
 	S_COUNT
 };
 
@@ -726,6 +737,62 @@ int         ata_read(u32 lba, u32 count, void *buf);
 int         ata_write(u32 lba, u32 count, const void *buf);
 
 /* ------------------------------------------------------------------ *
+ * usbdisk.c - USB sticks, by way of whichever controller has them
+ * ------------------------------------------------------------------ */
+#define USB_HALTED (-2)			/* it said no; see unhalt */
+
+struct usb_host {
+	int  (*control)(void *dev, u8 type, u8 req, u16 value, u16 index,
+			void *data, int len);		/* below 0: no */
+	/* As many bytes as went, USB_HALTED, or -1. */
+	int  (*bulk)(void *dev, int in, void *buf, u32 len, u32 ms);
+	/* After the device was told: both count from the start again. */
+	void (*unhalt)(void *dev, int in);
+	int  (*gone)(void *dev);	/* no longer plugged in */
+};
+
+struct usb_bulk {			/* the two pipes of a stick */
+	u8  iface, in, out;
+	u8  in_burst, out_burst;
+	u16 in_max, out_max;
+};
+
+int         usbdisk_find(const u8 *config, int len, struct usb_bulk *b);
+int         usbdisk_attach(const struct usb_host *h, void *dev,
+			   const struct usb_bulk *b);
+void        usbdisk_detach(void *dev);
+int         usbdisk_count(void);
+int         usbdisk_pick(u32 sectors);
+int         usbdisk_here(void);
+int         usbdisk_locked(void);	/* it cannot be written */
+u32         usbdisk_sectors(void);
+u32         usbdisk_reads(void);
+u32         usbdisk_writes(void);
+u32         usbdisk_errors(void);
+const char *usbdisk_model(void);
+int         usbdisk_read(u32 lba, u32 count, void *buf);
+int         usbdisk_write(u32 lba, u32 count, const void *buf);
+int         usbdisk_flush(void);
+
+/* ------------------------------------------------------------------ *
+ * disk.c - the disk Orvix was started from, whichever that is
+ * ------------------------------------------------------------------ */
+int         disk_init(void);
+int         disk_has_mark(const u8 *sector0);
+int         disk_usb(void);
+int         disk_present(void);
+int         disk_lost(void);		/* pulled out */
+int         disk_again(void);		/* 1 if it is back */
+u32         disk_sectors(void);
+const char *disk_model(void);
+u32         disk_reads(void);
+u32         disk_writes(void);
+u32         disk_errors(void);
+int         disk_read(u32 lba, u32 count, void *buf);
+int         disk_write(u32 lba, u32 count, const void *buf);
+int         disk_flush(void);		/* wait until it is all there */
+
+/* ------------------------------------------------------------------ *
  * vol.c - the persistent Orvix Volume on the boot disk
  * ------------------------------------------------------------------ */
 extern int   first_run;			/* that was the first time here */
@@ -739,6 +806,7 @@ void        vol_touch(void);		/* something changed */
 int         vol_dirty(void);
 u32         vol_changes(void);		/* goes up with every change */
 int         vol_mounted(void);
+int         vol_away(void);		/* the stick it is on is out */
 int         vol_disk_is_ours(void);
 u32         vol_blocks(void);
 u32         vol_blocks_used(void);
@@ -792,6 +860,7 @@ int         usbhid_report(int slot, int proto, const u8 *buf, int len);
  * as usbhid_report() would say, or 0 for nothing Orvix has a use for. */
 #define HID_TABLET 3
 int         usbhid_describe(int slot, const u8 *desc, int len);
+void        usbhid_forget(int slot);	/* it has been pulled out */
 
 /* uhci.c - USB 1.1 */
 int         uhci_init(void);			/* and find the devices */

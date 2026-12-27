@@ -550,6 +550,8 @@ static inline s32 sample(const struct sound_wave *w, u32 frame, int ch)
 
 	if (frame >= w->frames)
 		return 0;
+	if (w->ring)
+		frame &= w->ring - 1;
 	p = w->data + (frame * (u32)w->channels +
 		       (u32)(ch < w->channels ? ch : 0)) * (u32)b;
 	/* The top 16 bits of whatever there is. */
@@ -565,6 +567,8 @@ static void add_wave(struct sound_wave *w, s32 *out, int n)
 			w->playing = 0;
 			return;
 		}
+		if (w->ring && w->at + 1 >= w->ready && w->ready < w->frames)
+			return;			/* it will be */
 		for (c = 0; c < 2; c++) {
 			s32 a = sample(w, w->at, c);
 			s32 b = sample(w, w->at + 1, c);

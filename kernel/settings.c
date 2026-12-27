@@ -36,6 +36,7 @@ static const char *const ch_dbl[]     = { "Maximise", "Minimise" };
 static const char *const ch_open[]    = { "Cascade", "Centred" };
 static const char *const ch_update[]  = { "Automatic", "Ask", "Off" };
 static const char *const ch_volume[]  = { "Off", "Low", "Medium", "Full" };
+static const char *const ch_lock[]    = { "Never", "5", "15", "30" };
 static const char *const ch_speed[]   = { "Auto", "Full", "Light" };
 static const char *const ch_scale[]   = { "Auto", "100%", "150%", "200%" };
 
@@ -137,6 +138,12 @@ static struct setting tbl[S_COUNT] = {
 	[S_SOUNDS] = BOOL("sound.system", "System sounds",
 			  "Starting, notices, screenshots, emptying Trash",
 			  SC_SYSTEM, 1),
+	[S_LOCK] = ENUMV("system.lock", "Lock by itself",
+			 "After so many minutes with nobody here",
+			 SC_SAFE, 0, ch_lock),
+	[S_QUIET] = BOOL("system.quiet", "Do not disturb",
+			 "Notices wait in the quick settings. Alarms still ring",
+			 SC_SYSTEM, 0),
 	[S_SERIAL] = BOOL("system.serial", "Mirror to serial",
 			  "Copy console output to COM1",
 			  SC_SYSTEM, 1),

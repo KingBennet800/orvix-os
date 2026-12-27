@@ -16,6 +16,10 @@
  * that rectangle.
  */
 #include "gui.h"
+#include "lock.h"
+#include "desks.h"
+#include "notes.h"
+#include "battery.h"
 #include "start.h"
 #include "pills.h"
 #include "icon.h"
@@ -231,6 +235,13 @@ static void cursor_hide(void)
 static struct window wins[WIN_MAX];
 static struct window *zorder[WIN_MAX];	/* back to front */
 static int wcount;
+static int desk;			/* the desktop that is shown */
+
+/* There to be seen, if nothing is in front of it. */
+static int in_sight(const struct window *w)
+{
+	return w->visible && !w->minimised && w->desk == desk;
+}
 static int dirty = 1;
 
 static int hot_win = -1, hot_ctl;
@@ -306,7 +317,7 @@ static int waste(const struct rect *a, const struct rect *b)
 
 /* Several places at once, because the clock and a line of text are at
  * opposite ends of the screen and what lies between is most of it. */
-#define FROSTED 6
+#define FROSTED 8
 static void frosted(int i, struct rect *r);
 
 void gui_damage(int x, int y, int w, int h)
@@ -368,6 +379,8 @@ void gui_damage_win(struct window *w)
 {
 	int pad = cfg(S_SHADOWS) && !(w && w == bare_win) ? 40 : 8;
 
+	if (w && w->used && w->desk != desk)
+		return;
 	if (!w || !w->visible || w->minimised) {
 		gui_invalidate();
 		return;
@@ -379,7 +392,7 @@ void gui_damage_win(struct window *w)
 /* Only what the application itself draws. */
 void gui_damage_body(struct window *w)
 {
-	if (w && w->visible && !w->minimised)
+	if (w && in_sight(w))
 		gui_damage(w->x, w->y, w->w, w->h);
 }
 
@@ -390,7 +403,7 @@ struct window *win_front(void)
 	int i;
 
 	for (i = wcount - 1; i >= 0; i--)
-		if (zorder[i]->visible && !zorder[i]->minimised)
+		if (in_sight(zorder[i]))
 			return zorder[i];
 	return NULL;
 }
@@ -409,6 +422,8 @@ static int cursor_now(void)
 {
 	struct window *w = filling();
 
+	if (lock_on())
+		return CUR_ARROW;
 	return w && w->press ? CUR_NONE : cursor_want;
 }
 
@@ -477,6 +492,7 @@ struct window *win_open(const char *title, int x, int y, int w, int h)
 
 	memset(p, 0, sizeof(*p));
 	p->used = p->visible = 1;
+	p->desk = desk;
 	strzcpy(p->title, title, sizeof(p->title));
 
 	work_area(&ax, &ay, &aw, &ah);
@@ -555,10 +571,11 @@ void win_focus(struct window *w)
 	if (!w)
 		return;
 	w->minimised = 0;
+	gui_desk_go(w->desk);
 
 	if (cfg(S_SOLO)) {		/* minimise everything else */
 		for (j = 0; j < wcount; j++)
-			if (zorder[j] != w)
+			if (zorder[j] != w && zorder[j]->desk == desk)
 				zorder[j]->minimised = 1;
 		gui_invalidate();
 	}
@@ -586,7 +603,8 @@ static void win_fill(struct window *w, int on)
 	if (on) {
 		w->was_x = w->x; w->was_y = w->y;
 		w->was_w = w->w; w->was_h = w->h;
-		gui_notice(w->title, "Alt and Enter leaves full screen.", 0);
+		gui_notice(w->title, "Alt and Enter leaves full screen.",
+			   NOTE_PASSING, NULL);
 	} else {
 		w->x = w->was_x; w->y = w->was_y;
 		w->w = w->was_w; w->h = w->was_h;
@@ -668,12 +686,17 @@ static int snap_at(int mx, int my)
 
 struct window *win_named(const char *title)
 {
+	struct window *w = NULL;
 	int i;
 
 	for (i = 0; i < wcount; i++)
-		if (zorder[i]->used && strcmp(zorder[i]->title, title) == 0)
-			return zorder[i];
-	return NULL;
+		if (zorder[i]->used && strcmp(zorder[i]->title, title) == 0) {
+			if (zorder[i]->desk == desk)
+				return zorder[i];
+			if (!w)
+				w = zorder[i];
+		}
+	return w;
 }
 
 struct window *win_with(int app, const char *path)
@@ -1227,7 +1250,7 @@ void dock_keep(int i, int on)
 	if (on && !p && (n + l + 2 >= (int)sizeof(dock_names) ||
 			 (dock_n + 1) * 26 > fb_width() - 420)) {
 		gui_notice("The dock is full", "Take something off it first.",
-			   0);
+			   NOTE_PASSING, NULL);
 		return;
 	}
 	if (on && !p) {
@@ -1277,10 +1300,16 @@ struct window *app_window(int app)
 {
 	int k;
 
+	struct window *w = NULL;
+
 	for (k = wcount - 1; k >= 0; k--)
-		if (zorder[k]->app == app)
-			return zorder[k];
-	return NULL;
+		if (zorder[k]->app == app) {
+			if (zorder[k]->desk == desk)
+				return zorder[k];
+			if (!w)			/* better than none */
+				w = zorder[k];
+		}
+	return w;
 }
 
 /* The front window belonging to a tile. Notepad and Sheet name theirs
@@ -2375,6 +2404,8 @@ static void sh_tidy(void)
 	for (i = 0; i < wcount; i++) {
 		struct window *w = zorder[i];
 
+		if (w->desk != desk)
+			continue;
 		w->minimised = 0;
 		win_fill(w, 0);
 		if (w->maximised)
@@ -2465,6 +2496,7 @@ static const struct sheet_item sheet[] = {
 	{ "App Store",    "more applications, made for Orvix", sh_pkg },
 	{ "Updates",      NULL,				 sh_updates },
 	{ "About Orvix",  "version and hardware",        sh_about   },
+	{ "Lock",         "with a password: Alt-L",	 lock_now },
 	{ "Tidy up",      "restore and cascade every window", sh_tidy },
 	{ "Restart",      "saves first",                 sys_restart },
 	{ "Shut down",    "saves first",                 sys_shutdown },
@@ -2576,6 +2608,44 @@ static int usb_input_missing(void)
  * ------------------------------------------------------------------ */
 static void screenshot(void);
 
+/* ------------------------------------------------------------------ *
+ * Several desktops: which of them is shown (desks.c shows them small)
+ * ------------------------------------------------------------------ */
+int gui_desk(void) { return desk; }
+
+void gui_desk_go(int n)
+{
+	int was = desk;
+
+	if (n == desk || n < 0 || n >= DESKS)
+		return;
+	desk = n;
+	if (drag_mode == DRAG_MOVE && drag_win) {
+		drag_win->desk = n;	/* it is being held: it comes along */
+		win_focus(drag_win);
+	} else {
+		drag_mode = DRAG_NONE;
+		drag_win = bare_win = held = NULL;
+	}
+	hot_win = -1;
+	hot_ctl = 0;
+	if (!quick_is_open())
+		desks_show(was);
+	serial_puts("[orvix] desktop ");
+	serial_putc((char)('1' + n));
+	serial_putc('\n');
+	gui_invalidate();
+}
+
+void gui_desk_send(struct window *w, int n)
+{
+	if (!w || n < 0 || n >= DESKS)
+		return;
+	w->desk = n;
+	hot_win = -1;
+	gui_invalidate();
+}
+
 static void focus_cycle(int back)
 {
 	int at = -1, i, n;
@@ -2595,7 +2665,7 @@ static void focus_cycle(int back)
 	for (n = 1; n <= WIN_MAX; n++) {
 		i = back ? (at - n + 2 * WIN_MAX) % WIN_MAX
 			 : (at + n) % WIN_MAX;
-		if (wins[i].used) {
+		if (wins[i].used && wins[i].desk == desk) {
 			win_focus(&wins[i]);
 			return;
 		}
@@ -2614,6 +2684,19 @@ static void gui_shortcut(int c)
 
 	/* `c` is the whole key with the Alt flag taken off, not a byte:
 	 * masking it to eight bits turned every arrow key into zero. */
+	if (kbd_ctrled()) {
+		int to = c == KEY_LEFT ? desk - 1 : c == KEY_RIGHT ? desk + 1 :
+			 c >= '1' && c < '1' + DESKS ? c - '1' : -1;
+
+		if (to < 0 || to >= DESKS)
+			return;
+		if (kbd_shifted() && w) {	/* and what is in front */
+			gui_desk_send(w, to);
+			win_focus(w);
+		}
+		gui_desk_go(to);
+		return;
+	}
 	if (c >= '1' && c <= '9') {
 		rail_activate(rail_nth_visible(c - '1'));
 		return;
@@ -2650,6 +2733,9 @@ static void gui_shortcut(int c)
 	case 'q':
 		if (NEW_LOOK && !quick_was)
 			quick_show();
+		return;
+	case 'l':
+		lock_now();
 		return;
 	case 't':
 		sh_tidy();
@@ -2819,107 +2905,6 @@ void rail_picture(int i, int cx, int cy, int size)
 		tile_picture(i, cx, cy, size, 0);
 }
 
-/* ------------------------------------------------------------------ *
- * Notices
- *
- * Something has happened that nobody was looking at: a timer is done, a
- * picture is saved. It comes up in the top corner, goes by itself, and one
- * that rings does so until it is clicked or half a minute has passed.
- * ------------------------------------------------------------------ */
-#define NOTE_W 320
-#define NOTE_H 62
-#define NOTE_X (fb_width() - NOTE_W - 24)
-#define NOTE_Y 24
-
-static char note_head[32], note_body[64];
-static u32 note_end, note_next;
-static int note_on, note_rings;
-
-static void note_damage(void)
-{
-	gui_damage(NOTE_X - 30, NOTE_Y - 20, NOTE_W + 60, NOTE_H + 60);
-}
-
-void gui_notice(const char *head, const char *body, int rings)
-{
-	serial_puts("[orvix] notice: ");
-	serial_puts(head);
-	serial_puts(": ");
-	serial_puts(body);
-	serial_putc('\n');
-	/* What rings is not to be pushed aside by what does not. */
-	if (note_on && note_rings && !rings)
-		return;
-	strzcpy(note_head, head, sizeof(note_head));
-	strzcpy(note_body, body, sizeof(note_body));
-	note_rings = rings;
-	note_on = 1;
-	if (!rings && strcmp(head, "Screenshot"))	/* that has clicked */
-		sound_play(SND_NOTICE);
-	note_next = timer_ms();
-	note_end = note_next + (rings ? 30000 : 4500);
-	note_damage();
-}
-
-static void notice_end(void)
-{
-	if (note_rings)
-		beep_off();
-	note_on = note_rings = 0;
-	note_damage();
-}
-
-/* Two short notes, then a rest. */
-static void notice_poll(void)
-{
-	static int step;
-	u32 now = timer_ms();
-
-	if (!note_on)
-		return;
-	if ((s32)(now - note_end) >= 0) {
-		notice_end();
-		return;
-	}
-	if (!note_rings || (s32)(now - note_next) < 0)
-		return;
-	if (sound_ready()) {
-		if (!(step & 1))
-			sound_note(step ? 1175 : 880, 0, 500, 45, 0);
-	} else if (step & 1)
-		beep_off();
-	else
-		beep_on(step ? 1175 : 880);
-	note_next = now + (step == 3 ? 700 : 120);
-	step = (step + 1) & 3;
-}
-
-static int notice_press(int mx, int my)
-{
-	if (!note_on || !ui_hit(mx, my, NOTE_X, NOTE_Y, NOTE_W, NOTE_H))
-		return 0;
-	notice_end();
-	return 1;
-}
-
-static void draw_notice(void)
-{
-	int x = NOTE_X, y = NOTE_Y;
-
-	if (!note_on)
-		return;
-	if (cfg(S_SHADOWS))
-		fb_shadow(x, y, NOTE_W, NOTE_H, 12, 20, 8);
-	if (NEW_LOOK)
-		fb_frost(x, y, NOTE_W, NOTE_H, 12, C_WIN, 205);
-	else
-		fb_round_rect_aa(x, y, NOTE_W, NOTE_H, 12, C_WIN, 255);
-	fb_round_frame_aa(x, y, NOTE_W, NOTE_H, 12, C_SEP, 255, 1);
-	fb_round_rect_aa(x + 12, y + 14, 4, NOTE_H - 28, 2, C_ACCENT, 255);
-	fb_text_f(x + 28, y + 11, note_head, FONT_UI_BOLD, C_TEXT);
-	ui_text_fit(x + 28, y + 32, NOTE_W - 44, note_body, FONT_UI, C_TEXT_2);
-}
-
 /* The window in front, or all of the screen if there is none, as a PNG. */
 static void screenshot(void)
 {
@@ -2930,7 +2915,7 @@ static void screenshot(void)
 	u8 *out;
 
 	sound_play(SND_SNAP);
-	note_on = 0;				/* not in the picture */
+	notice_off();				/* not in the picture */
 	gui_invalidate();
 	gui_pump();
 	if (w)
@@ -2964,7 +2949,8 @@ static void screenshot(void)
 		big_free(out, room);
 	gui_notice(ok ? "Screenshot" : "No screenshot",
 		   ok ? fs_base(name) : fs_full() ? "There is no room for another file."
-			     : "There is not enough memory for it.", 0);
+			     : "There is not enough memory for it.", NOTE_PLAIN,
+		   ok ? name : NULL);
 }
 
 /* ------------------------------------------------------------------ *
@@ -3017,6 +3003,13 @@ static void draw_carry(void)
 static void frosted(int i, struct rect *r)
 {
 	r->x = r->y = r->w = r->h = 0;
+	if (lock_on()) {
+		if (!i)
+			lock_rect(r);
+		else if (i == 2)
+			notice_rect(r);
+		return;
+	}
 	if (i == 0 && !NEW_LOOK)
 		*r = (struct rect){ RAIL_X, RAIL_Y, RAIL_W, RAIL_H };
 	else if (i == 0 && dock_w)
@@ -3025,12 +3018,16 @@ static void frosted(int i, struct rect *r)
 		return;
 	if (i == 1)
 		start_rect(r);
-	if (i == 2 && note_on)
-		*r = (struct rect){ NOTE_X, NOTE_Y, NOTE_W, NOTE_H };
+	if (i == 2)
+		notice_rect(r);
 	if (i == 3 || i == 4)
 		pill_rect(i - 3, r);
 	if (i == 5)
 		quick_rect(r);
+	if (i == 6)
+		desks_rect(r);
+	if (i == 7)
+		notes_rect(r);
 }
 
 static int meets(const struct rect *r, int x, int y, int w, int h)
@@ -3054,7 +3051,7 @@ static void paint_under(int top, struct rect r, int depth)
 		struct window *w = zorder[i];
 		int fx, fy, fw, fh, cx2, cy2;
 
-		if (!w->visible || w->minimised)
+		if (!in_sight(w))
 			continue;
 		frame_of(w, &fx, &fy, &fw, &fh);
 		fy += WIN_RADIUS + 2;
@@ -3101,7 +3098,7 @@ static void paint_under(int top, struct rect r, int depth)
 	for (; i < top; i++) {
 		struct window *w = zorder[i];
 
-		if (!w->visible || w->minimised ||
+		if (!in_sight(w) ||
 		    !meets(&r, w->x - 40, w->y - HEADER_H - 40, w->w + 80,
 			   w->h + HEADER_H + 80))
 			continue;
@@ -3115,13 +3112,23 @@ static void compose(struct rect r)
 {
 	struct window *w = filling();
 
+	if (lock_on()) {
+		fb_bounds_set(r.x, r.y, r.w, r.h);
+		if (!wall_paint())
+			fb_gradient_v(0, 0, fb_width(), fb_height(),
+				      C_TRACK_TOP, C_TRACK);
+		lock_draw();
+		notice_draw();
+		return;
+	}
 	if (w && w->draw) {		/* and nothing else */
 		fb_bounds_set(r.x, r.y, r.w, r.h);
 		fb_fill(0, 0, w->w, w->h, w->dark ? C_DWIN : C_WIN);
 		fb_clip_set(0, 0, w->w, w->h);
 		w->draw(w);
 		fb_clip_reset();
-		draw_notice();
+		desks_draw_hud();
+		notice_draw();
 		return;
 	}
 	paint_under(wcount, r, 2);
@@ -3136,7 +3143,8 @@ static void compose(struct rect r)
 	draw_sheet();
 	start_draw();
 	quick_draw();
-	draw_notice();
+	desks_draw_hud();
+	notice_draw();
 	draw_carry();
 }
 
@@ -3151,7 +3159,7 @@ static int win_index_at(int mx, int my)
 		struct window *w = zorder[i];
 		int fx, fy, fw, fh;
 
-		if (!w->visible || w->minimised)
+		if (!in_sight(w))
 			continue;
 		frame_of(w, &fx, &fy, &fw, &fh);
 		if (ui_hit(mx, my, fx, fy, fw, fh + GRIP))
@@ -3702,8 +3710,8 @@ void gui_pump(void)
 static void presses(void)
 {
 	static struct window *had;
-	struct window *w = start_is_open() || quick_is_open() || sheet_open ?
-			   NULL : win_front();
+	struct window *w = start_is_open() || quick_is_open() || sheet_open ||
+			   lock_on() ? NULL : win_front();
 	int k, down;
 
 	if (had != w) {
@@ -3716,6 +3724,21 @@ static void presses(void)
 		if (w && w->press && !(down && kbd_alt_held() &&
 				       k != KEY_P_ALT))
 			w->press(w, k, down);
+}
+
+/* The menus go, and so does whatever the pointer was holding. */
+void gui_put_down(void)
+{
+	start_hide();
+	quick_hide();
+	desks_hide();
+	sheet_open = 0;
+	gui_carry(NULL, 0);
+	snap_zone = SNAP_NONE;
+	drag_mode = DRAG_NONE;
+	drag_win = bare_win = held = NULL;
+	let_go = 0;
+	cursor_want = CUR_ARROW;
 }
 
 void gui_run(void)
@@ -3768,11 +3791,17 @@ void gui_run(void)
 		http_tidy();
 		update_poll();
 		store_poll();
+		battery_poll();
 
 		presses();
 		while ((key = kbd_poll()) != 0) {
 			struct window *w = win_front();
 
+			lock_touch();
+			if (lock_on()) {
+				lock_key(key);
+				continue;
+			}
 			if (key & KEY_ALT) {
 				gui_shortcut(key & ~KEY_ALT);
 				continue;
@@ -3798,6 +3827,16 @@ void gui_run(void)
 			u8 pressed  = (u8)(ebtn & ~last_btn);
 			u8 released = (u8)(last_btn & ~ebtn);
 
+			lock_touch();
+			if (lock_on()) {
+				if (pressed & MOUSE_LEFT &&
+				    !notice_press(ex, ey))
+					lock_press(ex, ey);
+				last_btn = ebtn;
+				last_mx = ex;
+				last_my = ey;
+				continue;
+			}
 			if (ex != last_mx || ey != last_my)
 				handle_motion(ex, ey);
 			if (pressed & MOUSE_LEFT)
@@ -3813,19 +3852,25 @@ void gui_run(void)
 		}
 
 		wheel = mouse_take_wheel();
-		if (wheel) {
+		if (wheel)
+			lock_touch();
+		if (wheel && !lock_on()) {
 			struct window *w = win_front();
 
 			if (start_is_open())
 				start_wheel(wheel);
+			else if (quick_is_open())
+				notes_wheel(wheel);
 			else if (w && w->wheel)
 				w->wheel(w, wheel);
 		}
 
 		/* Stepped here rather than on a window tick: the point is
 		 * to show whether THIS loop is still turning. */
-		notice_poll();
+		lock_poll();
+		notes_poll();
 		start_poll();
+		desks_poll();
 		if (logo_tick())
 			damage_mark();
 
@@ -3850,7 +3895,8 @@ void gui_run(void)
 
 				if (!w->used || !w->tick || !w->tick_ms)
 					continue;
-				if (w->minimised && !w->background)
+				if ((w->minimised || w->desk != desk) &&
+				    !w->background)
 					continue;
 				if ((s32)(now - w->tick_at) < 0)
 					continue;
@@ -3904,6 +3950,7 @@ void gui_run(void)
 			/* Anything changed on the filesystem gets written
 			 * out here, once the changes have stopped coming. */
 			vol_tick();
+			notes_watch();
 		}
 
 		gui_pump();

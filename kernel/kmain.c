@@ -1,5 +1,6 @@
 /* Orvix OS - kernel bring-up */
 #include "include/orvix.h"
+#include "lock.h"
 #include "net.h"
 #include "store.h"
 #include "update.h"
@@ -89,23 +90,8 @@ static struct boot_info *assume_16mb(void)
 /* Init runs before we know which console to use, so each step is recorded
  * and the whole log is replayed once a console exists. Serial gets it
  * immediately, which is what you want when something fails early. */
-static const char *steps[16];
+static const char *steps[48];
 static int nsteps;
-
-/* How many USB ports have something attached, whether or not it was
- * driven. The difference between "nothing is plugged in" and "something
- * is plugged in and did not work" is the whole diagnosis. */
-static int usb_ports_connected(void)
-{
-	int i, n = 0;
-
-	if (!xhci_present())
-		return 0;
-	for (i = 1; i <= xhci_ports(); i++)
-		if (xhci_port_report(i))
-			n++;
-	return n;
-}
 
 static void note(const char *what)
 {
@@ -224,14 +210,141 @@ void kmain(u32 magic, u32 info)
 	ramfs_init();
 	note("in-memory filesystem ready");
 
-	/* Storage, before settings: settings.conf lives on the volume, and
-	 * reading it back is the whole reason the volume is mounted this
-	 * early rather than on first use. */
-	if (ata_init()) {
-		static char al[80];
+	sti();
+	note("interrupts enabled");
+	{
+		static char sp[72];
 
-		snprintf(al, sizeof(al), "ATA disk: %s, %u MiB",
-			 ata_model(), ata_sectors() / 2048);
+		cpu_measure();
+		snprintf(sp, sizeof(sp), "speed: %u million steps a second%s%s",
+			 cpu_speed(), cpu_is_qemu() ? ", in QEMU or UTM" : "",
+			 cpu_light() ? "; light effects" : "");
+		note(sp);
+	}
+
+	/* USB, before the disk, which may be a stick. Every timeout in there
+	 * is measured against the timer tick, so none of it can run with
+	 * interrupts still masked. */
+	pci_init();
+	{
+		static char pc[64];
+
+		snprintf(pc, sizeof(pc), "PCI: %d devices", pci_count());
+		note(pc);
+	}
+
+	if (xhci_init()) {
+		static char xl[112];
+		static char dl[4][96];
+		static char pl[8][96];
+		int n, k = 0;
+
+		n = xhci_enumerate();
+		snprintf(xl, sizeof(xl), "USB (xHCI): %s, %d device%s",
+			 xhci_status(), n, n == 1 ? "" : "s");
+		note(xl);
+
+		/* Into the report, not only down the serial line. On a
+		 * machine whose only keyboard is a USB one that did not
+		 * come up, the screen is the single channel left -- there
+		 * is no way to type `usb` to ask. */
+		for (n = 0; n < xhci_device_count() && n < 4; n++) {
+			snprintf(dl[n], sizeof(dl[n]), "  usb: %s",
+				 xhci_device_name(n));
+			note(dl[n]);
+		}
+		usb_devices = xhci_device_count();
+
+		/* Something is plugged in and we failed to drive it as a
+		 * keyboard: print what every occupied port actually did. */
+		if (!xhci_keyboards() && xhci_ports_connected() > 0) {
+			note("  no USB keyboard came up. Ports:");
+			for (n = 1; n <= xhci_ports() && k < 8; n++) {
+				const char *r = xhci_port_report(n);
+
+				if (!r)
+					continue;
+				snprintf(pl[k], sizeof(pl[k]), "    port %d: %s",
+					 n, r);
+				note(pl[k]);
+				k++;
+			}
+		}
+	} else {
+		static char xl[112];
+
+		snprintf(xl, sizeof(xl), "USB: %s", xhci_status());
+		note(xl);
+	}
+
+	/* A machine from before about 2012 has only this one, and some have
+	 * both. */
+	if (ehci_init()) {
+		static char el[112];
+		static char ed[4][96];
+		static char ep[8][96];
+		int n, k = 0;
+
+		n = ehci_enumerate();
+		snprintf(el, sizeof(el), "USB (EHCI): %s, %d device%s",
+			 ehci_status(), n, n == 1 ? "" : "s");
+		note(el);
+
+		for (n = 0; n < ehci_device_count() && n < 4; n++) {
+			snprintf(ed[n], sizeof(ed[n]), "  usb: %s",
+				 ehci_device_name(n));
+			note(ed[n]);
+		}
+		usb_devices += ehci_device_count();
+
+		if (!ehci_keyboards() && ehci_ports_connected() > 0) {
+			note("  no USB keyboard came up. Ports:");
+			for (n = 1; n <= ehci_ports() && k < 8; n++) {
+				const char *r = ehci_port_report(n - 1);
+
+				if (!r)
+					continue;
+				snprintf(ep[k], sizeof(ep[k]),
+					 "    port %d: %s", n, r);
+				note(ep[k]);
+				k++;
+			}
+		}
+	} else {
+		static char el[112];
+
+		snprintf(el, sizeof(el), "USB (EHCI): %s",
+			 ehci_status());
+		note(el);
+	}
+
+	/* Last, because the USB 2 driver has to have let go of what is too
+	 * slow for it before these can see it. */
+	if (uhci_init()) {
+		static char ul[112];
+		static char ud[4][96];
+		int n = uhci_device_count();
+
+		snprintf(ul, sizeof(ul), "USB (UHCI): %s, %d device%s",
+			 uhci_status(), n, n == 1 ? "" : "s");
+		note(ul);
+		for (n = 0; n < uhci_device_count() && n < 4; n++) {
+			snprintf(ud[n], sizeof(ud[n]), "  usb: %s",
+				 uhci_device_name(n));
+			note(ud[n]);
+		}
+		usb_devices += uhci_device_count();
+	}
+
+	/* Storage, now that the sticks are known, and before settings:
+	 * settings.conf lives on the volume. */
+	ata_init();
+	if (disk_init()) {
+		static char al[96];
+
+		snprintf(al, sizeof(al), "%s: %s, %u MiB",
+			 disk_usb() ? "USB stick" : "ATA disk",
+			 disk_model(), disk_sectors() / 2048);
 		note(al);
 
 		{
@@ -274,11 +387,12 @@ void kmain(u32 magic, u32 info)
 			}
 		}
 	} else {
-		note("no ATA disk: files are kept in RAM");
+		note("no disk to keep files on: they are kept in RAM");
 	}
 
 	settings_init();
 	update_init();
+	lock_init();
 	note("settings loaded");
 
 	pkg_init();
@@ -292,29 +406,6 @@ void kmain(u32 magic, u32 info)
 		note(pl);
 	}
 
-	sti();
-	note("interrupts enabled");
-	{
-		static char sp[72];
-
-		cpu_measure();
-		snprintf(sp, sizeof(sp), "speed: %u million steps a second%s%s",
-			 cpu_speed(), cpu_is_qemu() ? ", in QEMU or UTM" : "",
-			 cpu_light() ? "; light effects" : "");
-		note(sp);
-	}
-
-	/* USB comes up last, and only now: every timeout in the driver is
-	 * measured against the timer tick, so none of it can run with
-	 * interrupts still masked. */
-	pci_init();
-	{
-		static char pc[64];
-
-		snprintf(pc, sizeof(pc), "PCI: %d devices", pci_count());
-		note(pc);
-	}
-
 	/* The address comes later, by itself: nothing waits for it. */
 	{
 		static char nl[112];
@@ -325,109 +416,6 @@ void kmain(u32 magic, u32 info)
 		sound_init();
 		snprintf(nl, sizeof(nl), "sound: %s", sound_card());
 		note(nl);
-	}
-
-	if (xhci_init()) {
-		static char xl[112];
-		static char dl[4][96];
-		static char pl[8][96];
-		int n, k = 0;
-
-		n = xhci_enumerate();
-		snprintf(xl, sizeof(xl), "USB (xHCI): %s, %d device%s",
-			 xhci_status(), n, n == 1 ? "" : "s");
-		note(xl);
-
-		/* Into the report, not only down the serial line. On a
-		 * machine whose only keyboard is a USB one that did not
-		 * come up, the screen is the single channel left -- there
-		 * is no way to type `usb` to ask. */
-		for (n = 0; n < xhci_device_count() && n < 4; n++) {
-			snprintf(dl[n], sizeof(dl[n]), "  usb: %s",
-				 xhci_device_name(n));
-			note(dl[n]);
-		}
-		usb_devices = xhci_device_count();
-
-		/* Something is plugged in and we failed to drive it as a
-		 * keyboard: print what every occupied port actually did. */
-		if (!xhci_keyboards() && usb_ports_connected()) {
-			note("  no USB keyboard came up. Ports:");
-			for (n = 1; n <= xhci_ports() && k < 8; n++) {
-				const char *r = xhci_port_report(n);
-
-				if (!r)
-					continue;
-				snprintf(pl[k], sizeof(pl[k]), "    port %d: %s",
-					 n, r);
-				note(pl[k]);
-				k++;
-			}
-		}
-	} else {
-		static char xl[112];
-
-		snprintf(xl, sizeof(xl), "USB: %s", xhci_status());
-		note(xl);
-
-		/* No xHCI. On anything built before about 2012 that is
-		 * the normal answer, and USB 2.0 is all there is. */
-		if (ehci_init()) {
-			static char el[112];
-			static char ed[4][96];
-			static char ep[8][96];
-			int n, k = 0;
-
-			n = ehci_enumerate();
-			snprintf(el, sizeof(el), "USB (EHCI): %s, %d device%s",
-				 ehci_status(), n, n == 1 ? "" : "s");
-			note(el);
-
-			for (n = 0; n < ehci_device_count() && n < 4; n++) {
-				snprintf(ed[n], sizeof(ed[n]), "  usb: %s",
-					 ehci_device_name(n));
-				note(ed[n]);
-			}
-			usb_devices += ehci_device_count();
-
-			if (!ehci_keyboards() && ehci_ports_connected()) {
-				note("  no USB keyboard came up. Ports:");
-				for (n = 1; n <= ehci_ports() && k < 8; n++) {
-					const char *r = ehci_port_report(n);
-
-					if (!r)
-						continue;
-					snprintf(ep[k], sizeof(ep[k]),
-						 "    port %d: %s", n, r);
-					note(ep[k]);
-					k++;
-				}
-			}
-		} else {
-			static char el[112];
-
-			snprintf(el, sizeof(el), "USB (EHCI): %s",
-				 ehci_status());
-			note(el);
-		}
-	}
-
-	/* Last, because the USB 2 driver has to have let go of what is too
-	 * slow for it before these can see it. */
-	if (uhci_init()) {
-		static char ul[112];
-		static char ud[4][96];
-		int n = uhci_device_count();
-
-		snprintf(ul, sizeof(ul), "USB (UHCI): %s, %d device%s",
-			 uhci_status(), n, n == 1 ? "" : "s");
-		note(ul);
-		for (n = 0; n < uhci_device_count() && n < 4; n++) {
-			snprintf(ud[n], sizeof(ud[n]), "  usb: %s",
-				 uhci_device_name(n));
-			note(ud[n]);
-		}
-		usb_devices += uhci_device_count();
 	}
 
 	/* Is the full report worth the screen, or is the loading screen the
@@ -446,12 +434,10 @@ void kmain(u32 magic, u32 info)
 	 * is busy showing something better. */
 	no_pointer = graphical && !mouse_present() && !xhci_mice() &&
 		     !ehci_mice() && !uhci_mice();
-	usb_kbd_failed = !uhci_device_count() &&
-			 (uhci_unusable() ||
-			  (xhci_present() && !xhci_keyboards() &&
-			   usb_ports_connected()) ||
-			  (ehci_present() && !ehci_keyboards() &&
-			   ehci_ports_connected()));
+	usb_kbd_failed = !uhci_keyboards() && !xhci_keyboards() &&
+			 !ehci_keyboards() && !uhci_mice() &&
+			 (uhci_unusable() || xhci_ports_connected() > 0 ||
+			  ehci_ports_connected() > 0);
 	hold_report = !graphical || no_pointer || usb_kbd_failed;
 
 	if (hold_report)
@@ -529,6 +515,7 @@ void kmain(u32 magic, u32 info)
 		gui_run();
 	}
 
+	lock_text();
 	serial_puts("[orvix] entering text shell\n");
 	shell_run();
 

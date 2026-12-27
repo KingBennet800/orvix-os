@@ -26,26 +26,15 @@
 #             EFI/BOOT/BOOTX64.EFI. Firmware looks for exactly that and
 #             ignores the BIOS entry entirely.
 #
-#   USB       isohybrid. xorriso writes an MBR whose partition covers
-#             the whole ISO, plus a GPT whose second entry points at the
-#             EFI image inside it. A firmware reading the stick as a
-#             disk finds a partition table either way, which is what
-#             most of them insist on before they will boot from USB.
+#   USB       the first sector, which a disc has no use for, is made the
+#             boot sector of a disk with Orvix on it: tools/mkstick.py.
+#             What it starts is in the floppy image that is in there for
+#             El Torito. What is saved goes behind the ISO, on the stick.
 #
 #   AMD       nothing special -- but worth saying, because the usual
 #             reason an image boots on Intel and not AMD is a loader
 #             that assumed a chipset. Orvix's loaders use only firmware
 #             services and architectural instructions.
-#
-#   USB input Orvix drives xHCI (USB 3 and the USB 2 ports behind it,
-#             which is every machine built since about 2012) and EHCI
-#             (USB 2, including devices behind the rate-matching hub
-#             Intel chipsets hide inside the controller). It does not
-#             drive UHCI or OHCI, so on a machine old enough to have
-#             only USB 1.1, a USB keyboard will not come up and the
-#             PS/2 ports are the way in. If no USB keyboard appears,
-#             the desktop runs `usb` by itself after five seconds and
-#             leaves the reason on screen.
 #
 #   Screen    not decided here. Both loaders ask the firmware what the
 #             attached monitor offers and take the largest mode that
@@ -177,14 +166,15 @@ On real hardware, write the whole file to a USB stick:
 
     Linux    sudo dd if=orvix.iso of=/dev/sdX bs=4M status=progress
              (sdX is the STICK, not a partition, and not your disk)
-    Windows  Rufus, in "DD image" mode
+    Windows  balenaEtcher, or Rufus in "DD image" mode
     macOS    sudo dd if=orvix.iso of=/dev/rdiskN bs=4m
 
 then boot from it. It works with UEFI firmware and with an old BIOS,
 on Intel and on AMD.
 
-Nothing is installed and nothing on the machine is written to. Orvix
-runs entirely from the stick and from memory.
+Nothing is installed and nothing on the machine is written to. Your
+files, applications and settings are kept on the stick, in the 17 MB
+behind Orvix. Writing a newer orvix.iso to it leaves them there.
 
 
 The screen
@@ -208,9 +198,10 @@ offer.
 Keyboards and mice
 ------------------
 
-PS/2 works everywhere. For USB, Orvix drives xHCI and EHCI, which
-between them cover every machine built since about 2002. A machine old
-enough to have only USB 1.1 (UHCI or OHCI) will need its PS/2 ports.
+PS/2 works everywhere, and so does USB on nearly every machine. An old
+one whose USB 1 ports are neither Intel's nor VIA's will need its PS/2
+ports. On a machine that has only USB 3, plug the keyboard straight into
+it, not into a hub.
 
 If no USB keyboard comes up, the desktop notices after five seconds,
 runs `usb` by itself and leaves the explanation on screen -- the one
@@ -247,10 +238,11 @@ xorriso -as mkisofs \
 	-eltorito-alt-boot \
 	-e boot/efi.img \
 	-no-emul-boot \
-	-isohybrid-gpt-basdat \
 	-o "$OUT" "$STAGE" 2>&1 | grep -E "ISO image produced|FAILURE|WARNING" | sed 's/^/    /' || true
 
 rm -rf "$STAGE"
+python3 "$(dirname "$0")/mkstick.py" "$OUT" "$BUILD/stage1.bin" \
+	"${VOL_LBA:-69632}" "${VOL_SECTORS:-34816}"
 
 # ---- say what came out, and check it ---------------------------------
 SIZE=$(stat -c%s "$OUT")
@@ -265,7 +257,7 @@ echo ""
 echo "  Orvix OS disc ready: $OUT ($(( SIZE / 1048576 )) MiB)"
 echo "    BIOS   El Torito floppy emulation"
 echo "    UEFI   EFI system partition, ${ESP_MIB} MiB"
-echo "    USB    dd it to a stick: isohybrid MBR + GPT"
+echo "    USB    write it to a stick as it is, for either"
 echo "    boot entries found: $entries (expect 2)"
 if [ "$entries" -lt 2 ]; then
 	echo "    WARNING: only $entries boot entry; this disc will not boot" >&2

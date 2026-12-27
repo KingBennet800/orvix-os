@@ -14,6 +14,7 @@
 #include "gui.h"
 #include "net.h"
 #include "store.h"
+#include "notes.h"
 
 #define DIR ".apps"
 #define SETTLED (25 * 1000u)		/* before looking after old ones */
@@ -150,6 +151,13 @@ static void finished(const char *bad)
 			app_store();
 		else
 			store_open(i);
+	} else if (!win_front() || strcmp(win_front()->title, "App Store")) {
+		char open[48];
+
+		snprintf(open, sizeof(open), ":%s", bad ? "App Store" :
+			 store_apps[i].title);
+		gui_notice(store_apps[i].title, bad ? bad : "It is installed",
+			   NOTE_PLAIN, open);
 	}
 }
 

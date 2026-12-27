@@ -65,7 +65,7 @@ extern u32 theme[TH_COUNT];
  * side by side in the track and never overlap, so there is no z-order,
  * no desktop behind them and nothing to drag out of reach.
  * ------------------------------------------------------------------ */
-#define WIN_MAX     12
+#define WIN_MAX     24
 
 /* Driven by Settings; read fresh on every layout and paint. */
 #define RAIL_W      cfg(S_RAIL_W)
@@ -109,6 +109,7 @@ struct window {
 	 * drag off the edge both have an answer. */
 	int  snapped;
 	int  minimised;
+	int  desk;			/* which desktop it is on       */
 	/* All of the screen, without even its own header; and what it was
 	 * before that. Only ever because somebody pressed Alt-Enter. */
 	int  full, was_x, was_y, was_w, was_h;
@@ -239,8 +240,7 @@ int  sheet_sum(const char *s, struct dec *out);	/* 1 if it was one */
 void clock_poll(void);			/* once a second, for the alarm */
 void clock_timer(u32 ms);
 
-/* gui.c: a word in the corner of the screen, with a ring or without */
-void gui_notice(const char *head, const char *body, int rings);
+/* gui.c: what is on the dock and in the Start menu */
 int         rail_entries(void);
 const char *rail_entry(int i);		/* NULL if it is not on the rail */
 void        rail_reveal(int i);

@@ -95,7 +95,7 @@ int fs_is_system(const char *path)
 {
 	static const char *const own[] = {
 		"settings.conf", "update.conf", "pkg.state", "clock.state",
-		"snake.score", "tones.seq", "motd.txt",
+		"snake.score", "tones.seq", "motd.txt", "lock.conf",
 	};
 	u32 i;
 
@@ -556,7 +556,7 @@ void ramfs_init(void)
 		"Orvix OS " ORVIX_VERSION " (" ORVIX_CODENAME ")\n"
 		"\n"
 		"Files are kept on the Orvix Volume, a filesystem laid down on\n"
-		"the boot disk past the end of the kernel image. Changes are\n"
+		"the disk or USB stick Orvix started from. Changes are\n"
 		"written back automatically about a second after you stop\n"
 		"making them, so anything you save is still here next boot.\n"
 		"\n"

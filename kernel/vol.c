@@ -156,9 +156,9 @@ static u32 volume_blocks(void)
 {
 	u32 avail, n;
 
-	if (ata_sectors() <= OV_BASE + OV_DATA_LBA + OV_META_SECS)
+	if (disk_sectors() <= OV_BASE + OV_DATA_LBA + OV_META_SECS)
 		return 0;
-	avail = ata_sectors() - OV_BASE - OV_DATA_LBA - OV_META_SECS;
+	avail = disk_sectors() - OV_BASE - OV_DATA_LBA - OV_META_SECS;
 	n = avail / OV_BSECS;
 	if (n > OV_MAXBLK)
 		n = OV_MAXBLK;
@@ -181,7 +181,7 @@ static u32 meta_lba(u32 which)
  * ------------------------------------------------------------------ */
 static int read_super(struct ov_super *sb)
 {
-	if (ata_read(OV_BASE, 1, secbuf) < 0)
+	if (disk_read(OV_BASE, 1, secbuf) < 0)
 		return -1;
 	memcpy(sb, secbuf, sizeof(*sb));
 	return 0;
@@ -189,11 +189,11 @@ static int read_super(struct ov_super *sb)
 
 static int read_meta(u32 which)
 {
-	if (ata_read(meta_lba(which), OV_FAT_SECS, fat) < 0)
+	if (disk_read(meta_lba(which), OV_FAT_SECS, fat) < 0)
 		return -1;
 	if (version >= 3)
 		return 0;
-	return ata_read(meta_lba(which) + OV_FAT_SECS, OV_DIR_SECS, dir);
+	return disk_read(meta_lba(which) + OV_FAT_SECS, OV_DIR_SECS, dir);
 }
 
 /* Write nfat, and for version 2 ndir, to the copy that is not in use, then
@@ -205,10 +205,10 @@ static int commit_meta(u32 v, u32 start, u32 files)
 	u16 *f;
 	struct ov_dirent *d;
 
-	if (ata_write(meta_lba(to), OV_FAT_SECS, nfat) < 0)
+	if (disk_write(meta_lba(to), OV_FAT_SECS, nfat) < 0)
 		return -1;
 	if (v < 3 &&
-	    ata_write(meta_lba(to) + OV_FAT_SECS, OV_DIR_SECS, ndir) < 0)
+	    disk_write(meta_lba(to) + OV_FAT_SECS, OV_DIR_SECS, ndir) < 0)
 		return -1;
 
 	memset(&sb, 0, sizeof(sb));
@@ -227,7 +227,9 @@ static int commit_meta(u32 v, u32 start, u32 files)
 	}
 	memset(secbuf, 0, sizeof(secbuf));
 	memcpy(secbuf, &sb, sizeof(sb));
-	if (ata_write(OV_BASE, 1, secbuf) < 0)
+	/* All of the rest first: this one says that it is there. */
+	if (disk_flush() < 0 || disk_write(OV_BASE, 1, secbuf) < 0 ||
+	    disk_flush() < 0)
 		return -1;
 
 	f = fat; fat = nfat; nfat = f;
@@ -267,33 +269,48 @@ static void recount(void)
 /* ------------------------------------------------------------------ *
  * Is this disk ours?
  *
- * The driver talks to the IDE ports, and on a real machine those lead to
- * whatever disk is bolted inside it -- which is not necessarily the one
- * the BIOS booted from. Boot Orvix off a USB stick on a laptop and the
- * first ATA disk is the laptop's own; laying a filesystem into the
- * middle of that would land squarely on somebody's EFI partition.
+ * The disk drivers find whatever is there, and on a real machine that is
+ * also the disk bolted inside it, and whatever other sticks are plugged
+ * in. Laying a filesystem into the middle of one of those would land
+ * squarely on somebody's EFI partition, or their photos.
  *
  * So nothing is written to a disk unless sector 0 is an Orvix boot
- * sector: the signature the linker pins at offset 430, plus the usual
- * 0x55AA. A disk Orvix was never installed on is left alone, and the
+ * sector: the mark the linker pins at offset 430, plus the usual 0x55AA
+ * (disk.c). A disk Orvix was never installed on is left alone, and the
  * machine runs with its files in RAM instead.
  * ------------------------------------------------------------------ */
-#define OV_SIG     "ORVIX-VOLUME-1"
-#define OV_SIG_OFF 430
-#define OV_SIG_LEN 14
+#define OV_LIMIT 104448			/* where it ends at the latest */
+#define OV_FIRST 67584			/* what update.c has before it */
+#define PART_OURS 0xda
+
+/* Whoever writes orvix.iso to a stick may go on and put a partition of
+ * their own behind it. Then there is no room for a volume. */
+static int in_the_way(const u8 *sector0)
+{
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		const u8 *e = sector0 + 446 + i * 16;
+		u32 at, n;
+
+		memcpy(&at, e + 8, 4);
+		memcpy(&n, e + 12, 4);
+		if (e[4] && e[4] != PART_OURS && n && at < OV_LIMIT &&
+		    (at >= OV_FIRST || n > OV_FIRST - at))
+			return 1;
+	}
+	return 0;
+}
 
 static int disk_is_ours(void)
 {
-	if (ata_read(0, 1, secbuf) < 0)
-		return 0;
-	if (secbuf[510] != 0x55 || secbuf[511] != 0xaa)
-		return 0;
-	return memcmp(secbuf + OV_SIG_OFF, OV_SIG, OV_SIG_LEN) == 0;
+	return disk_read(0, 1, secbuf) == 0 && disk_has_mark(secbuf) &&
+	       !in_the_way(secbuf);
 }
 
 int vol_disk_is_ours(void)
 {
-	return ata_present() && alloc_meta() == 0 && disk_is_ours();
+	return disk_present() && alloc_meta() == 0 && disk_is_ours();
 }
 
 static void forget_places(void)
@@ -309,7 +326,7 @@ static void forget_places(void)
  * ------------------------------------------------------------------ */
 int vol_format(const char *name)
 {
-	if (!ata_present() || alloc_meta() < 0)
+	if (!disk_present() || alloc_meta() < 0)
 		return -1;
 	if (!disk_is_ours()) {
 		last_error = 3;
@@ -345,7 +362,7 @@ int vol_mount(void)
 	struct ov_super sb;
 
 	mounted = 0;
-	if (!ata_present())
+	if (!disk_present())
 		return -1;
 	if (alloc_meta() < 0)
 		return -1;
@@ -421,7 +438,7 @@ static int read_chain(u32 size, u32 b, char *out)
 	while (left && b < nblocks) {
 		u32 take = left > OV_BSIZE ? OV_BSIZE : left;
 
-		if (!fat[b] || ata_read(block_lba(b), OV_BSECS, blockbuf) < 0)
+		if (!fat[b] || disk_read(block_lba(b), OV_BSECS, blockbuf) < 0)
 			return -1;
 		memcpy(p, blockbuf, take);
 		p    += take;
@@ -506,7 +523,7 @@ int vol_load(void)
 
 		if (i % OV_PER_BLOCK == 0) {
 			if (b >= nblocks || !fat[b] ||
-			    ata_read(block_lba(b), OV_BSECS, dirbuf) < 0) {
+			    disk_read(block_lba(b), OV_BSECS, dirbuf) < 0) {
 				bad = 1;
 				break;
 			}
@@ -592,7 +609,7 @@ static int save_file(struct fs_file *f)
 		b = new_block(&f->next_start, b);
 		memset(blockbuf, 0, OV_BSIZE);
 		memcpy(blockbuf, p, take);
-		if (ata_write(block_lba(b), OV_BSECS, blockbuf) < 0)
+		if (disk_write(block_lba(b), OV_BSECS, blockbuf) < 0)
 			return -1;
 		p    += take;
 		left -= take;
@@ -620,7 +637,7 @@ static int save_dir(u16 *start)
 			e[k].stamp = f->stamp;
 		}
 		b = new_block(start, b);
-		if (ata_write(block_lba(b), OV_BSECS, dirbuf) < 0)
+		if (disk_write(block_lba(b), OV_BSECS, dirbuf) < 0)
 			return -1;
 	}
 	return 0;
@@ -644,11 +661,12 @@ static void old_dir(void)
 
 int vol_sync(void)
 {
-	u32 need = 0, avail = 0, v = 3, i;
+	u32 need = 0, avail = 0, v = 3, i, was = last_stamp;
+	u32 saves = n_syncs;
 	int k, n = fs_count(), files = 0, bad = 0;
 	u16 start = OV_EOC;
 
-	if (!mounted)
+	if (!mounted || disk_lost())
 		return -1;
 	if (held && version < 3) {
 		if (needs_three())
@@ -687,6 +705,9 @@ int vol_sync(void)
 		bad = commit_meta(v, start, (u32)n);
 	}
 	if (bad) {
+		if (n_syncs != saves)
+			n_syncs--;
+		last_stamp = was;
 		last_error = 1;
 		return -1;
 	}
@@ -759,9 +780,68 @@ const char *vol_label(void) { return label[0] ? label : "unformatted"; }
 u32 vol_total_kb(void) { return nblocks * (OV_BSIZE / 1024); }
 u32 vol_used_kb(void)  { return used_blocks * (OV_BSIZE / 1024); }
 
+/* ------------------------------------------------------------------ *
+ * A stick can be pulled out
+ *
+ * Everything is in memory, so nothing stops. When it is back, saving goes
+ * on, unless what is on it is no longer what was last saved there: it has
+ * been in another machine, and that one's files are as good as these.
+ * ------------------------------------------------------------------ */
+static int same_as_before(void)
+{
+	struct ov_super sb;
+
+	if (!disk_is_ours() || read_super(&sb) < 0 ||
+	    sb.magic != OV_MAGIC || sb.blocks != nblocks ||
+	    sb.block_size != OV_BSIZE)
+		return 0;
+	if (sb.writes == n_syncs && (sb.slot & 1) == slot)
+		return 1;
+	if (sb.writes != n_syncs + 1 || (sb.slot & 1) == slot ||
+	    sb.version > OV_VERSION || last_error != 1)
+		return 0;
+	/* It went out in the middle of a save, just as that was done. So
+	 * that is what is on it, and everything here goes on it anew. */
+	version = sb.version;
+	if (read_meta(sb.slot & 1) < 0)
+		return 0;
+	slot       = sb.slot & 1;
+	dir_start  = sb.dir_start;
+	dir_files  = sb.files;
+	n_syncs    = sb.writes;
+	last_stamp = sb.stamp;
+	recount();
+	forget_places();
+	vol_touch();
+	return 1;
+}
+
+/* 1 while there is a stick missing. */
+int vol_away(void)
+{
+	if (!mounted || !disk_lost())
+		return 0;
+	if (!disk_again())
+		return 1;
+	if (same_as_before()) {
+		last_error = 0;
+		serial_puts("[orvix] the stick is back, and saving goes on\n");
+	} else {
+		last_error = 7;
+		mounted = 0;
+		serial_puts("[orvix] the stick is back, but not as it was\n");
+	}
+	changes++;
+	return 0;
+}
+
 const char *vol_status(void)
 {
-	if (!ata_present())
+	if (last_error == 7)
+		return "the stick was changed elsewhere";
+	if (disk_lost())
+		return "the USB stick is not in";
+	if (!disk_present())
 		return "no disk";
 	if (last_error == 3)
 		return "not an Orvix disk";
@@ -776,14 +856,15 @@ const char *vol_status(void)
 	if (last_error == 2)
 		return "volume full";
 	if (last_error == 1)
-		return "write error";
+		return disk_usb() && usbdisk_locked() ?
+		       "the stick is write-protected" : "write error";
 	return fs_dirty ? "unsaved changes" : "saved";
 }
 
 /* Returns 1 if it wrote. Safe to call as often as you like. */
 int vol_tick(void)
 {
-	if (!mounted || !fs_dirty)
+	if (vol_away() || !mounted || !fs_dirty)
 		return 0;
 	if (timer_ms() - dirty_at < OV_SETTLE_MS)
 		return 0;

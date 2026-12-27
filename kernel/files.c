@@ -120,7 +120,8 @@ int file_mark(const struct fs_file *f)
 		return I_SHEET;
 	if (ends(f->name, ".opk"))
 		return I_PACKAGE;
-	if (is_wave((const u8 *)f->data, f->size) || ends(f->name, ".seq"))
+	if (is_wave((const u8 *)f->data, f->size) || ends(f->name, ".seq") ||
+	    ends(f->name, ".mp3"))
 		return I_MUSIC;
 	for (i = 0; i < f->size && i < 512; i++)
 		if (!f->data[i])

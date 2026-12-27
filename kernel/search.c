@@ -11,6 +11,7 @@
 #include "find.h"
 #include "start.h"
 #include "store.h"
+#include "notes.h"
 
 #define SE_TOP   62
 
@@ -246,7 +247,7 @@ void se_open(const struct hit *h, const char *words)
 		break;
 	case SE_SUM:
 		clip_set(h->name, (int)strlen(h->name));
-		gui_notice("Copied", h->name, 0);
+		gui_notice("Copied", h->name, NOTE_PASSING, NULL);
 		break;
 	case SE_PKG:
 		i = pkg_install(pkg_name(h->id), NULL);

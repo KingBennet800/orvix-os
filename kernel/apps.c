@@ -9,6 +9,7 @@
 #include "picture.h"
 #include "pdf.h"
 #include "dec.h"
+#include "mp3.h"
 
 #define T_PAD 14
 
@@ -786,7 +787,8 @@ void app_open_file(const char *name)
 
 	if (fs_is_dir(name))
 		app_folder(name);
-	else if (f && is_wave((const u8 *)f->data, f->size))
+	else if (f && (is_wave((const u8 *)f->data, f->size) ||
+		       is_mp3((const u8 *)f->data, f->size)))
 		app_player(name);
 	else if (f && n > 4 && !strcasecmp(name + n - 4, ".opk")) {
 		app_alert("App Store", "Orvix runs nothing but what is in its "

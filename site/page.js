@@ -29,12 +29,24 @@
   var hero = $('#top'), last = $('#install'), px = .74, py = 0, pxTo = .74, pyTo = 0, glow = 0, glowTo = 0, t0 = performance.now(), on = still ? 1 : 0;
   addEventListener('pointermove', function (e) { if (e.pointerType !== 'mouse') return; pxTo = e.clientX / innerWidth; pyTo = e.clientY / innerHeight - .5; glowTo = 1; }, { passive: true });
   var cal = $('.win--cal'), clk = $('.win--clock'), term = $('.win--term');
+  /* A computer that cannot keep up gets them with fewer points. If that does not make them any faster, it was
+     something else (a phone saving its battery shows 30 pictures a second, whatever is in them), and they stay fine. */
+  var before = 0, pics = 0, took = 0, last_ = 0;
+  function pace(now) {
+    var d = now - last_; last_ = now; if (d > 250) return;
+    took += d; if (++pics < 24) return;
+    var a = took / pics; pics = took = 0;
+    if (before && a > before * .88) { F.fine = Math.min(1, F.fine / .7); before = -1; return; }
+    if (before < 0 || a < 21 || F.fine < .4) return;
+    before = a; F.fine *= .7;
+  }
   function folds(now) {
     var a = still ? 1 : .07, i, t = still ? 4 : (now - t0) / 1000;
     px += (pxTo - px) * a; py += (pyTo - py) * a; glow += (glowTo - glow) * a * .6;
     for (i = 0; i < 3; i++) accent[i] += (accentTo[i] - accent[i]) * .12;
     on = still ? 1 : clamp((now - t0 - 120) / 1700);
     var light = 1 - Math.pow(1 - on, 3), up = (1 - light) * .22;
+    if (far && !still && now - t0 > 700 && (near(hero, 0) || near(last, 0))) pace(now);
     if (near(hero, 0)) {
       var p = P(hero), q = p * p * (still ? 1 : 1), par = still ? 0 : (px - .5);
       var off = [-.05 * p + up * .1, -.1 * p + up * .3, -.2 * p + up * .5, -.3 * q - .12 * p + up * .9, -.68 * q + up * 1.3 + py * .012, -.92 * q + up * 1.7 + py * .02, -1.24 * q + up * 2.1 + py * .03];
@@ -97,8 +109,27 @@
   }
 
   var save = navigator.connection && navigator.connection.saveData, phone = matchMedia(UPRIGHT).matches;
-  M.onstate = function (s) { key = ''; root.dataset.machine = s; };
   var note = $('#note'), noteWas = note.innerHTML;
+  M.onstate = function (s) { key = ''; root.dataset.machine = s; if (s === 'loading') gone = 0; if (s === 'off') note.innerHTML = noteWas; };
+  /* The pretend PC is by far the heaviest thing here, so it only exists where it is. It is fetched when somebody
+     is about to reach it and stays for a moment, not when they fly past; it stands still whenever it cannot be
+     seen; and three seconds after it has been passed, it is off and its memory is given back. */
+  var asked = false, since = 0, gone = 0;
+  function machine(now) {
+    var r = box.getBoundingClientRect(), h = innerHeight, see = r.top < h && r.bottom > 0, close = r.top < h * 2.1 && r.bottom > 0;
+    if (close) {
+      gone = 0; since = since || now;
+      if (!asked && M.state === 'off' && now - since > 400) {
+        asked = true;
+        if (phone || low || save || typeof DecompressionStream === 'undefined') { $('#power').hidden = false; $('#log').textContent = 'Off'; } else M.start();
+      }
+    } else {
+      since = 0; gone = gone || now;
+      if (now - gone > 3000) { asked = false; M.off(); }
+    }
+    if (see !== live) { live = see; M.visible(see); }
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { live = false; M.visible(false); } });
   M.onkept = function (app) { note.innerHTML = '<b></b> is locked in the demo. <a href="#install">Put Orvix on a computer</a> and it opens. It is free.'; $('b', note).textContent = app; };
   M.onfull = function () { note.textContent = 'Everything is unlocked, until it restarts.'; };
   M.onplay = function (on) { note.innerHTML = on ? '<span class="mou"><b>Arrow keys</b> or <b>W A S D</b> to walk, <b>F</b> to shoot, <b>E</b> opens doors, <b>Esc</b> for the menu.</span><span class="tch">Full screen has the buttons to play it with.</span>' : noteWas; };
@@ -234,9 +265,8 @@
     requestAnimationFrame(frame);
     if (document.hidden) return;
     folds(now); rail(); colours(); melt();
-    if (near(box, 1.1) && M.state === 'off' && !M.asked) { M.asked = true; if (phone || low || save || typeof DecompressionStream === 'undefined') { $('#power').hidden = false; $('#log').textContent = 'Off'; } else M.start(); }
+    machine(now);
     if (near(box, .1)) draw();
-    var see = near(box, 0); if (see !== live) { live = see; M.visible(see); if (!see) M.release(); }
     /* Before the tiles have turned, the machine is not for touching. */
     box.classList.toggle('usable', P(box) > .64);
   }

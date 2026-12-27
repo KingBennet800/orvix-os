@@ -77,7 +77,7 @@ struct qh {
 
 #define MAX_HC      6
 #define MAX_DEV     8
-#define HID_BASE    16			/* after the other drivers' slots */
+#define HID_BASE    20			/* after the other drivers' slots */
 /* Reports kept waiting: see ehci.c for why one is not enough. On a machine
  * that has to be interpreted, such as UTM SE's, drawing can take a good
  * part of a second, and somebody may be typing all the while. Even, so
@@ -86,6 +86,7 @@ struct qh {
 #define SLOT        64
 #define CTRL_TDS    40
 #define CTRL_DATA   256
+#define BULK_TDS    250			/* and the queue, in two pages */
 
 /* One page of these to a controller, and one for its frame list. */
 struct hc_mem {
@@ -102,6 +103,9 @@ struct hc {
 	struct hc_mem *m;
 	struct qh *first;		/* of the devices, or ctrl */
 	int next_addr;
+	int port;			/* the one being looked at */
+	struct qh *bulk;		/* for sticks: made for the first */
+	struct td *btd;
 };
 
 /* And two pages to a device. */
@@ -112,18 +116,22 @@ struct dev_mem {
 };
 
 struct device {
+	int used, port;
 	struct hc *hc;
 	int addr, low, ep0, proto, boot, iface;
 	int ep, max, at, toggle;
 	struct dev_mem *m;
 	u32 reports, errors;
 	char name[40];
+	int stick;			/* two bulk pipes instead */
+	struct usb_bulk pipe;
+	int bulk_toggle[2];		/* out, in */
 };
 
 static struct hc hc[MAX_HC];
 static int nhc, nports, nbad;
 static struct device devs[MAX_DEV];
-static int ndev;
+static int ndev, nused;
 static char status[64] = "no USB 1 controller";
 
 /* ---- transfers ------------------------------------------------------ */
@@ -134,6 +142,29 @@ static void td_set(struct td *t, int low, int pid, int addr, int ep,
 		   (u32)ep << 15 | (u32)addr << 8 | (u32)pid;
 	t->buf = (u32)buf;
 	t->status = TD_ACTIVE | TD_TRIES | (low ? TD_LOW : 0);
+}
+
+/* A queue is done with: take what is in it out. The controller says that a
+ * transfer is over first, and only then moves the queue on. Whatever is put
+ * in there in between, it writes over, and that would never be started. */
+static void empty(struct hc *h, struct qh *q)
+{
+	u16 io = (u16)(h->io + R_FRNUM);
+	u32 t0 = timer_ms();
+	int turn;
+
+	for (turn = 0; turn < 2; turn++) {
+		u16 frame = inw(io);
+
+		if (q->elem & L_END)
+			return;			/* it has been there */
+		if (turn)
+			q->elem = L_END;
+		while (inw(io) == frame && timer_ms() - t0 < 30)
+			if (!turn && (q->elem & L_END))
+				return;
+	}
+	q->elem = L_END;
 }
 
 /* How much came, or -1. `d` need not be in the table yet. */
@@ -201,14 +232,122 @@ static int control(struct device *d, u8 type, u8 req, u16 value, u16 index,
 		if (timer_ms() - t0 > 600)
 			break;
 	}
-	m->ctrl.elem = L_END;
-	if (i < n) {
-		sleep_ms(2);		/* the controller may be in there */
+	empty(d->hc, &m->ctrl);
+	if (i < n)
 		return -1;
-	}
 	if (len && in)
 		memcpy(data, m->data, (size_t)got);
 	return got;
+}
+
+/* ---- sticks --------------------------------------------------------- */
+static int stick_control(void *dev, u8 type, u8 req, u16 value, u16 index,
+			 void *data, int len)
+{
+	return control(dev, type, req, value, index, data, len);
+}
+
+static void stick_unhalt(void *dev, int in)
+{
+	((struct device *)dev)->bulk_toggle[in] = 0;
+}
+
+/* Up to BULK_TDS packets. */
+static int some(struct device *d, int in, u8 *buf, u32 len, u32 ms)
+{
+	struct hc *h = d->hc;
+	int max = in ? d->pipe.in_max : d->pipe.out_max;
+	int n = 0, i, got = 0, rc = 0;
+	u32 at, t0 = timer_ms();
+
+	for (at = 0; at < len; at += (u32)max, n++) {
+		u32 k = len - at < (u32)max ? len - at : (u32)max;
+		struct td *t = &h->btd[n];
+
+		td_set(t, 0, in ? PID_IN : PID_OUT, d->addr,
+		       in ? d->pipe.in : d->pipe.out,
+		       (d->bulk_toggle[in] ^ n) & 1, buf + at, (int)k);
+		if (in)
+			t->status |= TD_SHORT;
+		t->link = at + k < len ? (u32)(t + 1) | L_DEPTH : L_END;
+	}
+	h->bulk->elem = (u32)h->btd;
+	for (i = 0; i < n; ) {
+		u32 s = h->btd[i].status;
+		int k = (int)((s + 1) & 0x7ff);
+
+		if (s & TD_ACTIVE) {
+			if (timer_ms() - t0 >= ms) {
+				rc = -1;
+				break;
+			}
+			continue;
+		}
+		if (s & TD_BAD) {
+			/* It said no, or nothing was there to say so. */
+			rc = (s & TD_BAD) == TD_STALLED ? USB_HALTED : -1;
+			break;
+		}
+		got += k;
+		i++;
+		if (k < (int)((h->btd[i - 1].token >> 21) + 1) % 0x800)
+			break;
+	}
+	empty(h, h->bulk);
+	d->bulk_toggle[in] ^= i & 1;
+	if (rc) {
+		d->errors++;
+		return rc;
+	}
+	return got;
+}
+
+static int stick_bulk(void *dev, int in, void *buf, u32 len, u32 ms)
+{
+	struct device *d = dev;
+	u32 at, most = BULK_TDS * (u32)(in ? d->pipe.in_max : d->pipe.out_max);
+
+	for (at = 0; at < len; ) {
+		u32 k = len - at < most ? len - at : most;
+		int got = some(d, in, (u8 *)buf + at, k, ms);
+
+		if (got < 0)
+			return got;
+		at += (u32)got;
+		if ((u32)got < k)
+			break;
+	}
+	d->reports++;
+	return (int)at;
+}
+
+static int stick_gone(void *dev)
+{
+	struct device *d = dev;
+
+	return (inw((u16)(d->hc->io + R_PORT + d->port * 2)) &
+		(PORT_CCS | PORT_CSC)) != PORT_CCS;
+}
+
+static const struct usb_host stick_host = {
+	stick_control, stick_bulk, stick_unhalt, stick_gone
+};
+
+/* The queue is behind the one for control, so whatever of a frame is left
+ * when everybody else has had their turn is for this. */
+static int stick_queue(struct hc *h)
+{
+	if (h->bulk)
+		return 1;
+	h->btd = palloc_contig(2);
+	if (!h->btd)
+		return 0;
+	memset(h->btd, 0, 2 * PAGE_SIZE);
+	h->bulk = (struct qh *)&h->btd[BULK_TDS];
+	h->bulk->link = L_END;
+	h->bulk->elem = L_END;
+	h->m->ctrl.link = (u32)h->bulk | L_QH;
+	return 1;
 }
 
 /* ---- reports -------------------------------------------------------- */
@@ -233,13 +372,24 @@ static void arm(struct device *d)
 	d->m->qh.elem = (u32)&d->m->td[0];
 }
 
+static void look_again(void);
+
 void uhci_poll(void)
 {
+	static u32 looked;
 	int i, n;
 
+	if (!nhc)
+		return;
+	if (timer_ms() - looked >= 400) {
+		look_again();
+		looked = timer_ms();
+	}
 	for (i = 0; i < ndev; i++) {
 		struct device *d = &devs[i];
 
+		if (!d->used || d->stick)
+			continue;
 		for (n = 0; n < QUEUE; n++) {
 			u32 s = d->m->td[d->at].status;
 			int got = (int)((s + 1) & 0x7ff);
@@ -335,12 +485,13 @@ static void hub(struct device *d, int depth)
 /* Something has just been reset, so it answers to address 0. */
 static void start(struct hc *h, int low, int depth)
 {
-	struct device t, *d;
+	struct device t, *d = NULL;
 	u8 b[CTRL_DATA];
-	int n;
+	int n, i;
 
 	memset(&t, 0, sizeof(t));
 	t.hc = h;
+	t.port = h->port;
 	t.low = low;
 	t.ep0 = 8;
 	nbad++;				/* until it turns out otherwise */
@@ -370,15 +521,44 @@ static void start(struct hc *h, int low, int depth)
 	if (n < 9)
 		return;
 	if (!parse_config(&t, b, n)) {
-		nbad--;			/* fine, but nothing for Orvix */
+		t.stick = !low && usbdisk_find(b, n, &t.pipe);
+		if (!t.stick) {
+			nbad--;		/* fine, but nothing for Orvix */
+			return;
+		}
+	}
+	/* Something that was here before may have left its place, with a
+	 * queue that the controller still goes by. */
+	for (i = 0; i < ndev; i++)
+		if (!devs[i].used && (!devs[i].m || devs[i].hc == h) &&
+		    (!d || devs[i].m))
+			d = &devs[i];
+	if (!d && ndev < MAX_DEV)
+		d = &devs[ndev];
+	if (!d || control(&t, 0x00, 9, b[5], 0, NULL, 0) < 0)
+		return;
+	t.m = d->m;
+	if (t.stick) {
+		if (!stick_queue(h))
+			return;
+		snprintf(t.name, sizeof(t.name), "full-speed stick");
+		kprintf("    %s\n", t.name);
+		t.used = 1;
+		*d = t;
+		if (d == &devs[ndev])
+			ndev++;
+		nused++;
+		nbad--;
+		usbdisk_attach(&stick_host, d, &d->pipe);
 		return;
 	}
-	if (ndev >= MAX_DEV || control(&t, 0x00, 9, b[5], 0, NULL, 0) < 0)
-		return;
-	t.m = palloc_contig(2);
+	if (!t.m)
+		t.m = palloc_contig(2);
 	if (!t.m)
 		return;
-	memset(t.m, 0, 2 * PAGE_SIZE);
+	if (!d->m)
+		memset(t.m, 0, 2 * PAGE_SIZE);
+	usbhid_forget(HID_BASE + (int)(d - devs));
 	/* Boot protocol where there is one, or else what the device says
 	 * about its own reports. And only to speak when there is news. */
 	if (t.boot)
@@ -388,21 +568,28 @@ static void start(struct hc *h, int low, int depth)
 		n = control(&t, 0x81, 6, 0x22 << 8, (u16)t.iface, b,
 			    CTRL_DATA < 38 * t.ep0 ? CTRL_DATA : 38 * t.ep0);
 		if (n > 0)
-			t.proto = usbhid_describe(HID_BASE + ndev, b, n);
+			t.proto = usbhid_describe(HID_BASE + (int)(d - devs),
+						  b, n);
 	}
 
-	d = &devs[ndev++];
+	i = d->m != NULL;
+	t.used = 1;
 	*d = t;
+	if (d == &devs[ndev])
+		ndev++;
+	nused++;
 	snprintf(d->name, sizeof(d->name), "%s-speed %s", low ? "low" : "full",
 		 d->proto == 1 ? "keyboard" : d->proto == 2 ? "mouse" :
 		 d->proto == HID_TABLET ? "tablet" : "HID device");
 	kprintf("    %s\n", d->name);
 	arm(d);
+	nbad--;
+	if (i)
+		return;			/* it is in the list already */
 	d->m->qh.link = (u32)h->first | L_QH;
 	h->first = &d->m->qh;
 	for (n = 0; n < 1024; n += 8)
 		((volatile u32 *)h->frame)[n] = (u32)h->first | L_QH;
-	nbad--;
 }
 
 static void root_port(struct hc *h, int p)
@@ -410,8 +597,11 @@ static void root_port(struct hc *h, int p)
 	u16 r = (u16)(h->io + R_PORT + p * 2);
 	int i;
 
-	if (!(inw(r) & PORT_CCS))
+	h->port = p;
+	if (!(inw(r) & PORT_CCS)) {
+		outw(r, PORT_CSC | PORT_PEC);	/* that has been seen */
 		return;
+	}
 	outw(r, PORT_RESET);
 	sleep_ms(50);
 	outw(r, 0);
@@ -433,6 +623,43 @@ static void root_port(struct hc *h, int p)
 		start(h, inw(r) & PORT_LOW, 0);
 	else
 		nbad++;
+}
+
+/* Whatever was on a port, or behind a hub on it, is gone. */
+static void unplugged(struct hc *h, int p)
+{
+	int i;
+
+	for (i = 0; i < ndev; i++) {
+		struct device *d = &devs[i];
+
+		if (!d->used || d->hc != h || d->port != p)
+			continue;
+		if (d->stick)
+			usbdisk_detach(d);
+		else
+			d->m->qh.elem = L_END;
+		usbhid_forget(HID_BASE + i);
+		d->used = 0;
+		d->name[0] = '\0';
+		nused--;
+	}
+}
+
+static void look_again(void)
+{
+	int i, p;
+
+	for (i = 0; i < nhc; i++)
+		for (p = 0; p < hc[i].ports; p++) {
+			if (!(inw((u16)(hc[i].io + R_PORT + p * 2)) &
+			      PORT_CSC))
+				continue;
+			unplugged(&hc[i], p);
+			nbad = 0;	/* what was wrong may be gone too */
+			sleep_ms(100);		/* it may still be moving */
+			root_port(&hc[i], p);
+		}
 }
 
 static int take(struct pci_dev *p)
@@ -510,7 +737,7 @@ int uhci_init(void)
 
 /* ---- what the rest of the system asks ------------------------------- */
 int         uhci_present(void)      { return nhc > 0; }
-int         uhci_device_count(void) { return ndev; }
+int         uhci_device_count(void) { return nused; }
 int         uhci_unusable(void)     { return nbad; }
 const char *uhci_status(void)       { return status; }
 
@@ -529,7 +756,8 @@ static int count(int a, int b)
 	int i, n = 0;
 
 	for (i = 0; i < ndev; i++)
-		n += devs[i].proto == a || devs[i].proto == b;
+		n += devs[i].used && !devs[i].stick &&
+		     (devs[i].proto == a || devs[i].proto == b);
 	return n;
 }
 

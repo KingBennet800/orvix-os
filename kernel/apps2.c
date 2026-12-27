@@ -4,6 +4,7 @@
  * small accessories, Monitor and Puzzle.
  */
 #include "gui.h"
+#include "lock.h"
 #include "net.h"
 #include "store.h"
 
@@ -33,7 +34,8 @@ struct settings_state {
  * where the password that opens the full one goes. */
 #define S_ADMIN S_COUNT
 #define S_NOTE  (S_COUNT + 1)	/* the demo, about its glass */
-#define S_SAFE  (S_COUNT + 2)	/* and the lines of Security */
+#define S_PASS  (S_COUNT + 2)	/* the password, in a window of its own */
+#define S_SAFE  (S_COUNT + 3)	/* and the lines of Security */
 #define SAFE_N  6
 #define S_WALLS (S_SAFE + SAFE_N)	/* the wallpapers, four to a row */
 #define WALLS_N 2
@@ -60,6 +62,8 @@ static int set_rows(struct settings_state *st, int *out, int max)
 {
 	int i, k, n = 0;
 
+	if (st->cat == SC_SAFE)
+		out[n++] = S_PASS;
 	for (i = 0; i < S_COUNT && n < max; i++)
 		if (cfg_cat(i) == st->cat) {
 			out[n++] = i;
@@ -130,6 +134,8 @@ static int set_control_w(int id)
 {
 	if (id == S_ADMIN)
 		return ADMIN_FW + 8 + ADMIN_BW;
+	if (id == S_PASS)
+		return ADMIN_BW;
 	if (id == S_WALL)
 		return 90;
 	if (id > S_ADMIN)
@@ -427,6 +433,26 @@ static void settings_draw(struct window *w)
 			ui_hairline(lx + 8, ry + rh - 1, lw);
 			continue;
 		}
+		if (id == S_PASS) {
+			const char *b = lock_has() ? "Screen lock is on: Alt-L,"
+				" and when Orvix starts" : "Nobody is asked for"
+				" a password";
+
+			if (cfg(S_DENSITY)) {
+				ui_text_fit(lx + 8, ry + (rh - UI_LINE) / 2, tw,
+					    "Password", FONT_UI_BOLD, C_TEXT);
+			} else {
+				ui_text_fit(lx + 8, ry + 9, tw, "Password",
+					    FONT_UI_BOLD, C_TEXT);
+				ui_text_fit(lx + 8, ry + 9 + UI_LINE, tw, b,
+					    FONT_UI, C_TEXT_3);
+			}
+			ui_button(lx + lw - 8 - ADMIN_BW, ry + (rh - 30) / 2,
+				  ADMIN_BW, 30, lock_has() ? "Change" : "Set",
+				  0, 1, lock_has() ? BTN_NORMAL : BTN_PRIMARY);
+			ui_hairline(lx + 8, ry + rh - 1, lw);
+			continue;
+		}
 		if (id == S_NOTE) {
 			fb_round_rect_aa(lx + 8, ry + 5, lw - 8, rh - 10, 10,
 					 C_ACCENT, 36);
@@ -558,6 +584,10 @@ static void settings_click(struct window *w, int mx, int my, int down, int dbl)
 			return;
 		}
 
+		if (id == S_PASS && mx >= lx + lw - 8 - ADMIN_BW) {
+			app_password();
+			return;
+		}
 		if (id > S_ADMIN) {
 			set_say(st, "");
 			gui_invalidate();
@@ -652,6 +682,9 @@ static void settings_key(struct window *w, int key)
 	case '\n':
 		if (st->sel < S_COUNT) {
 			cfg_bump(st->sel, +1);
+		} else if (key == '\n' && st->sel == S_PASS) {
+			app_password();
+			return;
 		} else if (key == '\n' && st->sel == S_ADMIN) {
 			st->admin = 1;
 			set_say(st, "Type the password, then Enter");
@@ -706,7 +739,7 @@ void app_settings(void)
 /* Settings, with this one selected. */
 void app_setting(int id)
 {
-	struct window *w = win_open("Settings", 0, 0, 720, 500);
+	struct window *w = win_open("Settings", 0, 0, 720, 522);
 	struct settings_state *st;
 
 	if (!w)

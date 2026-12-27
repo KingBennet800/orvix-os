@@ -14,6 +14,8 @@
 #include "picture.h"
 #include "pdf.h"
 #include "files.h"
+#include "notes.h"
+#include "lock.h"
 
 #ifdef LIMITED
 #define NOTE_H  32			/* that this one is limited */
@@ -781,6 +783,14 @@ static void page_picture(const char *url, const char *name, int keep)
 	show_own(n, url);
 }
 
+/* It is here, but whoever wanted it is looking at something else. */
+static void has_come(void)
+{
+	if (win_front() != BW || lock_on())
+		gui_notice("Download finished", fs_base(B->save_as),
+			   NOTE_PLAIN, ":Browser");
+}
+
 static int is_page(const struct http *h)
 {
 	const char *t = h->type;
@@ -839,6 +849,7 @@ static void arrived(void)
 
 		pick_name(h);
 		page_picture(h->url, fs_base(B->save_as), !h->cut);
+		has_come();
 		B->secure = sec;
 		B->tell = 1;
 	} else if (page || words) {
@@ -854,6 +865,7 @@ static void arrived(void)
 		pick_name(h);
 		page_download(h->url);
 		B->secure = sec;
+		has_come();
 		B->tell = 1;
 	}
 }
@@ -1131,6 +1143,7 @@ static void save_to(struct window *w, const char *path)
 		return;
 	}
 	strzcpy(B->save_as, path, sizeof(B->save_as));
+	gui_notice("Saved", fs_base(path), NOTE_PLAIN, path);
 	fs_parent(path, up);
 	snprintf(b, sizeof(b), "Saved in %s", up[0] ? fs_base(up) : "Home");
 	say(b);

@@ -8,6 +8,7 @@ which prints to the serial port.
 
 Needs qemu-system-x86 and Pillow. Takes about a minute.
 """
+import hashlib
 import io
 import json
 import os
@@ -1247,6 +1248,334 @@ def doom(o):
                        "Doom: the game was saved", saved)
 
 
+def locked(o):
+    """The lock screen: nobody past it without the password, and nobody
+    who reads the disk knows what that is."""
+    word = "Pass word-9"
+
+    def says(what, since=0, secs=6):
+        end = time.time() + secs
+        while time.time() < end:
+            if what in o.log()[since:]:
+                return True
+            time.sleep(.1)
+        return False
+
+    def make(*words):
+        o.key("alt-l")
+        time.sleep(.5)
+        for i, w in enumerate(words):
+            o.type(w)
+            o.key("tab" if i < len(words) - 1 else "ret")
+        time.sleep(.8)
+
+    make("abc", "abc")
+    ok = report("Password set" not in o.log(), "Lock: three letters are few")
+    o.key("esc")
+    make(word, "Pass word-8")
+    ok &= report("Password set" not in o.log(), "Lock: a slip is noticed")
+    o.key("esc")
+    make(word, word)
+    ok &= report(says("Password set"), "Lock: a password is made")
+    got = o.files().get("lock.conf", b"").split()
+    good = len(got) == 4 and int(got[1]) >= 4096 and hashlib.pbkdf2_hmac(
+        "sha256", word.encode(), bytes.fromhex(got[2].decode()),
+        int(got[1])).hex().encode() == got[3]
+    ok &= report(good, "Lock: and kept as PBKDF2", got)
+    with open(o.path(".img"), "rb") as f:
+        ok &= report(word.encode() not in f.read(),
+                     "Lock: the word itself is nowhere on the disk")
+
+    # With a command half typed, and then everything tried at it.
+    o.key("alt-1")
+    o.type("write in.txt ")
+    o.key("alt-l")
+    ok &= report(says("[orvix] locked"), "Lock: Alt-L locks")
+    time.sleep(1)                   # until it is on the screen as well
+    a = o.shot()
+    o.key("x", "ret", "alt-1", "alt-w", "alt-spc", "alt-f", "alt-q", "alt-t",
+          "alt-tab", "alt-p", "print", "ret", "f1", "ctrl-v", "esc")
+    for x, y in ((60, 60), (o.w // 2, o.h - 40), (o.w - 60, o.h - 40),
+                 (60, o.h - 40), (300, 300)):
+        o.click(x, y, 2)
+    o.to(o.w // 2, o.h // 2)
+    time.sleep(1.5)
+    b = o.shot()
+    ok &= report("unlocked" not in o.log() and
+                 near(a.getpixel((200, 200)), b.getpixel((200, 200)), 12),
+                 "Lock: nothing gets through",
+                 (a.getpixel((200, 200)), b.getpixel((200, 200)),
+                  o.log()[-600:]))
+    at = len(o.log())
+    time.sleep(5)                       # some of those were tries
+    o.type(word)
+    o.key("ret")
+    ok &= report(says("[orvix] unlocked", at), "Lock: the password does")
+    o.key("ret")
+    time.sleep(.5)
+    got = o.files()
+    ok &= report("in.txt" in got and not any("screenshot" in f for f in got),
+                 "Lock: all is as it was", sorted(got)[:40])
+
+    o.key("alt-l")
+    for i in range(5):
+        at = len(o.log())
+        o.type("guess%d" % i)
+        o.key("ret")
+        ok &= says("wrong password", at) or report(False, "Lock: a guess")
+    at = len(o.log())
+    o.type(word)                        # too soon now, even that
+    o.key("ret")
+    time.sleep(1.5)
+    ok &= report("unlocked" not in o.log()[at:], "Lock: guessing gets slow")
+    time.sleep(5)
+    o.type(word)
+    o.key("ret")
+    ok &= report(says("unlocked", at), "Lock: and that passes")
+    o.files()
+
+    # Another start, with this disk.
+    b = Orvix(os.path.dirname(o.path("")), "again", image=o.path(".img"))
+    try:
+        b.key("alt-1")
+        b.type("write out.txt no")
+        b.key("ret")
+        time.sleep(1.5)
+        at = len(b.log())
+        ok &= report("unlocked" not in b.log(), "Lock: starts locked")
+        b.type(word)
+        b.key("ret")
+        time.sleep(1.5)
+        ok &= report("unlocked" in b.log()[at:], "Lock: and lets in")
+        b.cmd("rm lock.conf")           # that alone does not take it off
+        b.key("alt-l")
+        time.sleep(1)
+        b.type(word)
+        b.key("ret")
+        ok &= report("out.txt" not in b.files(),
+                     "Lock: what was typed went nowhere")
+    finally:
+        ok &= report(b.close(), "Lock: no faults the second time")
+    return ok
+
+
+def desktops(o):
+    """Four of them, by the keys and with the mouse."""
+    o.cmd("set look.new on", "look.new")
+    o.cmd("rm nothing")
+    seen = lambda: re.findall(r"\[orvix\] desktop (\d)", o.log())
+    quiet = lambda: time.sleep(.5)
+    here = o.shot().getpixel((300, 300))
+    o.key("ctrl-alt-right")
+    quiet()
+    ok = report(seen() == ["2"] and
+                not near(here, o.shot().getpixel((300, 300)), 60),
+                "Desktops: the second is empty", seen())
+    o.type("write lost.txt x")
+    o.key("ret", "alt-tab")
+    quiet()
+    ok &= report(seen() == ["2"], "Desktops: Alt-Tab stays on it", seen())
+    o.key("alt-1")
+    quiet()
+    ok &= report(seen() == ["2", "1"] and
+                 near(here, o.shot().getpixel((300, 300)), 12),
+                 "Desktops: the dock goes to where a window is", seen())
+    o.key("ctrl-alt-shift-right")
+    quiet()
+    o.type("write with.txt x")
+    o.key("ret")
+    quiet()
+    ok &= report(seen() == ["2", "1", "2"], "Desktops: with a window", seen())
+
+    # The quick settings have all four. The Terminal goes to the last.
+    x, y = o.w - 345, o.h - 382
+    o.key("alt-q")
+    quiet()
+    o.drag((x + 82 + 18, y + 14), (x + 246 + 36, y + 25))
+    quiet()
+    ok &= report(seen() == ["2", "1", "2"] and
+                 not near(here, o.shot().getpixel((300, 300)), 60),
+                 "Desktops: a window dragged to another", seen())
+    o.click(x + 246 + 60, y + 38)
+    quiet()
+    o.key("esc")
+    o.type("write there.txt x")
+    o.key("ret")
+    quiet()
+    ok &= report(seen()[-1] == "4", "Desktops: a click goes to one", seen())
+
+    # Something not saved, on one that is not to be seen.
+    o.key("ctrl-alt-3")
+    quiet()
+    o.type("lost again")
+    o.key("alt-4")
+    quiet()
+    o.type("words nobody has saved")
+    o.key("ctrl-alt-1")
+    quiet()
+    o.key("ctrl-alt-delete")
+    time.sleep(1)
+    ok &= report(seen()[-2:] == ["1", "3"] and
+                 o.log().count("starting desktop") == 1,
+                 "Desktops: restarting asks about what is on another", seen())
+    o.key("esc")
+    o.key("alt-1")
+    quiet()
+    got = o.files()
+    return ok & report("lost.txt" not in got and "with.txt" in got and
+                       "there.txt" in got, "Desktops: typing goes to what "
+                       "is there", sorted(got)[:40])
+
+
+# A laptop's battery, as firmware describes one: this is, compiled,
+#
+#   Scope (\\_SB) {
+#     OperationRegion (COM2, SystemIO, 0x2F8, 8)
+#     Field (COM2, ByteAcc, NoLock, Preserve) { LAST, 7, PLUG, 1 }
+#     Device (ADP1) { Name (_HID, "ACPI0003")  Method (_PSR) { Return (PLUG) } }
+#     Device (BAT0) {
+#       Name (_HID, EisaId ("PNP0C0A"))
+#       Name (PBST, Package (4) { 0, 0, 0, 12000 })
+#       Method (_STA) { Return (0x1F) }
+#       Method (_BIF) { Return (Package (13) { 0, 55000, 50000, 1, 12000,
+#                               0, 0, 1, 1, "Test", "1", "LION", "Orvix" }) }
+#       Method (_BST) {
+#         Local0 = LAST
+#         If (PLUG) { PBST [0] = 2 } Else { PBST [0] = 1 }
+#         PBST [1] = 10000
+#         PBST [2] = Local0 * 500
+#         Return (PBST) } } }
+#
+# It is as full as the last byte that came in at the second serial port.
+BATTERY = bytes.fromhex("""
+    535344540c01000002c14f5256495800424154544552590001000000494e544c2806
+    232010470e5c5f53425f5b80434f4d32010bf8020a085b8110434f4d32014c415354
+    07504c5547015b822041445031085f4849440d414350493030303300140b5f505352
+    00a4504c55475b824e0942415430085f4849440c41d00c0a08504253541208040000
+    000be02e14095f53544100a40a1f142f5f42494600a412270d000bd8d60b50c3010b
+    e02e000001010d54657374000d31000d4c494f4e000d4f72766978001445045f4253
+    5400704c41535460a00f504c5547700a0288504253540000a10a7001885042535400
+    00700b10278850425354010077600bf40188504253540a0200a450425354
+""")
+
+
+def laptop(work, tag):
+    table = os.path.join(work, tag + ".aml")
+    with open(table, "wb") as f:
+        f.write(BATTERY)
+    com = os.path.join(work, tag + ".com")
+    return ("-acpitable", f"file={table}", "-chardev",
+            f"socket,id=com,path={com},server=on,wait=off",
+            "-device", "isa-serial,chardev=com,index=1")
+
+
+def powered(o):
+    """A laptop's battery: shown, and a word when it is nearly empty."""
+    com = socket.socket(socket.AF_UNIX)
+    com.connect(o.path(".com"))
+
+    def level(percent, plugged=0):
+        com.sendall(bytes([percent | plugged << 7]))
+        time.sleep(1.2)
+        o.cmd("battery")
+        time.sleep(1.2)
+        return o.cmd("battery")
+
+    pill = lambda: o.shot().crop((o.w - 260, o.h - 80, o.w, o.h))
+    o.cmd("set look.new on", "look.new")
+    s = level(80)
+    ok = report("80%, about 4 h left" in s, "Battery: 80%", s)
+    a = pill()
+    s = level(80, 1)
+    ok &= report("80%, charging" in s, "Battery: plugged in", s)
+    b = pill()
+    ok &= report(a.tobytes() != b.tobytes(), "Battery: the sign shows it")
+    if os.environ.get("KEEP"):
+        o.key("alt-q")
+        time.sleep(.5)
+        o.shot().save(os.path.join(os.environ["KEEP"], "battery.png"))
+        o.key("esc")
+    s = level(18)
+    time.sleep(.5)
+    if os.environ.get("KEEP"):
+        o.shot().save(os.path.join(os.environ["KEEP"], "low.png"))
+    level(17)
+    level(9)
+    level(4)
+    said = re.findall(r"notice: The battery is low: (\d+)%", o.log())
+    ok &= report(said[-3:] == ["18", "9", "4"], "Battery: low, said three times",
+                 said)
+    com.close()
+    return ok
+
+
+def noticing(o):
+    """Notices come up, are kept, and lead somewhere."""
+    o.cmd("set look.new on", "look.new")
+    corner = lambda im: im.crop((o.w - 340, 28, o.w - 30, 84))
+    had = lambda: re.findall(r"\d\d:\d\d  (.*)", o.cmd("notices"))
+    ok = report("nothing has happened" in o.cmd("notices"),
+                "Notices: none yet")
+    bare = corner(o.shot())
+    window = lambda: o.shot().getpixel((o.w // 2 - 100, 500))
+
+    def on_it():
+        o.click(o.w - 150, 50)
+        o.to(o.w // 2, o.h - 200)
+        time.sleep(.6)
+
+    o.cmd("timer 2s", "ring in")
+    time.sleep(3)
+    ok &= report(corner(o.shot()).tobytes() != bare.tobytes(),
+                 "Notices: a timer")
+    on_it()
+    a = window()
+    ok &= report(corner(o.shot()).tobytes() == bare.tobytes(),
+                 "Notices: a click makes it quiet")
+    time.sleep(4)                   # and only that
+    o.key("alt-p")
+    time.sleep(1)
+    on_it()
+    ok &= report(not near(a, window(), 60),
+                 "Notices: a click opens the picture")
+    o.key("alt-w")
+    got = had()
+    ok &= report(got == ["Screenshot: screenshot1.png",
+                         "Timer: Time is up."], "Notices: both are kept", got)
+
+    o.cmd("set system.quiet on", "system.quiet")
+    o.key("alt-p")
+    time.sleep(.8)
+    ok &= report(corner(o.shot()).tobytes() == bare.tobytes() and
+                 had()[0] == "Screenshot: screenshot2.png",
+                 "Notices: do not disturb", had())
+    o.cmd("timer 1s", "ring in")
+    time.sleep(2)
+    ok &= report(corner(o.shot()).tobytes() != bare.tobytes(),
+                 "Notices: but an alarm may")
+    on_it()
+    ok &= report(had()[0] == "Timer: Time is up." and len(had()) == 3,
+                 "Notices: the same one is there once", had())
+
+    # In the list, by the keys to the oldest, and then all of them away.
+    a = window()
+    o.key("alt-q", "up", "up", "up", "up", "up", "up", "ret")
+    time.sleep(.6)
+    ok &= report(not near(a, window(), 60), "Notices: one from the list")
+    said = o.log()
+    o.click(o.w - 60, o.h - 40)
+    time.sleep(.5)
+    x, y = o.w - 76, o.h - 578 - 3 * 58 + 145
+    o.click(x, y)
+    time.sleep(.5)
+    if os.environ.get("KEEP"):
+        o.shot().save(os.path.join(os.environ["KEEP"], "notes.png"))
+    o.key("esc")
+    ok &= report("nothing has happened" in o.cmd("notices"),
+                 "Notices: Clear", o.log()[len(said):])
+    return ok
+
+
 def older(o):
     """With the settings of 1.9, which knew the new look as a beta."""
     said = o.cmd("set", "Security")
@@ -1268,7 +1597,8 @@ def in_store(name):
 def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
-                          drawing, looking, new_look, glass, start, beside, older, doom)
+                        drawing, looking, new_look, glass, start, beside, older, doom, locked,
+                        desktops, noticing, powered)
             if not want or j.__name__ in want]
 
     def run(job, work):
@@ -1276,7 +1606,8 @@ def main():
                   {"settings.conf": b"look.theme Slate\nlook.wallpaper Folds\n"
                    b"beta.look off\nbeta.glass on\n"} if job is older else
                   {".apps/doom.opk": in_store("doom")} if job is doom else None,
-                  greeted=job not in (welcome, older))
+                  greeted=job not in (welcome, older),
+                  extra=laptop(work, job.__name__) if job is powered else ())
         try:
             # Most of these find things by the rail and by the line along
             # the top of the window in front, which the old look has.

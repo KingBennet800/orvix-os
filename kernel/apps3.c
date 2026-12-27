@@ -7,6 +7,7 @@
  * just claimed to be.
  */
 #include "gui.h"
+#include "update.h"
 
 /* ================================================================== *
  * Disks
@@ -94,17 +95,17 @@ static void dk_draw(struct window *w)
 	ui_hairline(x, y, w->w - 32);
 	y += 10;
 
-	snprintf(buf, sizeof(buf), "%s", ata_model());
+	snprintf(buf, sizeof(buf), "%s", disk_model());
 	ui_label(x, y, buf, 1);
 	snprintf(buf, sizeof(buf), "%u MiB, volume starts at LBA %u",
-		 ata_sectors() / 2048, vol_base_lba());
+		 disk_sectors() / 2048, vol_base_lba());
 	ui_label(x, y + UI_LINE, buf, 0);
 
 	snprintf(buf, sizeof(buf), "%u syncs   %u mount%s", vol_syncs(),
 		 vol_mounts(), vol_mounts() == 1 ? "" : "s");
 	ui_label(w->x + w->w - 16 - fb_text_wf(buf, FONT_UI), y, buf, 0);
 	snprintf(buf, sizeof(buf), "%u sectors read   %u written   %u errors",
-		 ata_reads(), ata_writes(), ata_errors());
+		 disk_reads(), disk_writes(), disk_errors());
 	ui_label(w->x + w->w - 16 - fb_text_wf(buf, FONT_UI), y + UI_LINE,
 		 buf, 0);
 
@@ -272,6 +273,7 @@ void app_disks(void)
  * ================================================================== */
 struct sectors {
 	u32 lba;
+	u32 first;			/* where the system starts */
 	u8  buf[512];
 	int loaded;
 	int failed;
@@ -281,19 +283,19 @@ static void sc_load(struct sectors *s)
 {
 	s->failed = 0;
 	memset(s->buf, 0, sizeof(s->buf));
-	if (!ata_present() || s->lba >= ata_sectors()) {
+	if (!disk_present() || s->lba >= disk_sectors()) {
 		s->failed = 1;
 		return;
 	}
-	if (ata_read(s->lba, 1, s->buf) < 0)
+	if (disk_read(s->lba, 1, s->buf) < 0)
 		s->failed = 1;
 	s->loaded = 1;
 }
 
 static void sc_goto(struct sectors *s, u32 lba)
 {
-	if (ata_present() && lba >= ata_sectors())
-		lba = ata_sectors() - 1;
+	if (disk_present() && lba >= disk_sectors())
+		lba = disk_sectors() - 1;
 	s->lba = lba;
 	sc_load(s);
 }
@@ -326,6 +328,9 @@ static void sc_draw(struct window *w)
 	/* Name the sector, so the dump is not just a wall of hex. */
 	if (s->lba == 0)
 		what = "boot sector";
+	else if (s->lba < 67584 && s->first != 1)
+		what = s->lba - s->first < 2047 ? "system, first slot" :
+		       "the rest of orvix.iso";
 	else if (s->lba < 32)
 		what = "stage 2 loader";
 	else if (s->lba < 2048)
@@ -353,7 +358,7 @@ static void sc_draw(struct window *w)
 		  w->y + 8 + (28 - UI_LINE) / 2, what, FONT_UI, C_ACCENT_T);
 
 	if (s->failed) {
-		ui_label(x, y, ata_present() ? "sector is past the end of"
+		ui_label(x, y, disk_present() ? "sector is past the end of"
 					       " the disk"
 					     : "no disk to read", 1);
 		return;
@@ -461,6 +466,7 @@ void app_sectors(void)
 		win_close(w);
 		return;
 	}
+	s->first = update_first();
 	sc_goto(s, vol_base_lba());
 
 	w->data  = s;

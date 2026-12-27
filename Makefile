@@ -91,7 +91,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/wallart.c kernel/glass.c kernel/vga.
         kernel/paging.c kernel/fb.c kernel/fbcon.c \
         kernel/console.c kernel/mouse.c kernel/gui.c kernel/apps.c \
         kernel/apps2.c kernel/pkg.c kernel/fonts.c kernel/settings.c \
-        kernel/ata.c kernel/vol.c kernel/speaker.c kernel/sound.c kernel/player.c kernel/welcome.c \
+        kernel/ata.c kernel/usbdisk.c kernel/disk.c kernel/vol.c kernel/speaker.c kernel/sound.c kernel/player.c kernel/mp3.c kernel/mp3tab.c kernel/welcome.c \
         kernel/apps3.c kernel/apps4.c kernel/pci.c kernel/xhci.c \
         kernel/usbhid.c kernel/ehci.c kernel/uhci.c \
         kernel/splash.c kernel/romfont.c \
@@ -101,7 +101,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/wallart.c kernel/glass.c kernel/vga.
         kernel/storewin.c kernel/storelist.c kernel/update.c \
         kernel/inflate.c kernel/picture.c kernel/pngout.c \
         kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
-        kernel/search.c kernel/start.c kernel/pills.c kernel/tasks.c kernel/clock.c \
+        kernel/search.c kernel/start.c kernel/lock.c kernel/desks.c kernel/notes.c kernel/battery.c kernel/aml.c kernel/pills.c kernel/tasks.c kernel/clock.c \
         kernel/limited.c kernel/co.c kernel/preview.c kernel/vec.c \
         kernel/files.c kernel/icon.c kernel/icons.c \
         kernel/glyph.c kernel/glyphs.c kernel/svg.c kernel/picmore.c \
@@ -121,7 +121,7 @@ EFI_CFLAGS := -m64 -std=gnu11 -O2 \
               -ffreestanding -nostdlib -fno-builtin \
               -fno-stack-protector -fno-ident \
               -fshort-wchar -mno-red-zone -fpic \
-              -Wall -Wextra -Wno-unused-parameter
+              -Wall -Wextra -Wno-unused-parameter --param=min-pagesize=0
 
 EFI_OBJ := $(BUILD)/uefi.o $(BUILD)/uefi_enter.o $(BUILD)/uefi_reloc.o
 EFI_APP := $(BUILD)/BOOTX64.EFI
@@ -340,7 +340,7 @@ $(FLP): $(BUILD)/stage1.bin $(BUILD)/stage2.bin $(BUILD)/kernel.bin
 # carries the game data, and picks the monitor's resolution for itself.
 # The script does the work because it has to build a second filesystem
 # (an EFI system partition) along the way.
-$(ISO): $(FLP) $(ESP) $(EFI_APP) $(BUILD)/kernel.bin tools/mkiso.sh
+$(ISO): $(FLP) $(ESP) $(EFI_APP) $(BUILD)/kernel.bin tools/mkiso.sh tools/mkstick.py
 	@./tools/mkiso.sh $@
 
 size: $(BUILD)/kernel.elf
@@ -441,6 +441,8 @@ test: all
 	python3 tools/preview-test.py
 	python3 tools/hid-test.py
 	python3 tools/dec-test.py
+	python3 tools/mp3-test.py
+	python3 tools/aml-test.py
 	python3 tools/volume-test.py
 	python3 tools/app-test.py
 	python3 tools/store-test.py

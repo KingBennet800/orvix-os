@@ -13,6 +13,7 @@ import io
 import math
 import os
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -49,6 +50,15 @@ def tune(hz, rate, secs):
     return f.getvalue()
 
 
+def as_mp3(wav):
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "-", "-b:a",
+                        "64k", "-metadata", "title=Tuning fork", "-metadata",
+                        "artist=Nobody", d + "/a.mp3"], input=wav, check=True)
+        with open(d + "/a.mp3", "rb") as f:
+            return f.read()
+
+
 def strength(x, rate, hz):
     """How much of this pitch there is in it (Goertzel)."""
     k, a, b = 2 * math.cos(2 * math.pi * hz / rate), 0., 0.
@@ -59,11 +69,16 @@ def strength(x, rate, hz):
 
 def listen(work, n, name):
     out = os.path.join(work, f"{n}.wav")
-    o = app.Orvix(work, f"card{n}", {"tune.wav": tune(700, 22050, 1.5)},
+    o = app.Orvix(work, f"card{n}", {
+        "tune.wav": tune(700, 22050, 1.5),
+        "song.mp3": as_mp3(tune(1300, 44100, 4))},
                   ["-audiodev", f"wav,id=a,path={out}"] + CARDS[name])
     time.sleep(1.5)
     o.cmd("beep 1000 700", timeout=1.5)
     o.cmd("open tune.wav", timeout=2.5)
+    o.key("alt-w")
+    time.sleep(.5)
+    o.cmd("open song.mp3", timeout=5)
     said = f"sound: {name.split(',')[0]}" in o.log()
     ok = o.close()
     time.sleep(.3)
@@ -71,20 +86,23 @@ def listen(work, n, name):
         data = f.read()
     rate = struct.unpack("<I", data[24:28])[0]
     x = array.array("h", data[44:len(data) & ~3])[::2]
-    step, heard, broken = rate // 10, {}, 0
+    step, heard, broken = rate // 10, {}, {700: 0, 1000: 0, 1300: 0}
     for at in range(0, len(x) - step, step):
         part = x[at:at + step]
         loud = max(map(abs, part))
         if loud < 50:
             continue
         got = {hz: strength(part, rate, hz)
-               for hz in (392, 784, 1175, 700, 1000)}
+               for hz in (392, 784, 1175, 700, 1000, 1300)}
         hz = max(got, key=got.get)
         heard[hz] = heard.get(hz, 0) + .1
-        # Steady ones are nearly all one pitch, or something is missing.
-        broken += hz in (700, 1000) and got[hz] < loud * .8
-    good = said and heard.get(784, 0) > .3 and broken < 5 and \
-        .5 < heard.get(1000, 0) < .95 and 1.2 < heard.get(700, 0) < 1.8
+        # Steady ones are nearly all one pitch, or something is missing. It
+        # is where they start and where they end, but nowhere between.
+        if hz in broken:
+            broken[hz] += got[hz] < loud * .8
+    good = said and heard.get(784, 0) > .3 and max(broken.values()) < 3 and \
+        .5 < heard.get(1000, 0) < .95 and 1.2 < heard.get(700, 0) < 1.8 and \
+        3.5 < heard.get(1300, 0) < 4.4
     good = app.report(good, name, f"said {said}, broken {broken}, seconds "
                       f"heard at each pitch: {heard}")
     return app.report(ok, f"no faults ({name})", o.log()[-1500:]) and good

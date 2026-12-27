@@ -27,6 +27,7 @@
 #include "sound.h"
 #include "../sdk/orvix.h"
 #include "../sdk/call.h"
+#include "notes.h"
 
 #define NPROC    10
 #define KSTACK   (16 * 1024u)
@@ -644,15 +645,19 @@ void proc_syscall(struct regs *r)
 			beep(a[0] > 20000 ? 20000 : a[0],
 			     a[1] > 1000 ? 1000 : a[1]);
 		break;
-	case SYS_NOTICE:
+	case SYS_NOTICE: {
+		char from[48];
+
 		/* Always with its own name over it, so that it cannot pass
 		 * for Orvix, and not so often that it is all one sees. */
 		s = its_text(a[0], 80);
 		if (s && (!p->noted || timer_ms() - p->noted > 10000)) {
 			p->noted = timer_ms() | 1;
-			gui_notice(p->title, s, 0);
+			snprintf(from, sizeof(from), ":%s", p->title);
+			gui_notice(p->title, s, NOTE_PLAIN, from);
 		}
 		break;
+	}
 	case SYS_KEYS:
 		p->games_keys = 1;
 		if (w)

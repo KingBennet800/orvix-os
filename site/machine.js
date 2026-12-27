@@ -10,7 +10,7 @@
   var small = matchMedia('(max-width:860px),(max-height:500px)').matches;
   var W = small ? 800 : 1280, H = small ? 600 : 800;    /* Orvix's own units; it says when they change */
   var M = window.OrvixMachine = { state: 'off', canvas: canvas, onstate: function () {}, onkept: function () {}, onfull: function () {}, onplay: function () {} };
-  var emu, disk, code, want = false, line = '', term = [44, 90], gx = 0, gy = 0, homed = false, buttons = [false, false, false], pumping = 0;
+  var emu, disk, code, go = 0, want = false, line = '', term = [44, 90], gx = 0, gy = 0, homed = false, buttons = [false, false, false], pumping = 0;
   document.getElementById('machine').style.setProperty('--ar', W / H);
 
   function say(t) { log.textContent = t; }
@@ -33,10 +33,12 @@
 
   M.start = function () {
     if (M.state !== 'off') return;
-    power.hidden = true; state('loading'); say('Fetching a computer, 1.8 MB');
+    var my = ++go; power.hidden = true; state('loading'); say('Fetching a computer, 1.8 MB');
     Promise.all([get('machine/orvix.bin'), get('machine/v86.bin'), window.V86 ? 0 : script('machine/libv86.js')]).then(function (r) {
-      disk = r[0]; code = r[1]; boot();
+      if (my !== go) return;                    /* turned off before it came */
+      disk = r[0]; code = r[1]; if (want) boot(); else say('Ready');
     }).catch(function (e) {
+      if (my !== go) return;
       console.error(e); state('off'); power.hidden = false; say('It did not arrive. Try again?');
     });
   };
@@ -81,16 +83,21 @@
   }
 
   function boot() {
+    var me, wasm = code, hd = disk; code = disk = null;      /* the only copy: it is 64 MB */
     playing(false); state('booting'); homed = 0; line = ''; line_ = []; buttons = [false, false, false];
-    emu = new window.V86({
-      wasm_fn: function (env) { return WebAssembly.instantiate(code, env).then(function (m) { return m.instance.exports; }); }, memory_size: 64 << 20, vga_memory_size: (small ? 2 : 16) << 20,
+    emu = me = new window.V86({
+      wasm_fn: function (env) { return WebAssembly.instantiate(wasm, env).then(function (m) { return m.instance.exports; }); }, memory_size: 64 << 20, vga_memory_size: (small ? 2 : 16) << 20,
       screen_container: $('vga'), bios: { url: 'machine/seabios.bin' }, vga_bios: { url: 'machine/vgabios.bin' },
-      hda: { buffer: disk.slice(0) }, disable_speaker: false, autostart: true,
+      hda: { buffer: hd }, disable_speaker: false, autostart: false,
       net_device: { type: 'ne2k', relay_url: 'fetch' }
     });
-    emu.add_listener('emulator-ready', function () { if (emu.network_adapter) emu.network_adapter.fetch = online; emu.keyboard_set_enabled(false); emu.mouse_set_enabled(false); listen(); });
+    emu.add_listener('emulator-loaded', function () {
+      me.loaded = true; if (me !== emu) return end(me);
+      if (emu.network_adapter) emu.network_adapter.fetch = online; emu.keyboard_set_enabled(false); emu.mouse_set_enabled(false); listen();
+      if (want) emu.run();
+    });
     emu.add_listener('serial0-output-byte', function (b) {
-      if (b === 13) return;
+      if (b === 13 || me !== emu) return;
       if (b !== 10) { line += String.fromCharCode(b); return; }
       var t = line.replace(/\x1b\[[0-9;]*m/g, '').trim(); line = '';
       if (!t) return;
@@ -102,7 +109,7 @@
       var size = /^\[orvix\] layout (\d+) (\d+)(?: (\d+) (\d+))?/.exec(t);
       if (size) { if (W !== +size[1] || H !== +size[2]) homed = 0; W = +size[1]; H = +size[2]; term = size[3] ? [+size[3], +size[4]] : null; return; }
       if (M.state !== 'live' && /^\[|^cpu|^memory|^display/.test(t)) say(t.replace(/\s+/g, ' '));
-      if (/desktop ready/.test(t)) setTimeout(function () { state('live'); say('Running, with 64 MB of memory. The internet it has is a small one.'); M.visible(want); if (later) { later = false; enter(); } if (wanted) M.play(); }, 500);
+      if (/desktop ready/.test(t)) setTimeout(function () { if (me !== emu) return; state('live'); say('Running, with 64 MB of memory. The internet it has is a small one.'); M.visible(want); if (later) { later = false; enter(); } if (wanted) M.play(); }, 500);
     });
   }
 
@@ -129,18 +136,31 @@
     try { localStorage.setItem('orvix-quiet', quiet ? '1' : '0'); } catch (e) {}
   });
 
-  /* Only run while it can be seen. */
+  /* Only run while it can be seen, and that goes for starting, too. */
   M.visible = function (on) {
     want = on;
-    if (M.state !== 'live' || !emu) return;
-    if (on && !emu.is_running()) emu.run();
-    if (!on && emu.is_running()) { emu.stop(); release(); }
+    if (on && disk && !emu) return boot();
+    if (!emu || !emu.loaded) return;
+    if (on) emu.run(); else { emu.stop(); if (held) release(); }
   };
-  M.restart = function () {
-    if (!disk) return M.start();
-    release(); state('booting'); var old = emu; emu = null;
-    Promise.resolve(old && old.destroy ? old.destroy() : 0).then(boot);
+  /* v86 leaves the line from its sound card open, and at the other end of that hangs the whole PC, 170 MB. */
+  function end(e) {
+    var card = e.speaker_adapter && e.speaker_adapter.dac, node = card && card.node_processor;
+    Promise.resolve(e.destroy()).catch(function () {}).then(function () {
+      if (node) { node.port.onmessage = null; node.disconnect(); }
+      if (e.bus) e.bus.listeners = {};
+    });
+  }
+  /* The plug. All it held is given back: the memory, the disk, the sound. */
+  M.off = function () {
+    if (M.state === 'off') return;
+    var old = emu; go++; playing(false); wanted = later = typing = false; if (held) release();
+    canvas.width = canvas.width;                      /* and no last picture, which would look stuck */
+    emu = disk = code = null; line_ = []; tap_ = null; mute.hidden = true;
+    if (old && old.loaded) end(old);             /* one still loading goes as soon as it has */
+    state('off'); say('Off');
   };
+  M.restart = function () { M.off(); M.start(); };
 
   /* ---- pointer. Its steps, clicks and pauses wait in one line, a few to a
    * frame: the mouse can only hold about ten at a time, and drops the rest. */
@@ -240,8 +260,8 @@
     else add({ w: 1200, f: function () { emu.keyboard_set_enabled(true); emu.keyboard_send_scancodes([0x38, 0x21, 0xa1, 0xb8]); setTimeout(function () { emu && emu.keyboard_send_text('terminal\n'); }, 400); } });
     add({ w: 250, f: function () { emu.keyboard_set_enabled(true); } });
     add({ f: function () {
-      var i = 0; (function next() {
-        if (!emu) { typing = false; return; }
+      var i = 0, me = emu; (function next() {
+        if (!emu || me !== emu) return;
         emu.keyboard_send_text(i === text.length ? '\n' : text[i]);
         if (i++ < text.length) setTimeout(next, 45);
         else { typing = false; if (!held) emu.keyboard_set_enabled(false); }

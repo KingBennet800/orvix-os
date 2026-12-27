@@ -4,6 +4,9 @@
  * and tab completion over the builtin table.
  */
 #include "include/orvix.h"
+#include "lock.h"
+#include "notes.h"
+#include "battery.h"
 #include "gui.h"
 #include "net.h"
 #include "store.h"
@@ -1336,7 +1339,7 @@ static void cmd_usb(int argc, char **argv)
 			int any = 0;
 
 			for (i = 1; i <= ehci_ports(); i++) {
-				const char *r = ehci_port_report(i);
+				const char *r = ehci_port_report(i - 1);
 
 				if (r) {
 					kprintf("    %-2d  %s\n", i, r);
@@ -1459,23 +1462,24 @@ static void cmd_df(int argc, char **argv)
 		kprintf("  last sync  %04d-%02d-%02d %02d:%02d\n",
 			y, mo, d, h, mi);
 	}
-	kprintf("  location   LBA %u onward on the boot disk\n",
-		vol_base_lba());
+	kprintf("  location   LBA %u onward on the %s Orvix started from\n",
+		vol_base_lba(), disk_usb() ? "USB stick" : "disk");
 }
 
 static void cmd_disk(int argc, char **argv)
 {
 	(void)argc; (void)argv;
-	if (!ata_present()) {
-		kprintf("  no ATA disk was found on either channel\n");
+	if (!disk_present()) {
+		kprintf("  %s\n", disk_lost() ? "the USB stick is not in" :
+			"no disk was found, and no USB stick with Orvix on it");
 		return;
 	}
-	kprintf("  model      %s\n", ata_model());
+	kprintf("  model      %s\n", disk_model());
 	kprintf("  capacity   %u sectors, %u MiB\n",
-		ata_sectors(), ata_sectors() / 2048);
-	kprintf("  mode       28-bit LBA, polled PIO\n");
+		disk_sectors(), disk_sectors() / 2048);
+	kprintf("  kind       %s\n", disk_usb() ? "USB stick" : "ATA disk");
 	kprintf("  transfers  %u sectors read, %u written, %u errors\n",
-		ata_reads(), ata_writes(), ata_errors());
+		disk_reads(), disk_writes(), disk_errors());
 	if (vol_mounted())
 		kprintf("  volume     %u MiB, volume starts at LBA %u\n",
 			vol_total_kb() / 1024, vol_base_lba());
@@ -1498,18 +1502,36 @@ static void cmd_sync(int argc, char **argv)
 	kprintf("wrote %d file%s to %s\n", n, n == 1 ? "" : "s", vol_label());
 }
 
+static void cmd_notices(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	notes_print();
+}
+
+static void cmd_battery(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	battery_print();
+}
+
+static void cmd_lock(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	lock_now();
+}
+
 /* Destructive, and the second word is the whole safety mechanism: a
  * mistyped `format` has to be inert, so the bare command only explains
  * itself. */
 static void cmd_format(int argc, char **argv)
 {
-	if (!vol_mounted() && !ata_present()) {
+	if (!vol_mounted() && !disk_present()) {
 		kprintf("format: no disk to format\n");
 		return;
 	}
 	if (argc < 2 || strcmp(argv[1], "confirm") != 0) {
 		kprintf("This erases %s and writes the files now in memory back.\n",
-			vol_mounted() ? vol_label() : ata_model());
+			vol_mounted() ? vol_label() : disk_model());
 		kprintf("Run 'format confirm' if that is what you want.\n");
 		return;
 	}
@@ -1526,7 +1548,7 @@ static void cmd_sector(int argc, char **argv)
 	static u8 sec[512];
 	u32 lba, off;
 
-	if (!ata_present()) {
+	if (!disk_present()) {
 		kprintf("sector: no disk\n");
 		return;
 	}
@@ -1536,11 +1558,11 @@ static void cmd_sector(int argc, char **argv)
 		return;
 	}
 	lba = (u32)atoi(argv[1]);
-	if (lba >= ata_sectors()) {
+	if (lba >= disk_sectors()) {
 		kprintf("sector is past the end of the disk\n");
 		return;
 	}
-	if (ata_read(lba, 1, sec) < 0) {
+	if (disk_read(lba, 1, sec) < 0) {
 		kprintf("sector: read of LBA %u failed\n", lba);
 		return;
 	}
@@ -1891,6 +1913,10 @@ static void cmd_keys(int argc, char **argv)
 		{ "Alt-Enter",    "only that window, on all of the screen" },
 		{ "Alt-H",        "hide the front window" },
 		{ "Alt-W",        "close the front window" },
+		{ "Ctrl-Alt-Left", "the desktop before this; Right: the next" },
+		{ "Ctrl-Alt-1..4", "that desktop. With Shift and an arrow, the"
+				  " window comes along" },
+		{ "Alt-L",        "lock the screen, or make a password for that" },
 		{ "Alt-T",        "restore and cascade every window" },
 		{ "Ctrl-Alt-Del", "restart" },
 
@@ -1939,6 +1965,7 @@ static const struct cmd cmds[] = {
 	{ "about",   "what Orvix is and what is inside it",   cmd_about   },
 	{ "append",  "append a line to a file",               cmd_append  },
 	{ "banner",  "redraw the Orvix banner",               cmd_banner  },
+	{ "battery", "how full a laptop's battery is",       cmd_battery },
 	{ "beep",    "play a tone: beep [hz] [ms]",           cmd_beep    },
 	{ "bench",   "time the blit and the screen clear",    cmd_bench   },
 	{ "calc",    "work out a sum: calc 19.99 * 3",         cmd_calc    },
@@ -1951,7 +1978,7 @@ static const struct cmd cmds[] = {
 	{ "crash",   "fault on purpose: page, data, code, stack, smash", cmd_crash   },
 	{ "date",    "read the hardware clock",               cmd_date    },
 	{ "df",      "how full the on-disk volume is",        cmd_df      },
-	{ "disk",    "the ATA disk the volume lives on",      cmd_disk    },
+	{ "disk",    "the disk or stick the volume lives on",      cmd_disk    },
 	{ "doom",    "play Doom, from the App Store",    cmd_doom    },
 	{ "echo",    "print the arguments",                   cmd_echo    },
 	{ "edit",    "open a file in Notepad, or a new one",  cmd_edit    },
@@ -1964,12 +1991,14 @@ static const struct cmd cmds[] = {
 	{ "hexdump", "dump memory at an address",             cmd_hexdump },
 	{ "history", "show the command history",              cmd_history },
 	{ "keys",    "keyboard shortcuts and editing keys",   cmd_keys    },
+	{ "lock",    "lock the screen, with a password",    cmd_lock    },
 	{ "ls",      "list what is in this folder, or that one", cmd_ls   },
 	{ "lspci",   "list the devices on the PCI bus",       cmd_lspci   },
 	{ "mem",     "physical and heap memory usage",        cmd_mem     },
 	{ "meminfo", "raw BIOS E820 memory map",              cmd_meminfo },
 	{ "mkdir",   "make a folder",                         cmd_mkdir   },
 	{ "mv",      "rename or move a file or folder",       cmd_mv      },
+	{ "notices", "what has happened while it was on",    cmd_notices },
 	{ "net",     "the network card, and our address",    cmd_net     },
 	{ "open",    "open a file or folder in a window",     cmd_open    },
 	{ "ping",    "see if a machine answers",             cmd_ping    },

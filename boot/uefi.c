@@ -6,8 +6,9 @@
  * will not even list an MBR-only disk in its boot menu. This is the same
  * job done the UEFI way.
  *
- *   - the kernel is read off the FAT volume this loader was loaded from,
- *     rather than from raw sectors
+ *   - the kernel is read from the same sectors as there, so that an update
+ *     is one for both; or, if the disk has none, off the FAT volume this
+ *     loader was loaded from
  *   - the framebuffer comes from the Graphics Output Protocol, not VESA
  *   - the memory map comes from GetMemoryMap(), and is translated into
  *     the E820 entries the kernel already understands
@@ -104,7 +105,10 @@ typedef struct {
 	void *set_watchdog_timer;
 	void *connect_controller, *disconnect_controller;
 	void *open_protocol, *close_protocol, *open_protocol_information;
-	void *protocols_per_handle, *locate_handle_buffer;
+	void *protocols_per_handle;
+	EFI_STATUS (EFIAPI *LocateHandleBuffer)(u32 type, EFI_GUID *guid,
+						void *key, u64 *count,
+						EFI_HANDLE **handles);
 	EFI_STATUS (EFIAPI *LocateProtocol)(EFI_GUID *guid, void *registration,
 					    void **iface);
 } EFI_BOOT_SERVICES;
@@ -131,6 +135,8 @@ typedef struct {
 	EFI_SIMPLE_TEXT_OUT *std_err;
 	void *runtime_services;
 	EFI_BOOT_SERVICES *boot_services;
+	u64 table_count;
+	struct { EFI_GUID guid; void *table; } *tables;
 } EFI_SYSTEM_TABLE;
 
 /* ---- Graphics Output Protocol ---- */
@@ -190,6 +196,28 @@ typedef struct EFI_SFS {
 	EFI_STATUS (EFIAPI *OpenVolume)(struct EFI_SFS *self, EFI_FILE **root);
 } EFI_SFS;
 
+/* ---- Block I/O, and where a device is ---- */
+typedef struct {
+	u32 media_id;
+	u8  removable, present, partition, read_only, write_caching;
+	u32 block_size;
+	u32 io_align;
+	u64 last_block;
+} EFI_BLOCK_MEDIA;
+
+typedef struct EFI_BLOCK_IO {
+	u64 revision;
+	EFI_BLOCK_MEDIA *media;
+	void *reset;
+	EFI_STATUS (EFIAPI *ReadBlocks)(struct EFI_BLOCK_IO *self, u32 id,
+					u64 lba, u64 size, void *buf);
+	EFI_STATUS (EFIAPI *WriteBlocks)(struct EFI_BLOCK_IO *self, u32 id,
+					 u64 lba, u64 size, void *buf);
+	EFI_STATUS (EFIAPI *FlushBlocks)(struct EFI_BLOCK_IO *self);
+} EFI_BLOCK_IO;
+
+#define BY_PROTOCOL 2
+
 #define EFI_FILE_MODE_READ 0x0000000000000001ull
 
 static EFI_GUID GUID_LOADED_IMAGE =
@@ -201,6 +229,18 @@ static EFI_GUID GUID_SFS =
 static EFI_GUID GUID_GOP =
 	{ 0x9042a9de, 0x23dc, 0x4a38,
 	  { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } };
+static EFI_GUID GUID_BLOCK_IO =
+	{ 0x964e5b21, 0x6459, 0x11d2,
+	  { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
+static EFI_GUID GUID_DEVICE_PATH =
+	{ 0x09576e91, 0x6d3f, 0x11d2,
+	  { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
+static EFI_GUID GUID_ACPI[2] = {	/* 2.0, and before that */
+	{ 0x8868e871, 0xe4f1, 0x11d3,
+	  { 0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81 } },
+	{ 0xeb9d2d30, 0x2d88, 0x11d3,
+	  { 0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d } },
+};
 static EFI_GUID GUID_FILE_INFO =
 	{ 0x09576e92, 0x6d3f, 0x11d2,
 	  { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
@@ -228,8 +268,15 @@ struct boot_info {
 	u8  pad;
 	u32 font_addr;
 	u32 loader;
-	u32 unused[2];
+	u32 acpi;		/* where its tables are, or 0 */
+	u32 unused;
+	u32 slot_lba;
+	u32 trial;
+	u32 disk_sectors;
+	u32 disk_kind;
 } __attribute__((packed));
+
+enum { DISK_UNKNOWN, DISK_USB, DISK_OTHER };
 
 #define BOOT_UEFI 1
 
@@ -407,6 +454,143 @@ static void *load_kernel(EFI_HANDLE image, u64 *size_out)
 
 	*size_out = size;
 	return dst;
+}
+
+/* ------------------------------------------------------------------ *
+ * The kernel in sectors
+ *
+ * An update is written to raw sectors, in one of two places, and sector 0
+ * says which is to be started: see boot/stage1.S and kernel/update.c. This
+ * does what stage 2 does, on the disk that this loader came from, which is
+ * the one whose name the name of its partition starts with.
+ * ------------------------------------------------------------------ */
+#define SLT1       0x31544c53
+#define PREV_LBA   67584
+#define KERNEL_OFF 31
+#define KERNEL_MAX 2016
+#define SEC        512
+
+static int same(const void *a, const void *b, u32 n)
+{
+	const u8 *p = a, *q = b;
+
+	while (n--)
+		if (*p++ != *q++)
+			return 0;
+	return 1;
+}
+
+/* Is what `disk` names on the way to what `part` names? */
+static int leads_to(const u8 *disk, const u8 *part, int *usb)
+{
+	*usb = 0;
+	for (;;) {
+		u32 n = disk[2] | (u32)disk[3] << 8;
+
+		if (disk[0] == 0x7f)
+			return 1;
+		if (n < 4 || !same(disk, part, n))
+			return 0;
+		if (disk[0] == 3 && disk[1] == 5)
+			*usb = 1;
+		disk += n;
+		part += n;
+	}
+}
+
+static EFI_BLOCK_IO *our_disk(EFI_HANDLE image, int *usb)
+{
+	EFI_LOADED_IMAGE *li;
+	EFI_HANDLE *h;
+	u8 *part, *path;
+	u64 n, i;
+
+	if (EFI_ERR(BS->HandleProtocol(image, &GUID_LOADED_IMAGE,
+				       (void **)&li)) ||
+	    EFI_ERR(BS->HandleProtocol(li->device_handle, &GUID_DEVICE_PATH,
+				       (void **)&part)) ||
+	    EFI_ERR(BS->LocateHandleBuffer(BY_PROTOCOL, &GUID_BLOCK_IO, NULL,
+					   &n, &h)))
+		return NULL;
+	for (i = 0; i < n; i++) {
+		EFI_BLOCK_IO *b;
+
+		if (!EFI_ERR(BS->HandleProtocol(h[i], &GUID_BLOCK_IO,
+						(void **)&b)) &&
+		    !b->media->partition && b->media->present &&
+		    b->media->block_size == SEC &&
+		    !EFI_ERR(BS->HandleProtocol(h[i], &GUID_DEVICE_PATH,
+						(void **)&path)) &&
+		    leads_to(path, part, usb))
+			return b;
+	}
+	return NULL;
+}
+
+static int is_sector0(const u8 *s)
+{
+	return *(u32 *)(s + 404) == SLT1 && s[510] == 0x55 && s[511] == 0xaa;
+}
+
+/* How long what is at 1 MiB says it is, or 0: see boot/unzip.S. */
+static u64 packed_size(const u8 *k)
+{
+	u32 i, n;
+
+	for (i = SEC; i < SEC * 2; i += 4)
+		if (same(k + i, "PACK", 4)) {
+			n = *(u32 *)(k + i + 4);
+			return n > 65536 && n <= (KERNEL_MAX - 1) * SEC ?
+			       SEC + n : 0;
+		}
+	return 0;
+}
+
+static int load_slot(EFI_HANDLE image, struct boot_info *bi, u64 *size)
+{
+	int usb;
+	EFI_BLOCK_IO *b = our_disk(image, &usb);
+	u8 *s, *prev;
+	u64 at;
+	u32 id, lba;
+
+	if (!b)
+		return 0;
+	bi->disk_kind = usb ? DISK_USB : DISK_OTHER;
+	id = b->media->media_id;
+	at = 0;
+	if (EFI_ERR(BS->AllocatePages(AllocateAnyPages, EfiLoaderData, 1,
+				      &at)))
+		return 0;
+	s = (u8 *)at;
+	prev = s + SEC;
+	if (EFI_ERR(b->ReadBlocks(b, id, 0, SEC, s)) || !is_sector0(s))
+		return 0;
+	lba = *(u32 *)(s + 420);
+
+	at = KERNEL_PHYS;
+	if (EFI_ERR(BS->AllocatePages(AllocateAddress, EfiLoaderData,
+				      KERNEL_MAX * SEC / 0x1000 + 16, &at)))
+		return 0;
+	if (EFI_ERR(b->ReadBlocks(b, id, lba + KERNEL_OFF, KERNEL_MAX * SEC,
+				  (void *)at)) ||
+	    !(*size = packed_size((u8 *)at))) {
+		BS->FreePages(at, KERNEL_MAX * SEC / 0x1000 + 16);
+		return 0;
+	}
+	bi->slot_lba = lba;
+
+	/* On trial: the sector 0 before this one comes back, now, so that
+	 * the next start is the system before unless this one works. */
+	if (s[408] &&
+	    !EFI_ERR(b->ReadBlocks(b, id, PREV_LBA, SEC, prev)) &&
+	    is_sector0(prev) && !prev[408] &&
+	    !EFI_ERR(b->WriteBlocks(b, id, 0, SEC, prev)) &&
+	    !EFI_ERR(b->WriteBlocks(b, id, PREV_LBA, SEC, s))) {
+		b->FlushBlocks(b);
+		bi->trial = 1;
+	}
+	return 1;
 }
 
 /* ------------------------------------------------------------------ *
@@ -716,6 +900,25 @@ static void setup_gop(struct boot_info *bi, EFI_HANDLE image)
 	}
 }
 
+/* Where the firmware describes the computer, for the battery. */
+static u32 find_acpi(void)
+{
+	int k, i;
+	u64 t;
+
+	for (k = 0; k < 2; k++)
+		for (t = 0; t < ST->table_count; t++) {
+			u8 *a = (u8 *)&ST->tables[t].guid;
+			u8 *b = (u8 *)&GUID_ACPI[k];
+
+			for (i = 0; i < 16 && a[i] == b[i]; i++)
+				;
+			if (i == 16 && (u64)ST->tables[t].table < 0xfffff000ull)
+				return (u32)(u64)ST->tables[t].table;
+		}
+	return 0;
+}
+
 /* ------------------------------------------------------------------ *
  * Memory map
  *
@@ -808,17 +1011,21 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	if (EFI_ERR(st))
 		print("Orvix: could not reserve low memory; continuing\n");
 
-	print("Loading kernel.bin...");
-	load_kernel(image, &ksize);
-	print(" ");
-	print_dec(ksize);
-	print(" bytes at 1 MiB\n");
-
 	/* Zero the handoff block before filling it: the firmware may have
 	 * left anything in low memory. */
 	p = (u8 *)bi;
 	for (i = 0; i < sizeof(*bi); i++)
 		p[i] = 0;
+
+	print("Loading the kernel...");
+	if (!load_slot(image, bi, &ksize))
+		load_kernel(image, &ksize);
+	print(" ");
+	print_dec(ksize);
+	print(bi->slot_lba ? " bytes from sector " : " bytes from a file");
+	if (bi->slot_lba)
+		print_dec(bi->slot_lba);
+	print("\n");
 
 	bi->magic          = BOOTINFO_MAGIC;
 	bi->kernel_sectors = (u32)((ksize + 511) / 512);
@@ -826,6 +1033,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	bi->font_addr      = 0;		/* no VGA ROM font under UEFI */
 	bi->loader         = BOOT_UEFI;
 
+	bi->acpi = find_acpi();
 	setup_gop(bi, image);
 	if (bi->fb_addr) {
 		print("Graphics: ");
