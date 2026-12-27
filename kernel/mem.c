@@ -242,6 +242,18 @@ u32 mem_free_kb(void)
 	return free_frames * (PAGE_SIZE / 1024);
 }
 
+int mem_is_ours(u64 at, u32 n)
+{
+	u32 i;
+
+	for (i = 0; i < mmap_count; i++)
+		if (mmap[i].type == E820_USABLE && at + n > mmap[i].base &&
+		    at < mmap[i].base + mmap[i].length)
+			return 1;
+	/* The kernel's own, whatever the list says */
+	return at + n > 0x100000 && at < (u32)_kernel_end;
+}
+
 void mem_dump_map(void)
 {
 	static const char *const kind[] = {

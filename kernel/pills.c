@@ -15,13 +15,16 @@
 #include "update.h"
 #include "desks.h"
 #include "notes.h"
+#include "battery.h"
 
 #define SIGN 24				/* each is as big as this */
+/* Red enough to be seen, and dark or light enough to be read */
+#define C_LOW (cfg(S_THEME) == 1 ? RGB(0xff, 0x8a, 0x7a) : RGB(0xb3, 0x26, 0x1e))
 #define PAD  18
 #define GAP  12
 
 enum { SIGN_NET, SIGN_SOUND, SIGN_MOON, SIGN_DROP, SIGN_NEW, SIGN_CAPS,
-       SIGN_DESKS, SIGN_BELL };
+       SIGN_DESKS, SIGN_BELL, SIGN_BATTERY };
 
 /* ------------------------------------------------------------------ *
  * The signs
@@ -127,6 +130,25 @@ static int sign_at(int kind, int how, int x, int y)
 			return (y >= 640 ? d < 330 : ring(d, y - 640, 0, 330))
 			       ? 2 : 0;
 		return y < 1060 && d < 330 + (y - 960) * 13 / 10 ? 2 : 0;
+	case SIGN_BATTERY:		/* how: percent, and 256 plugged in */
+		if (bar(x, y, 1240, 600, 1330, 840))
+			return 2;
+		if (!bar(x, y, 110, 390, 1210, 1050))
+			return 0;
+		if (!bar(x, y, 200, 480, 1120, 960))
+			return 2;
+		if (how & 256) {		/* lightning */
+			i = 720 - y;
+			d = x - 660 - i / 3;
+			if (i > -235 && i < 235 &&
+			    (i > 0 ? d > -190 + i * 3 / 4 && d < 70 :
+				     d > -70 && d < 190 + i * 3 / 4))
+				return 2;
+			return bar(x, y, 260, 540, 260 + 8 * (how & 255), 900)
+			       ? 1 : 0;
+		}
+		return bar(x, y, 260, 540, 260 + 8 * (how < 8 ? 8 : how), 900)
+		       ? 2 : 0;
 	default:			/* capitals */
 		d = x < 720 ? 720 - x : x - 720;
 		if (y >= 200 && y < 720)
@@ -234,12 +256,28 @@ static int caps_shown(void) { return cfg(S_CAPS) && kbd_caps(); }
 
 static int bell_shown(void) { return notes_unread() || cfg(S_QUIET); }
 
+/* How full it is in words, beside the sign for it */
+static int battery_w(void)
+{
+	char b[8];
+
+	if (battery_percent() < 0)
+		return 0;
+	snprintf(b, sizeof(b), "%d%%", battery_percent());
+	return SIGN + 6 + fb_text_wf(b, FONT_UI_BOLD) + GAP;
+}
+
+static int battery_sign(void)
+{
+	return battery_percent() | battery_charging() << 8;
+}
+
 static int status_w(void)
 {
 	int n = 2 + !!update_pending() + caps_shown() + desks_in_use() +
 		bell_shown();
 
-	return PAD * 2 + n * SIGN + (n - 1) * GAP + 4;
+	return PAD * 2 + n * SIGN + (n - 1) * GAP + 4 + battery_w();
 }
 
 int pills_side(int natural)
@@ -263,7 +301,7 @@ void pill_rect(int k, struct rect *r)
 
 const char *pill_says(int k)
 {
-	static char b[64];
+	static char b[128];
 	struct rtc_time t;
 
 	if (k == PILL_CLOCK && roomy)	/* it is all there already */
@@ -272,7 +310,9 @@ const char *pill_says(int k)
 		rtc_read(&t);
 		ui_date(b, sizeof(b), &t);
 	} else {
-		snprintf(b, sizeof(b), "%s, sound %s",
+		snprintf(b, sizeof(b), "%s%s%s, sound %s",
+			 battery_percent() >= 0 ? "Battery " : "",
+			 battery_says(), battery_percent() >= 0 ? ". " : "",
 			 net_state() == NET_UP ? "Connected" : "Not connected",
 			 cfg(S_VOLUME) == 0 ? "off" : cfg(S_VOLUME) == 1 ?
 			 "low" : cfg(S_VOLUME) == 2 ? "medium" : "full");
@@ -286,7 +326,8 @@ int pills_changed(void)
 	int is = net_state() | cfg(S_VOLUME) << 4 | !!update_pending() << 8 |
 		 kbd_caps() << 9 | !!update_busy() << 10 |
 		 gui_desk() << 11 | desks_in_use() << 13 |
-		 cfg(S_QUIET) << 14 | notes_unread() << 15;
+		 cfg(S_QUIET) << 14 | !!notes_unread() << 15 |
+		 (battery_percent() + 1) << 16 | battery_charging() << 24;
 
 	if (is == was)
 		return 0;
@@ -352,6 +393,17 @@ void pills_draw(int hot)
 		ink = glass_ink(x, y, SIGN, SIGN, C_ACCENT, &round);
 		sign(SIGN_NEW, 0, x, y, ink, round);
 		x += SIGN + GAP;
+	}
+	if (battery_percent() >= 0) {
+		int low = battery_percent() <= 20 && !battery_charging();
+
+		snprintf(hm, sizeof(hm), "%d%%", battery_percent());
+		k = battery_w() - GAP;
+		ink = glass_ink(x, y, k, SIGN, low ? C_LOW : C_TEXT, &round);
+		sign(SIGN_BATTERY, battery_sign(), x, y, ink, round);
+		glass_words(x + SIGN + 6, y + (SIGN - UI_LINE) / 2, hm,
+			    FONT_UI_BOLD, ink, round);
+		x += k + GAP;
 	}
 	ink = glass_ink(x, y, SIGN, SIGN, C_TEXT, &round);
 	sign(SIGN_NET, net_state(), x, y, ink, round);
@@ -535,6 +587,9 @@ void quick_draw(void)
 		if (b[0] >= 'a' && b[0] <= 'z')
 			b[0] = (char)(b[0] - 32);
 	}
+	/* With a battery that is what one wants to know here. */
+	if (battery_percent() >= 0)
+		strzcpy(b, battery_says(), sizeof(b));
 	ui_text_fit(r.x + r.w + Q_IN - QW + Q_IN + 4, r.y + 7,
 		    QW - Q_IN * 2 - 92 - 14, b, FONT_UI, C_TEXT_2);
 }

@@ -1291,6 +1291,7 @@ def locked(o):
     o.type("write in.txt ")
     o.key("alt-l")
     ok &= report(says("[orvix] locked"), "Lock: Alt-L locks")
+    time.sleep(1)                   # until it is on the screen as well
     a = o.shot()
     o.key("x", "ret", "alt-1", "alt-w", "alt-spc", "alt-f", "alt-q", "alt-t",
           "alt-tab", "alt-p", "print", "ret", "f1", "ctrl-v", "esc")
@@ -1299,9 +1300,12 @@ def locked(o):
         o.click(x, y, 2)
     o.to(o.w // 2, o.h // 2)
     time.sleep(1.5)
+    b = o.shot()
     ok &= report("unlocked" not in o.log() and
-                 near(a.getpixel((200, 200)), o.shot().getpixel((200, 200)),
-                      12), "Lock: nothing gets through")
+                 near(a.getpixel((200, 200)), b.getpixel((200, 200)), 12),
+                 "Lock: nothing gets through",
+                 (a.getpixel((200, 200)), b.getpixel((200, 200)),
+                  o.log()[-600:]))
     at = len(o.log())
     time.sleep(5)                       # some of those were tries
     o.type(word)
@@ -1423,6 +1427,88 @@ def desktops(o):
                        "is there", sorted(got)[:40])
 
 
+# A laptop's battery, as firmware describes one: this is, compiled,
+#
+#   Scope (\\_SB) {
+#     OperationRegion (COM2, SystemIO, 0x2F8, 8)
+#     Field (COM2, ByteAcc, NoLock, Preserve) { LAST, 7, PLUG, 1 }
+#     Device (ADP1) { Name (_HID, "ACPI0003")  Method (_PSR) { Return (PLUG) } }
+#     Device (BAT0) {
+#       Name (_HID, EisaId ("PNP0C0A"))
+#       Name (PBST, Package (4) { 0, 0, 0, 12000 })
+#       Method (_STA) { Return (0x1F) }
+#       Method (_BIF) { Return (Package (13) { 0, 55000, 50000, 1, 12000,
+#                               0, 0, 1, 1, "Test", "1", "LION", "Orvix" }) }
+#       Method (_BST) {
+#         Local0 = LAST
+#         If (PLUG) { PBST [0] = 2 } Else { PBST [0] = 1 }
+#         PBST [1] = 10000
+#         PBST [2] = Local0 * 500
+#         Return (PBST) } } }
+#
+# It is as full as the last byte that came in at the second serial port.
+BATTERY = bytes.fromhex("""
+    535344540c01000002c14f5256495800424154544552590001000000494e544c2806
+    232010470e5c5f53425f5b80434f4d32010bf8020a085b8110434f4d32014c415354
+    07504c5547015b822041445031085f4849440d414350493030303300140b5f505352
+    00a4504c55475b824e0942415430085f4849440c41d00c0a08504253541208040000
+    000be02e14095f53544100a40a1f142f5f42494600a412270d000bd8d60b50c3010b
+    e02e000001010d54657374000d31000d4c494f4e000d4f72766978001445045f4253
+    5400704c41535460a00f504c5547700a0288504253540000a10a7001885042535400
+    00700b10278850425354010077600bf40188504253540a0200a450425354
+""")
+
+
+def laptop(work, tag):
+    table = os.path.join(work, tag + ".aml")
+    with open(table, "wb") as f:
+        f.write(BATTERY)
+    com = os.path.join(work, tag + ".com")
+    return ("-acpitable", f"file={table}", "-chardev",
+            f"socket,id=com,path={com},server=on,wait=off",
+            "-device", "isa-serial,chardev=com,index=1")
+
+
+def powered(o):
+    """A laptop's battery: shown, and a word when it is nearly empty."""
+    com = socket.socket(socket.AF_UNIX)
+    com.connect(o.path(".com"))
+
+    def level(percent, plugged=0):
+        com.sendall(bytes([percent | plugged << 7]))
+        time.sleep(1.2)
+        o.cmd("battery")
+        time.sleep(1.2)
+        return o.cmd("battery")
+
+    pill = lambda: o.shot().crop((o.w - 260, o.h - 80, o.w, o.h))
+    o.cmd("set look.new on", "look.new")
+    s = level(80)
+    ok = report("80%, about 4 h left" in s, "Battery: 80%", s)
+    a = pill()
+    s = level(80, 1)
+    ok &= report("80%, charging" in s, "Battery: plugged in", s)
+    b = pill()
+    ok &= report(a.tobytes() != b.tobytes(), "Battery: the sign shows it")
+    if os.environ.get("KEEP"):
+        o.key("alt-q")
+        time.sleep(.5)
+        o.shot().save(os.path.join(os.environ["KEEP"], "battery.png"))
+        o.key("esc")
+    s = level(18)
+    time.sleep(.5)
+    if os.environ.get("KEEP"):
+        o.shot().save(os.path.join(os.environ["KEEP"], "low.png"))
+    level(17)
+    level(9)
+    level(4)
+    said = re.findall(r"notice: The battery is low: (\d+)%", o.log())
+    ok &= report(said[-3:] == ["18", "9", "4"], "Battery: low, said three times",
+                 said)
+    com.close()
+    return ok
+
+
 def noticing(o):
     """Notices come up, are kept, and lead somewhere."""
     o.cmd("set look.new on", "look.new")
@@ -1512,7 +1598,7 @@ def main():
     want = sys.argv[1:]
     jobs = [j for j in (welcome, first_half, second_half, handy, counting, writing, filing,
                         drawing, looking, new_look, glass, start, beside, older, doom, locked,
-                        desktops, noticing)
+                        desktops, noticing, powered)
             if not want or j.__name__ in want]
 
     def run(job, work):
@@ -1520,7 +1606,8 @@ def main():
                   {"settings.conf": b"look.theme Slate\nlook.wallpaper Folds\n"
                    b"beta.look off\nbeta.glass on\n"} if job is older else
                   {".apps/doom.opk": in_store("doom")} if job is doom else None,
-                  greeted=job not in (welcome, older))
+                  greeted=job not in (welcome, older),
+                  extra=laptop(work, job.__name__) if job is powered else ())
         try:
             # Most of these find things by the rail and by the line along
             # the top of the window in front, which the old look has.

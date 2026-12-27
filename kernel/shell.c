@@ -6,6 +6,7 @@
 #include "include/orvix.h"
 #include "lock.h"
 #include "notes.h"
+#include "battery.h"
 #include "gui.h"
 #include "net.h"
 #include "store.h"
@@ -1507,6 +1508,12 @@ static void cmd_notices(int argc, char **argv)
 	notes_print();
 }
 
+static void cmd_battery(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	battery_print();
+}
+
 static void cmd_lock(int argc, char **argv)
 {
 	(void)argc; (void)argv;
@@ -1958,6 +1965,7 @@ static const struct cmd cmds[] = {
 	{ "about",   "what Orvix is and what is inside it",   cmd_about   },
 	{ "append",  "append a line to a file",               cmd_append  },
 	{ "banner",  "redraw the Orvix banner",               cmd_banner  },
+	{ "battery", "how full a laptop's battery is",       cmd_battery },
 	{ "beep",    "play a tone: beep [hz] [ms]",           cmd_beep    },
 	{ "bench",   "time the blit and the screen clear",    cmd_bench   },
 	{ "calc",    "work out a sum: calc 19.99 * 3",         cmd_calc    },

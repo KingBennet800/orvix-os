@@ -65,11 +65,26 @@ you are using a line.
 **The time** is at the left of it, with the date where there is room. It opens
 the Calendar.
 
-**The network and the sound** are at the right, and caps lock or an update when
-there is one. They open the quick settings: the network, updates, dark, liquid
-glass and the volume. Alt-Q does the same. The fan is the sign for a network,
-though Orvix only knows networks by cable. There is no battery there, because
-Orvix cannot read one yet.
+**The network and the sound** are at the right, the battery on a laptop, and
+caps lock, an update or a bell when there is a reason. They open the quick
+settings: the desktops, the network, updates, dark, liquid glass and the volume.
+Alt-Q does the same. The fan is the sign for a network, though Orvix only knows
+networks by cable.
+
+**Four desktops** are in a row at the top of the quick settings, as small
+pictures of themselves. Click one to go there, or drag a window from one to
+another.
+
+**Notices** come up in the top corner: a timer, a download that has finished, an
+update, a battery that is nearly empty, a stick that has been pulled out. A click
+opens what it is about. They are kept in a list over the quick settings, and the
+bell there is *Do not disturb*, which lets only alarms through.
+
+**The battery** shows how full it is, and about how long that lasts. How to read
+one is different in every laptop, and only a program in its firmware knows;
+`kernel/aml.c` runs that program and `kernel/battery.c` decides what it may
+touch. On tablets and a few laptops the battery is on a bus that Orvix does not
+know, and then none is shown.
 
 **The Start menu** opens with the Orvix mark at the left of the dock, the
 Windows or Command key, or Alt-Space. The mark is three strokes, and the menu
@@ -80,7 +95,7 @@ is those three, unfolded:
   web. There is nothing to click first.
 - The short one has every application, in three groups: what you work in, what
   you play with, and the machine itself.
-- The last one has Edit dock, Tidy up, Updates, Restart and Shut down.
+- The last one has Edit dock, Tidy up, Updates, Lock, Restart and Shut down.
 
 **Edit dock** puts a tick on each application the dock keeps. Click one to
 change it, and Done. A click with the right button does the same without going
@@ -102,6 +117,8 @@ application's color along the top.
 | Alt-Q | the quick settings |
 | Alt-P, or PrtSc | a picture of the window in front, as a PNG in Files |
 | Alt-M, Alt-H, Alt-W | maximise, hide, close |
+| Ctrl-Alt-←, Ctrl-Alt-→, Ctrl-Alt-1 … 4 | another desktop; with Shift and an arrow the window comes along |
+| Alt-L | lock |
 | Alt-Enter | full screen, and back: one window and nothing else |
 | Alt-←, Alt-→, Alt-↑, Alt-↓ | left half, right half, fill, put back |
 | Ctrl-C, Ctrl-X, Ctrl-V | copy, cut and paste, between applications too |
@@ -376,6 +393,11 @@ Settings → Security says how things are on the machine in front of you.
   its data cannot be run, on any processor that can tell the difference; the
   stack ends in a page that is not there, and a function that has written past
   its own notices before it returns.
+- **It can be locked.** Set a password in Settings → Security, and Orvix asks
+  for it when it starts, when you press Alt-L, and after a while with nobody
+  there if you like. Only a slow hash of it is kept (PBKDF2 with SHA-256), and
+  after five wrong ones it makes you wait. Nobody can tell you a password you
+  have forgotten.
 - **Updates and applications** come over HTTPS with the certificate checked,
   and applications have to match the list as well.
 
@@ -388,7 +410,9 @@ And what it does not do:
   passwords that matter out of it.
 - Whoever can push to this repository decides what an Orvix updates itself to.
   Turn on two-factor authentication for the GitHub account.
-- Files are not encrypted on the disk, and there is no password to start it.
+- Files are not encrypted on the disk or the stick. The password keeps people
+  from using a running Orvix, and from starting it, but somebody who puts the
+  stick into another computer can read what is on it.
 
 ### Mouse
 
@@ -877,6 +901,7 @@ Ctrl-L to clear, Ctrl-C to abandon, Ctrl-Alt-Del to reboot.
 ```
 about     what Orvix is and what is inside it
 append    append a line to a file
+battery   how full a laptop's battery is
 banner    redraw the Orvix banner
 beep      play a tone: beep [hz] [ms]
 bench     time the blit and the screen clear
@@ -904,12 +929,14 @@ hexdump   dump memory at an address
 history   show the command history
 keys      keyboard shortcuts and editing keys
 ls        list what is in this folder, or that one
+lock      lock the screen
 lspci     list the devices on the PCI bus
 mem       physical and heap memory usage
 meminfo   raw BIOS E820 memory map
 mkdir     make a folder
 mv        rename or move a file or folder
 net       the network card and address
+notices   what has happened while it was on
 open      open a file or folder in a window
 ping      see whether another machine answers
 pkg       applications: list/install/remove
@@ -1028,6 +1055,7 @@ python3 tools/wire-test.py         # what an attacker could send: packets, TLS a
 python3 tools/relay-test.py        # that the demo's relay is not a way out for others
 python3 tools/stick-test.py        # starting from a USB stick, saving to it, pulling it out
 python3 tools/mp3-test.py          # MP3 beside ffmpeg, and damaged
+python3 tools/aml-test.py          # a laptop's battery, and firmware that wants too much
 python3 tools/hid-test.py          # USB tablets and mice that describe themselves
 python3 tools/dec-test.py          # the numbers in Calculator and Sheet
 python3 tools/opk-test.py          # broken application files
@@ -1132,6 +1160,10 @@ kernel/glass.c     liquid glass, for the dock and the buttons
 kernel/gui.c       window manager, dock, app registry; the rail and menu of the old look
 kernel/start.c     the Start menu
 kernel/pills.c     the time, the network and the quick settings
+kernel/desks.c     the four desktops
+kernel/notes.c     notices, and the list of them
+kernel/lock.c      the lock screen and its password
+kernel/battery.c   a laptop's battery; aml.c runs the firmware's program for it
 kernel/wall.c      the wallpaper, in its colors
 kernel/wallart.c   the wallpapers themselves
 kernel/settings.c  every setting, the themes, settings.conf
@@ -1200,7 +1232,7 @@ tools/boot-matrix.py   boot tests
 tools/app-test.py      uses what comes with Orvix
 tools/store-test.py    opens everything in the App Store
 tools/sound-test.py    listens to every sound card
-tools/crypto-test.py, page-test.py, picture-test.py, preview-test.py, wire-test.py, hid-test.py, dec-test.py, net-test.py   the rest
+tools/crypto-test.py, page-test.py, picture-test.py, preview-test.py, wire-test.py, hid-test.py, dec-test.py, aml-test.py, mp3-test.py, net-test.py   the rest
 tools/mkupdate.py      packs a build for a running Orvix to update to
 tools/make-utm.py      packs the disk as a machine for UTM
 tools/mksite.sh        puts the web page together, with its own Orvix
@@ -1228,7 +1260,7 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
   that blocks also blocks the UI until it returns.
 - **Small storage.** Up to 2048 files in 16 MiB, held in memory while the
   machine runs, on ATA disks and USB sticks only. No SATA in AHCI mode, no NVMe.
-- **No SMP, no ACPI.** PCI is enumerated, but only to find the USB
+- **No SMP, and ACPI only for the battery.** PCI is enumerated, but only to find the USB
   controllers, the network card and the sound card.
 - **Wired network only**, IPv4 only, and only Intel cards of one family.
 - **USB is keyboards, mice, tablets and the stick Orvix is on.**
@@ -1241,7 +1273,8 @@ Orvix is a teaching-scale kernel, and these are missing on purpose:
 
 `gcc` (with a working `-m32`), GNU `ld`, `make`, `python3`, `dosfstools`,
 `mtools` and `xorriso` to build. `qemu-system-i386` to run it, and
-`qemu-system-x86_64` with OVMF for the UEFI tests. No cross-compiler is
+`qemu-system-x86_64` with OVMF for the UEFI tests, `ffmpeg` and
+`acpica-tools` for two of the others. No cross-compiler is
 needed: the kernel is built freestanding and supplies its own division
 helpers, so a 32-bit libgcc does not have to be installed.
 

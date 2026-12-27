@@ -19,6 +19,7 @@
 #include "lock.h"
 #include "desks.h"
 #include "notes.h"
+#include "battery.h"
 #include "start.h"
 #include "pills.h"
 #include "icon.h"
@@ -3790,6 +3791,7 @@ void gui_run(void)
 		http_tidy();
 		update_poll();
 		store_poll();
+		battery_poll();
 
 		presses();
 		while ((key = kbd_poll()) != 0) {

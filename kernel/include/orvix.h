@@ -13,11 +13,11 @@ typedef signed long long   s64;
 typedef u32                size_t;
 
 #define NULL ((void *)0)
-#define ORVIX_VERSION "2.5.0"
+#define ORVIX_VERSION "2.6.0"
 #define ORVIX_CODENAME "Flint"
 /* What the Updates window of the version before says about this one: 95
  * letters at most. */
-#define ORVIX_NEWS "127 new applications in the App Store, which now has shelves and a search"
+#define ORVIX_NEWS "It keeps files on a USB stick, plays MP3, locks, and has four desktops, notices and a battery"
 
 /* ------------------------------------------------------------------ *
  * Boot handoff
@@ -42,7 +42,8 @@ struct boot_info {
 	u8  pad;		/* 39 */
 	u32 font_addr;		/* 40  8x16 VGA ROM font, 4096 bytes */
 	u32 loader;		/* 44  BOOT_BIOS or BOOT_UEFI */
-	u32 unused[2];		/* 48  the game data, until 2.4 */
+	u32 acpi;		/* 48  where UEFI has its tables, or 0 */
+	u32 unused;		/* 52 */
 	/* Where on the disk the kernel was, or 0 if that was in a file, and
 	 * whether this start is a trial (update.c). */
 	u32 slot_lba;		/* 56 */
@@ -316,6 +317,7 @@ u32    mem_limit(void);		/* one past the highest usable byte */
 u32    heap_used(void);
 u32    heap_total(void);
 void   mem_dump_map(void);
+int    mem_is_ours(u64 at, u32 n);	/* RAM that is not the firmware's */
 void   pfree_contig(void *p, u32 frames);
 void  *palloc_contig(u32 frames);	/* contiguous physical run */
 void  *big_alloc(u32 bytes);	/* the same, for whoever counts in bytes */

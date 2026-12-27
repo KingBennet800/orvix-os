@@ -101,7 +101,7 @@ KSRC := kernel/kmain.c kernel/wall.c kernel/wallart.c kernel/glass.c kernel/vga.
         kernel/storewin.c kernel/storelist.c kernel/update.c \
         kernel/inflate.c kernel/picture.c kernel/pngout.c \
         kernel/dec.c kernel/clip.c kernel/notepad.c kernel/paint.c \
-        kernel/search.c kernel/start.c kernel/lock.c kernel/desks.c kernel/notes.c kernel/pills.c kernel/tasks.c kernel/clock.c \
+        kernel/search.c kernel/start.c kernel/lock.c kernel/desks.c kernel/notes.c kernel/battery.c kernel/aml.c kernel/pills.c kernel/tasks.c kernel/clock.c \
         kernel/limited.c kernel/co.c kernel/preview.c kernel/vec.c \
         kernel/files.c kernel/icon.c kernel/icons.c \
         kernel/glyph.c kernel/glyphs.c kernel/svg.c kernel/picmore.c \
@@ -441,6 +441,8 @@ test: all
 	python3 tools/preview-test.py
 	python3 tools/hid-test.py
 	python3 tools/dec-test.py
+	python3 tools/mp3-test.py
+	python3 tools/aml-test.py
 	python3 tools/volume-test.py
 	python3 tools/app-test.py
 	python3 tools/store-test.py

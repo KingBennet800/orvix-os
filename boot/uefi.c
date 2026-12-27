@@ -135,6 +135,8 @@ typedef struct {
 	EFI_SIMPLE_TEXT_OUT *std_err;
 	void *runtime_services;
 	EFI_BOOT_SERVICES *boot_services;
+	u64 table_count;
+	struct { EFI_GUID guid; void *table; } *tables;
 } EFI_SYSTEM_TABLE;
 
 /* ---- Graphics Output Protocol ---- */
@@ -233,6 +235,12 @@ static EFI_GUID GUID_BLOCK_IO =
 static EFI_GUID GUID_DEVICE_PATH =
 	{ 0x09576e91, 0x6d3f, 0x11d2,
 	  { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
+static EFI_GUID GUID_ACPI[2] = {	/* 2.0, and before that */
+	{ 0x8868e871, 0xe4f1, 0x11d3,
+	  { 0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81 } },
+	{ 0xeb9d2d30, 0x2d88, 0x11d3,
+	  { 0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d } },
+};
 static EFI_GUID GUID_FILE_INFO =
 	{ 0x09576e92, 0x6d3f, 0x11d2,
 	  { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } };
@@ -260,7 +268,8 @@ struct boot_info {
 	u8  pad;
 	u32 font_addr;
 	u32 loader;
-	u32 unused[2];
+	u32 acpi;		/* where its tables are, or 0 */
+	u32 unused;
 	u32 slot_lba;
 	u32 trial;
 	u32 disk_sectors;
@@ -891,6 +900,25 @@ static void setup_gop(struct boot_info *bi, EFI_HANDLE image)
 	}
 }
 
+/* Where the firmware describes the computer, for the battery. */
+static u32 find_acpi(void)
+{
+	int k, i;
+	u64 t;
+
+	for (k = 0; k < 2; k++)
+		for (t = 0; t < ST->table_count; t++) {
+			u8 *a = (u8 *)&ST->tables[t].guid;
+			u8 *b = (u8 *)&GUID_ACPI[k];
+
+			for (i = 0; i < 16 && a[i] == b[i]; i++)
+				;
+			if (i == 16 && (u64)ST->tables[t].table < 0xfffff000ull)
+				return (u32)(u64)ST->tables[t].table;
+		}
+	return 0;
+}
+
 /* ------------------------------------------------------------------ *
  * Memory map
  *
@@ -1005,6 +1033,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *systab)
 	bi->font_addr      = 0;		/* no VGA ROM font under UEFI */
 	bi->loader         = BOOT_UEFI;
 
+	bi->acpi = find_acpi();
 	setup_gop(bi, image);
 	if (bi->fb_addr) {
 		print("Graphics: ");
