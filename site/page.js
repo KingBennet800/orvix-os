@@ -137,6 +137,17 @@
   $('#again').addEventListener('click', function () { note.innerHTML = noteWas; });
   $$('[data-type]').forEach(function (b) { b.addEventListener('click', function () { M.type(b.dataset.type); }); });
 
+  /* ------------------------------------------------------- the trailer */
+  var film = $('#film'), filmbox = film.parentNode;
+  function filmoff() { film.controls = false; filmbox.classList.remove('is-on'); }
+  $('#filmgo').addEventListener('click', function () {
+    film.controls = true; filmbox.classList.add('is-on'); film.focus({ preventScroll: true });
+    var p = film.play(); if (p) p.catch(function (e) { if (e.name !== 'AbortError' && film.paused) filmoff(); });
+  });
+  film.addEventListener('ended', function () { if (document.fullscreenElement === film) document.exitFullscreen(); filmoff(); });
+  /* Out of sight, it does not go on talking. */
+  new IntersectionObserver(function (e) { if (!e[e.length - 1].isIntersecting && document.pictureInPictureElement !== film) film.pause(); }).observe(film);
+
   /* --------------------------------------------------------- six colours */
   var pal = $('#colours'), seq = [0, 1, 2, 3, 4, 5, 0], slides = $('#slides'), sw = $('#swatches');
   seq.forEach(function (c, n) {

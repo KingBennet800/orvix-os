@@ -53,9 +53,20 @@
       <p>Orvix is an operating system. It does the job Windows or macOS does, on a real PC, and it was written from the first byte.</p>
       <div class="go">
         <a class="btn" href="#install">Get Orvix</a>
-        <a class="btn btn--quiet" href="#machine">Try the demo</a>
+        <a class="btn btn--quiet" href="#trailer" aria-label="Watch the trailer"><span class="long">Watch the trailer</span><span class="short">Trailer</span></a>
+        <a class="btn btn--quiet" href="#machine" aria-label="Try the demo"><span class="long">Try the demo</span><span class="short">Demo</span></a>
       </div>
     </div>
+  </div>
+</section>
+
+<!-- 1b. The trailer: nothing of it is fetched before somebody presses play -->
+<section id="trailer" class="film" data-sc-act="flow">
+  <h2>All of it, in 58 seconds.</h2>
+  <div class="film__box">
+    <video id="film" width="1920" height="1080" preload="none" playsinline src="assets/trailer/orvix.mp4" aria-label="The Orvix trailer: a drop of glass becomes the Orvix mark, then the desktop, liquid glass, the Start menu, four desktops, the lock screen, apps, Doom and the App Store. Everything it says is written on the screen; the sound is music."></video>
+    <picture><source media="(max-width:560px)" srcset="assets/trailer/poster-m.webp"><img src="assets/trailer/poster.webp" loading="lazy" decoding="async" width="1920" height="1080" alt=""></picture>
+    <button type="button" id="filmgo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 4.600v14.800a1 1 0 0 0 1.520.85l12-7.400a1 1 0 0 0 0-1.700l-12-7.400a1 1 0 0 0-1.520.85z"/></svg><span>Play the trailer</span><small>With sound</small></button>
   </div>
 </section>
 
@@ -83,8 +94,8 @@
   <div data-sc-stage>
     <h2>Nothing borrowed underneath.</h2>
     <ul class="rows">
-      <li style="--i:0"><s>GRUB</s><span>A boot loader of 2,431 bytes</span></li>
-      <li style="--i:1"><s>Linux</s><span>A kernel of its own, 624 KB with everything in it</span></li>
+      <li style="--i:0"><s>GRUB</s><span>A boot loader of 2,479 bytes</span></li>
+      <li style="--i:1"><s>Linux</s><span>A kernel of its own, 725 KB with everything in it</span></li>
       <li style="--i:2"><s>X11</s><span>Windows, shadows and text, drawn by that kernel</span></li>
       <li style="--i:3"><s>lwIP</s><span>Its own Ethernet driver, TCP and DNS</span></li>
       <li style="--i:4"><s>OpenSSL</s><span>Its own TLS 1.3</span></li>
@@ -223,7 +234,7 @@
     <div class="net__shot" data-sc-parallax="1.1"><img loading="lazy" src="assets/win/safe.webp?22" width="1440" height="1088" alt="Settings, Security: six lines with a green tick, from Getting in from the network to Updates"></div>
   </div>
   <div class="size">
-    <p class="size__n"><span data-sc-count="0 624">624</span> KB</p>
+    <p class="size__n"><span data-sc-count="0 725">725</span> KB</p>
     <p class="size__t" data-sc-in>That is the entire system: the kernel, the desktop, every app, the browser and the fonts. One photo from your phone is bigger.</p>
   </div>
   <div class="slots" id="slots" data-state="idle">
@@ -251,7 +262,7 @@
       <h2>Now put it on a real computer.</h2>
       <ol class="ways">
         <li><a href="downloads/orvix.iso" download><b>A PC</b><span>Put it on a USB stick and start the PC from that, with Secure Boot off. What you save stays on the stick, and the PC&rsquo;s own disk is left alone.</span><em>Download, 11 MB</em></a></li>
-        <li><a href="downloads/Orvix-for-UTM.zip" download><b>iPad, iPhone or Mac</b><span>Unzip it and open it in the free app UTM, which gives Orvix a PC of its own. On an iPad or iPhone, that is UTM SE.</span><em>Download, 1.2 MB</em></a></li>
+        <li><a href="downloads/Orvix-for-UTM.zip" download><b>iPad, iPhone or Mac</b><span>Unzip it and open it in the free app UTM, which gives Orvix a PC of its own. On an iPad or iPhone, that is UTM SE.</span><em>Download, 1.5 MB</em></a></li>
         <li><a href="https://github.com/KingBennet800/orvix-os"><b>The source</b><span>About 40,000 lines of C and assembly. Read it, change it, build it with one command.</span><em>Open on GitHub</em></a></li>
       </ol>
       <p class="thanks">Borrowed, with thanks: the typefaces Cantarell and JetBrains Mono, a list of certificate authorities, <a href="https://github.com/copy/v86">v86</a>, which is the pretend PC in the demo, and <a href="https://github.com/nateherkai/scroll-craft">scroll-craft</a>, which moves it. <a href="/licences">Licences</a>. More by Bennett at <a href="https://bennettholland.com/">bennettholland.com</a>.</p>

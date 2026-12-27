@@ -57,6 +57,22 @@ code,dt,output{font-family:var(--sc-font-mono)}
 .hero__copy p{margin-top:28px;max-width:24.5em;font-size:clamp(1.05rem,.9rem + .5vw,1.35rem);line-height:1.5;color:#d8d3d0}
 .no-gl .hero [data-sc-stage],.no-gl .install [data-sc-stage]{background:url(assets/theme/plain.webp) right/cover}
 
+.short{display:none}
+@media(max-width:560px),(max-height:500px){.long{display:none}.short{display:inline}}
+
+/* 1b the trailer */
+.film{padding:clamp(90px,14svh,150px) var(--right) clamp(100px,16svh,170px) var(--edge)}
+.film h2{margin-bottom:clamp(24px,4.5svh,44px)}
+.film__box{position:relative;width:min(100%,calc((100svh - 150px)*16/9));aspect-ratio:16/9;border-radius:clamp(12px,1.500vw,24px);overflow:hidden;background:#000;box-shadow:var(--shadow)}
+.film__box>video,.film__box img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#filmgo{position:absolute;left:50%;bottom:9%;translate:-50% 0;display:inline-flex;align-items:center;gap:12px;min-height:60px;padding:0 28px 0 22px;border:0;border-radius:30px;background:rgb(24 16 20/.62);-webkit-backdrop-filter:blur(3px) saturate(1.5);backdrop-filter:blur(3px) saturate(1.5);box-shadow:inset 0 1.5px 1px rgb(255 255 255/.6),inset 0 -1px 1px rgb(255 255 255/.3),inset 0 0 0 1px rgb(255 255 255/.24),0 14px 34px rgb(0 0 0/.35);color:#fff;font:700 1.12rem Cantarell,system-ui,sans-serif;white-space:nowrap;cursor:pointer;transition:transform .16s var(--sc-ease-out),background .16s}
+#filmgo svg{flex:none;width:22px;fill:currentColor}
+#filmgo small{font-weight:400;font-size:.95rem;color:#ece6e3}
+#filmgo:active{transform:scale(.97)}
+@media(hover:hover){#filmgo:hover{background:rgb(24 16 20/.8)}}
+@media(max-width:560px),(max-height:500px){#filmgo{bottom:5%;min-height:44px;padding:0 18px 0 13px;gap:8px;font-size:.98rem}#filmgo svg{width:18px}#filmgo small{display:none}}
+.film__box.is-on img,.film__box.is-on button{visibility:hidden}
+
 /* 2 on a real PC: each step lights when the scroll reaches it */
 .real [data-sc-stage]{display:grid;grid-template-columns:minmax(260px,4fr) 8fr;align-items:center;gap:clamp(32px,4vw,72px);padding:0 calc(var(--right) + 3.500vw) 0 var(--edge)}
 .real__say{position:relative;z-index:1}
@@ -253,6 +269,7 @@ code,dt,output{font-family:var(--sc-font-mono)}
   .win--cal{width:64vw;left:43vw;top:var(--t)}
   .win--clock{width:30vw;left:7vw;top:calc(var(--t) + 3svh)}
   .win--term{width:78vw;left:15vw;top:calc(var(--t) + 17svh)}
+  .film{padding:80px 20px}.film__box{width:100%}#filmgo{bottom:5%}
   .real [data-sc-stage]{grid-template-columns:minmax(0,1fr);align-content:center;gap:clamp(26px,5svh,48px);padding:0 20px 84px}
   .pc{order:-1;width:min(88%,calc((100svh - 480px)*1.5))}
   .steps{margin-top:22px;gap:14px}
